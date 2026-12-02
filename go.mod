@@ -19,7 +19,7 @@ require (
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v0.11.1
 	github.com/lobehub/lobe-mygo v0.0.0-20261116124832-d88b4ad7f238
 	golang.org/x/image v0.46.0
 )
