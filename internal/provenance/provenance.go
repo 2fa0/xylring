@@ -96,6 +96,13 @@ func (t *Table) Snapshot() []Provenance {
 	return append([]Provenance(nil), t.values...)
 }
 
+// HasAny reports whether at least one Provenance entry has been interned.
+func (t *Table) HasAny() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return len(t.values) > 0
+}
+
 // Bytes returns the approximate memory footprint of the table.
 func (t *Table) Bytes() int64 {
 	t.mu.RLock()

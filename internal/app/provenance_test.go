@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -530,5 +531,51 @@ func TestRingActionErrorPrefixNamesStep(t *testing.T) {
 	}
 	if got := ringActionErrorPrefix("other"); got == "" {
 		t.Error("未知动作也要有前缀")
+	}
+}
+
+func TestCommitTableSeparatesProvenanceColumn(t *testing.T) {
+	tab := newTab(1, t.TempDir())
+	tab.loaded = true
+	tab.commits = []commit{
+		{
+			hash:    hashN(1),
+			subject: "feat: separate provenance column",
+			author:  "alice",
+			when:    time.Now().Unix(),
+		},
+	}
+	tab.graph.add(&tab.commits[0])
+	a := &app{tabs: []*repoTab{tab}, refsInline: true}
+
+	var cols []ui.TableColumn
+	tt := ui.NewTester(func(c *ui.Context) {
+		cols = a.commitColumns(c, tab)
+		ui.Column(c).Fill().Children(func() { a.commitPane(c, tab, false) })
+	}, 1200, 400)
+	tt.Frame()
+	if slices.ContainsFunc(cols, func(col ui.TableColumn) bool { return col.ID == "provenance" }) {
+		t.Fatalf("expected no provenance column when repo has no provenance: %+v", cols)
+	}
+
+	tab.commits[0].prov = tab.provenance.Intern(provenance{Agent: "Codex", Model: "gpt-5-codex"})
+	tt.Frame()
+	if !slices.ContainsFunc(cols, func(col ui.TableColumn) bool { return col.ID == "provenance" }) {
+		t.Fatalf("expected provenance column when repo has provenance: %+v", cols)
+	}
+	if !tt.HasText("年轮") || !tt.HasText("◎ Codex · GPT-5 Codex") {
+		t.Fatalf("expected provenance header and badge, got: %q", tt.Texts())
+	}
+
+	narrow := ui.NewTester(func(c *ui.Context) {
+		cols = a.commitColumns(c, tab)
+		ui.Column(c).Fill().Children(func() { a.commitPane(c, tab, false) })
+	}, 640, 400)
+	narrow.Frame()
+	if slices.ContainsFunc(cols, func(col ui.TableColumn) bool { return col.ID == "provenance" }) {
+		t.Fatalf("expected provenance column to collapse inline on narrow pane: %+v", cols)
+	}
+	if !narrow.HasText("◎ Codex") {
+		t.Fatalf("expected provenance badge fallback on narrow pane, got: %q", narrow.Texts())
 	}
 }

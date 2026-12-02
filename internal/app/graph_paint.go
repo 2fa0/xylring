@@ -35,7 +35,8 @@ func (a *app) commitColumns(c *ui.Context, tab *repoTab) []ui.TableColumn {
 		}
 		mainW -= split
 	}
-	if mainW > 0 && mainW < 700 {
+	narrow := mainW > 0 && mainW < 700
+	if narrow {
 		if a.refsInline {
 			return []ui.TableColumn{
 				{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
@@ -54,13 +55,35 @@ func (a *app) commitColumns(c *ui.Context, tab *repoTab) []ui.TableColumn {
 			{ID: "hash", Title: tr("哈希"), Width: 72, MinWidth: 64},
 		}
 	}
+	showProv := tab != nil && tab.provenance.HasAny()
 	if a.refsInline {
+		if showProv {
+			return []ui.TableColumn{
+				{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
+				{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 200},
+				{ID: "provenance", Title: tr("年轮"), Width: 228, MinWidth: 130},
+				{ID: "date", Title: tr("日期"), Width: 144, MinWidth: 120},
+				{ID: "author", Title: tr("作者"), Width: 108, MinWidth: 80},
+				{ID: "hash", Title: tr("哈希"), Width: 112, MinWidth: 88},
+			}
+		}
 		return []ui.TableColumn{
 			{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
 			{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 200},
 			{ID: "date", Title: tr("日期"), Width: 172, MinWidth: 128},
 			{ID: "author", Title: tr("作者"), Width: 156, MinWidth: 96},
 			{ID: "hash", Title: tr("哈希"), Width: 120, MinWidth: 96},
+		}
+	}
+	if showProv {
+		return []ui.TableColumn{
+			{ID: "refs", Title: tr("引用"), Width: 168, MinWidth: 128},
+			{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
+			{ID: "subject", Title: tr("描述"), MinWidth: 160},
+			{ID: "provenance", Title: tr("年轮"), Width: 216, MinWidth: 120},
+			{ID: "date", Title: tr("日期"), Width: 140, MinWidth: 112},
+			{ID: "author", Title: tr("作者"), Width: 104, MinWidth: 76},
+			{ID: "hash", Title: tr("哈希"), Width: 96, MinWidth: 76},
 		}
 	}
 	return []ui.TableColumn{

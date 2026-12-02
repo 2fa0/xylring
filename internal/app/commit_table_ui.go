@@ -196,6 +196,9 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 		})
 	}
 	subjectColW := a.subjectColumnWidth(c, columns)
+	hasProvCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
+		return col.ID == "provenance"
+	})
 	var pointerY float32
 	var pointerOver bool
 	rowHovered := func(r ui.Rect) bool {
@@ -216,7 +219,7 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 				}
 				ui.Themed(c.Key("commit-selection-theme"), listTheme(c)).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 					table := ui.Table(c.Key(fmt.Sprintf("commits-%d", tab.id)), &tab.list, columns, tab.rows(), func(row, col int) {
-						a.commitCell(c, tab, row, columns[col].ID, subjectColW, rowHovered)
+						a.commitCell(c, tab, row, columns[col].ID, subjectColW, hasProvCol, rowHovered)
 					}).Grow(1).MinHeight(0).Padding(0, 12)
 					_, y, over := table.PointerPosition()
 					pointerY, pointerOver = table.Bounds().Y+y, over
@@ -510,7 +513,56 @@ func worktreeBadgeColor(t *ui.Theme, label string, fallback ui.Color) ui.Color {
 	}
 }
 
-func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subjectColW float32, rowHovered func(ui.Rect) bool) {
+func (a *app) renderProvenancePill(c *ui.Context, tab *repoTab, item *commit, selected bool, maxWidth float32) {
+	t := c.Theme()
+	prov := tab.provenance.Get(item.prov)
+	if prov.Agent == "" {
+		return
+	}
+	label := prov.Badge
+	if maxWidth > 0 {
+		if cW, _ := c.Size(); cW < 900 && item.prov != 1 {
+			label = "◎ " + prov.Agent
+		}
+	}
+	tagCol := rowAccent(t)
+	borderAlpha := float32(0.26)
+	if strings.EqualFold(prov.Agent, "human") {
+		tagCol = woodColor(t)
+		borderAlpha = 0.28
+	}
+	bgCol := tagCol.Alpha(0.10)
+	borderCol := tagCol.Alpha(borderAlpha)
+	if selected {
+		bgCol = tagCol.Alpha(0.16)
+		borderCol = tagCol.Alpha(0.40)
+	}
+	pill := ui.Row(c.Key("prov-pill-"+hashHex(item.hash))).
+		Padding(1, 6).Radius(9).AlignItems(ui.Center).Clip().
+		Background(bgCol).Border(1, borderCol).
+		Tooltip(prov.Description()).ContextMenu(func(m *ui.Menu) {
+		if m.Item(tr("按此 Agent 筛选")).Chosen() {
+			tab.searchKind = "Agent"
+			tab.searchText = prov.Agent
+			a.searchHistory(tab)
+		}
+		if prov.Model != "" && m.Item(tr("按此模型筛选")).Chosen() {
+			tab.searchKind = "模型"
+			tab.searchText = normalizeModel(prov.Model)
+			a.searchHistory(tab)
+		}
+	})
+	if maxWidth > 0 {
+		pill.Shrink(0).MaxWidth(maxWidth)
+	} else {
+		pill.Shrink(1).MinWidth(0)
+	}
+	pill.Children(func() {
+		ui.Text(c, label).SingleLine().FontSize(11).FontWeight(500).TextColor(tagCol)
+	})
+}
+
+func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subjectColW float32, hasProvCol bool, rowHovered func(ui.Rect) bool) {
 	t := c.Theme()
 	item := tab.rowData(i)
 	if item == nil {
@@ -611,44 +663,8 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 			} else if tab.incoming[item.hash] {
 				iconBadge(c, "sync-in-"+hashHex(item.hash), iconDownload, t.TextMuted, tr("远端独有"))
 			}
-			if prov := tab.provenance.Get(item.prov); prov.Agent != "" {
-				label := prov.Badge
-				if cW, _ := c.Size(); cW < 900 {
-					label = "◎ " + prov.Agent
-					if item.prov == 1 {
-						label = prov.Badge
-					}
-				}
-				tagCol := rowAccent(t)
-				borderAlpha := float32(0.26)
-				if strings.EqualFold(prov.Agent, "human") {
-					tagCol = woodColor(t)
-					borderAlpha = 0.28
-				}
-				bgCol := tagCol.Alpha(0.10)
-				borderCol := tagCol.Alpha(borderAlpha)
-				if selected {
-					bgCol = tagCol.Alpha(0.16)
-					borderCol = tagCol.Alpha(0.40)
-				}
-				pill := ui.Row(c.Key("prov-pill-"+hashHex(item.hash))).
-					Padding(1, 6).Radius(9).AlignItems(ui.Center).Shrink(0).MaxWidth(220).Clip().
-					Background(bgCol).Border(1, borderCol).
-					Tooltip(prov.Description()).ContextMenu(func(m *ui.Menu) {
-					if m.Item(tr("按此 Agent 筛选")).Chosen() {
-						tab.searchKind = "Agent"
-						tab.searchText = prov.Agent
-						a.searchHistory(tab)
-					}
-					if prov.Model != "" && m.Item(tr("按此模型筛选")).Chosen() {
-						tab.searchKind = "模型"
-						tab.searchText = normalizeModel(prov.Model)
-						a.searchHistory(tab)
-					}
-				})
-				pill.Children(func() {
-					ui.Text(c, label).SingleLine().FontSize(11).FontWeight(500).TextColor(tagCol)
-				})
+			if !hasProvCol {
+				a.renderProvenancePill(c, tab, item, selected, 220)
 			}
 			text := item.subject
 			if text == "" {
@@ -662,6 +678,11 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 			if len(item.parents) > 1 {
 				e.TextColor(muted)
 			}
+		case "provenance":
+			if worktree {
+				return
+			}
+			a.renderProvenancePill(c, tab, item, selected, 0)
 		case "date":
 			text := item.whenText()
 			if worktree {
