@@ -1,3 +1,19 @@
+## 0.11.3 - 2026-12-02
+
+### 更新内容
+
+- 全面精修界面与动效：提炼全局弹簧动效，升级顶栏胶囊、侧边栏层次与暖木年轮状态条、首页迎宾画布、提交表格语义徽章与哈希复制反馈，以及底部审阅工作台与平滑提交卡。
+- 提交图谱「年轮」标识独立成列：当仓库存在年轮记录且窗口宽度充足时单独展示「年轮」列，避免与分支、标签及提交说明拥挤，并优化「哈希」列边距。
+- 隔离远程获取（fetch）与本地状态刷新及本地写操作，优化看板瀑布流高度缓存与侧栏列表样式。
+- 完成 `internal/app`、`internal/gitx`、`internal/uikit` 与 `internal/i18n` 内部包拆分，并将 `cmd/xylring-main` 收薄为纯入口。
+
+### Changes
+
+- Polish UI and motion across the app: extract shared spring motion, refine top-bar capsules, sidebar hierarchy with warm wood provenance status bar, welcome canvas, commit table semantic badges and hash copy feedback, and the bottom inspection workbench.
+- Separate the commit graph provenance badge into a dedicated `Provenance` column when provenance records exist on standard widths, preventing crowding with branch/tag badges and commit subjects, and adjust `Hash` column margin.
+- Isolate remote fetch from local status refresh and write operations, and optimize board masonry height caching and sidebar list styling.
+- Complete internal package extraction (`internal/app`, `internal/gitx`, `internal/uikit`, `internal/i18n`) and slim `cmd/xylring-main` down to a thin entrypoint.
+
 ## 0.11.2 - 2026-11-27
 
 ### 更新内容
