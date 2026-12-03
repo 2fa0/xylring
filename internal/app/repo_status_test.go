@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -556,5 +557,32 @@ func TestApplyWorktreePreservesTrackingSummaryWhenUnfocused(t *testing.T) {
 	branch, dirty, ahead, behind := a.repoStatus(tab1.path)
 	if branch != "master" || dirty || ahead != 1 || behind != 2 {
 		t.Fatalf("失焦后 repoStatus(%q) = (%q, %v, %d, %d), want (\"master\", false, 1, 2)", tab1.path, branch, dirty, ahead, behind)
+	}
+}
+
+func TestRepoSummaryPorcelainBranchStates(t *testing.T) {
+	dir, git := initTestRepo(t)
+	ctx := context.Background()
+	if s := queryRepoSummaryWithWorktrees(ctx, dir, false); s.branch != "尚无提交" || s.hasUpstream || s.dirty {
+		t.Fatalf("unborn summary = %+v", s)
+	}
+	git("commit", "--allow-empty", "-m", "base")
+	base := strings.TrimSpace(string(git("rev-parse", "HEAD")))
+	git("commit", "--allow-empty", "-m", "local")
+	if s := queryRepoSummaryWithWorktrees(ctx, dir, false); s.branch != "main" || s.hasUpstream {
+		t.Fatalf("local summary = %+v", s)
+	}
+	git("checkout", "-b", "upstream", base)
+	git("commit", "--allow-empty", "-m", "remote 1")
+	git("commit", "--allow-empty", "-m", "remote 2")
+	git("checkout", "main")
+	git("branch", "--set-upstream-to=upstream", "main")
+	git("config", "status.aheadBehind", "false")
+	if s := queryRepoSummaryWithWorktrees(ctx, dir, false); !s.hasUpstream || s.upstream != "upstream" || s.ahead != 1 || s.behind != 2 {
+		t.Fatalf("divergent summary = %+v", s)
+	}
+	git("checkout", "--detach", base)
+	if s := queryRepoSummaryWithWorktrees(ctx, dir, false); s.branch != "分离头指针 "+base[:7] || s.hasUpstream {
+		t.Fatalf("detached summary = %+v", s)
 	}
 }

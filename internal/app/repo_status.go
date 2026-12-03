@@ -1,21 +1,25 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type repoSummary struct {
-	branch      string
-	dirty       bool
-	checked     time.Time
-	ahead       int
-	behind      int
-	upstream    string
-	hasUpstream bool
-	worktrees   []repoWorktree
+	branch           string
+	dirty            bool
+	checked          time.Time
+	ahead            int
+	behind           int
+	upstream         string
+	hasUpstream      bool
+	worktrees        []repoWorktree
+	worktreesChecked time.Time
 }
 
 func repoSummaryEqual(a, b repoSummary) bool {
@@ -42,31 +46,61 @@ func queryRepoSummaryWithWorktrees(ctx context.Context, dir string, includeWorkt
 		s.branch = "仓库不可用"
 		return s
 	}
-	branch, err := runGit(ctx, dir, "symbolic-ref", "-q", "--short", "HEAD")
-	if err == nil {
-		s.branch = strings.TrimSpace(string(branch))
-	} else if short, serr := runGit(ctx, dir, "rev-parse", "--short", "HEAD"); serr == nil {
-		s.branch = "分离头指针 " + strings.TrimSpace(string(short))
-	} else {
-		if _, e := runGit(ctx, dir, "rev-parse", "--git-dir"); e != nil {
-			s.branch = "仓库不可用"
-		} else {
-			s.branch = "尚无提交"
-		}
+	out, err := runGit(ctx, dir, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--ahead-behind", "-z", "--untracked-files=normal")
+	if err != nil {
+		s.branch = "仓库不可用"
+		return s
 	}
-	out, err := runGit(ctx, dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
-	if err == nil {
-		s.dirty = len(out) > 0
-	}
-	sync, _ := queryTrackingStatus(ctx, dir)
-	s.hasUpstream = sync.hasUpstream
-	s.upstream = sync.upstream
-	s.ahead = sync.ahead
-	s.behind = sync.behind
-	if includeWorktrees && s.branch != "仓库不可用" && !isDockerRepoPath(dir) {
-		if linked, werr := listWorktrees(ctx, dir); werr == nil {
+	s = parseRepoSummary(out)
+	s.checked = time.Now()
+	if includeWorktrees && !isDockerRepoPath(dir) {
+		if linked, err := listWorktrees(ctx, dir); err == nil {
 			s.worktrees = linked
+			s.worktreesChecked = time.Now()
 		}
+	}
+	return s
+}
+
+func parseRepoSummary(out []byte) repoSummary {
+	var s repoSummary
+	var oid string
+	for len(out) > 0 {
+		record, rest, _ := bytes.Cut(out, []byte{0})
+		out = rest
+		if len(record) == 0 {
+			continue
+		}
+		if !bytes.HasPrefix(record, []byte("# ")) {
+			// The rest consists of paths, including a separate old path for renames.
+			s.dirty = true
+			break
+		}
+		name, value, _ := strings.Cut(string(record[2:]), " ")
+		switch name {
+		case "branch.oid":
+			oid = value
+		case "branch.head":
+			s.branch = value
+		case "branch.upstream":
+			s.upstream = value
+		case "branch.ab":
+			ahead, behind, ok := strings.Cut(value, " -")
+			if ok && strings.HasPrefix(ahead, "+") {
+				s.ahead, _ = strconv.Atoi(ahead[1:])
+				s.behind, _ = strconv.Atoi(behind)
+				s.hasUpstream = true
+			}
+		}
+	}
+	if !s.hasUpstream {
+		s.upstream = ""
+	}
+	switch {
+	case oid == "(initial)":
+		s.branch = "尚无提交"
+	case s.branch == "(detached)" && len(oid) >= 7:
+		s.branch = "分离头指针 " + oid[:7]
 	}
 	return s
 }
@@ -133,7 +167,7 @@ func (a *app) ensureRepoSummary(path string) {
 	}
 }
 
-// Only visible rows need periodic status. A batch uses one worker and one UI update.
+// Only visible rows need periodic status.
 func (a *app) visibleRepoPaths() []string {
 	rows := a.sidebarRows(a.visibleRepoItems())
 	first, last := a.repoListState.Visible()
@@ -170,19 +204,27 @@ func (a *app) refreshSummaryBatch(paths []string) {
 		a.summaryMu.Unlock()
 		return
 	}
+	type request struct {
+		path      string
+		worktrees bool
+	}
 	pending := make(map[string]bool)
+	jobs := make(chan request, len(paths))
 	for _, path := range paths {
-		if path == "" {
+		if path == "" || pending[path] {
 			continue
 		}
 		if tab := a.activeTab(); tab != nil && tab.path == path && tab.loaded {
 			continue
 		}
-		if s, ok := a.repoSummaries[path]; ok && time.Since(s.checked) < repoSummaryInterval {
+		s := a.repoSummaries[path]
+		if time.Since(s.checked) < repoSummaryInterval {
 			continue
 		}
 		pending[path] = true
+		jobs <- request{path, topLevelPaths[path] && time.Since(s.worktreesChecked) >= 30*time.Second}
 	}
+	close(jobs)
 	if len(pending) == 0 {
 		a.summaryMu.Unlock()
 		return
@@ -193,46 +235,67 @@ func (a *app) refreshSummaryBatch(paths []string) {
 	a.summaryMu.Unlock()
 	go func() {
 		defer batchCancel()
-		results := make(map[string]repoSummary, len(pending))
-		for path := range pending {
-			if batchCtx.Err() != nil {
-				break
-			}
-			ctx, cancel := context.WithTimeout(batchCtx, 5*time.Second)
-			results[path] = queryRepoSummaryWithWorktrees(ctx, path, topLevelPaths[path])
-			cancel()
+		type result struct {
+			path    string
+			summary repoSummary
+		}
+		results := make(chan result)
+		var workers sync.WaitGroup
+		for range min(3, len(pending)) {
+			workers.Go(func() {
+				for req := range jobs {
+					if batchCtx.Err() != nil {
+						return
+					}
+					ctx, cancel := context.WithTimeout(batchCtx, 5*time.Second)
+					summary := queryRepoSummaryWithWorktrees(ctx, req.path, req.worktrees)
+					cancel()
+					if batchCtx.Err() == nil {
+						results <- result{req.path, summary}
+					}
+				}
+			})
+		}
+		go func() {
+			workers.Wait()
+			close(results)
+		}()
+		for r := range results {
+			a.onMain(func() { a.installRepoSummary(r.path, r.summary) })
 		}
 		a.onMain(func() {
 			a.summaryMu.Lock()
 			a.summaryRunning = nil
 			a.summaryCancel = nil
-			if a.closed {
-				a.summaryMu.Unlock()
-				return
-			}
-			if a.repoSummaries == nil {
-				a.repoSummaries = make(map[string]repoSummary)
-			}
-			changed := false
-			for path, result := range results {
-				old, ok := a.repoSummaries[path]
-				if ok && result.worktrees == nil {
-					result.worktrees = old.worktrees
-				} else if result.worktrees != nil {
-					if tab := a.tabByPath(path); tab != nil && tab.loaded && tab != a.activeTab() && !slices.Equal(tab.worktrees, result.worktrees) {
-						tab.worktrees = result.worktrees
-						changed = true
-					}
-				}
-				changed = changed || !ok || !repoSummaryEqual(old, result)
-				a.repoSummaries[path] = result
-			}
 			a.summaryMu.Unlock()
-			if changed && a.win != nil {
-				a.win.Invalidate()
-			}
 		})
 	}()
+}
+
+func (a *app) installRepoSummary(path string, result repoSummary) {
+	if a.closed {
+		return
+	}
+	if tab := a.activeTab(); tab != nil && tab.path == path && tab.loaded {
+		return
+	}
+	a.summaryMu.Lock()
+	if a.repoSummaries == nil {
+		a.repoSummaries = make(map[string]repoSummary)
+	}
+	old, ok := a.repoSummaries[path]
+	tabChanged := false
+	if result.worktreesChecked.IsZero() {
+		result.worktrees, result.worktreesChecked = old.worktrees, old.worktreesChecked
+	} else if tab := a.tabByPath(path); tab != nil && tab.loaded && !slices.Equal(tab.worktrees, result.worktrees) {
+		tab.worktrees = result.worktrees
+		tabChanged = true
+	}
+	a.repoSummaries[path] = result
+	a.summaryMu.Unlock()
+	if (tabChanged || !ok || !repoSummaryEqual(old, result)) && a.win != nil {
+		a.win.Invalidate()
+	}
 }
 
 func displayBranch(branch string) string {

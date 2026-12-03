@@ -125,15 +125,11 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	t.worktreeFiles = files
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
-		a.repoSummaries[t.path] = repoSummary{
-			branch:      t.branch,
-			dirty:       count > 0,
-			checked:     time.Now(),
-			ahead:       t.ahead,
-			behind:      t.behind,
-			upstream:    t.upstream,
-			hasUpstream: t.hasUpstream,
-		}
+		summary := a.repoSummaries[t.path]
+		summary.branch, summary.dirty, summary.checked = t.branch, count > 0, time.Now()
+		summary.ahead, summary.behind = t.ahead, t.behind
+		summary.upstream, summary.hasUpstream = t.upstream, t.hasUpstream
+		a.repoSummaries[t.path] = summary
 	}
 	a.summaryMu.Unlock()
 	hasRow := t.hasWorktreeRow()

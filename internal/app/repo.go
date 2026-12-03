@@ -876,15 +876,14 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 	t.incoming, t.outgoing = hashSet(meta.incoming), hashSet(meta.outgoing)
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
-		a.repoSummaries[t.path] = repoSummary{
-			branch:      t.branch,
-			dirty:       t.worktreeCount > 0,
-			checked:     time.Now(),
-			ahead:       t.ahead,
-			behind:      t.behind,
-			upstream:    t.upstream,
-			hasUpstream: t.hasUpstream,
+		summary := a.repoSummaries[t.path]
+		summary.branch, summary.dirty, summary.checked = t.branch, t.worktreeCount > 0, time.Now()
+		summary.ahead, summary.behind = t.ahead, t.behind
+		summary.upstream, summary.hasUpstream = t.upstream, t.hasUpstream
+		if meta.worktrees != nil {
+			summary.worktrees, summary.worktreesChecked = meta.worktrees, time.Now()
 		}
+		a.repoSummaries[t.path] = summary
 	}
 	a.summaryMu.Unlock()
 	a.installHistoryPage(t, p)
