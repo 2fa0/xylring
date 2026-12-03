@@ -46,6 +46,8 @@ type repoWorktree struct {
 	locked   string
 	prunable string
 	bare     bool
+	adminDir string
+	adminID  string
 }
 
 const (
@@ -117,6 +119,8 @@ type repoTab struct {
 	worktrees         []repoWorktree // 挂在仓库行下面的子行，主工作树不在里面。
 	worktreesChecked  time.Time
 	worktreeParent    string
+	worktreeAdminDir  string
+	worktreeAdminID   string
 	wtParentChecking  bool
 	wtParentCheckedAt time.Time
 	pullBusy     bool

@@ -74,10 +74,12 @@ type app struct {
 	picking           bool
 	banner            string
 	bannerPath        string
+	bannerDraft       string
 	pendingToast      string
 	found             []string
 	foundFrom         string
 	foundGen          int
+	nestedScanGen     map[string]int
 	closed            bool
 	watchCancel       context.CancelFunc
 	scanCancel        context.CancelFunc
@@ -823,11 +825,18 @@ func (a *app) globalAlertBanner(c *ui.Context, tab *repoTab) {
 			}
 		})
 		a.gitLogBannerButton(c)
-		copyText := a.banner
-		if location != "" {
-			copyText = a.banner + "\n" + location
+		if a.bannerDraft != "" {
+			if ui.Button(c.Key("banner-copy-draft"), tr("复制草稿")).Clicked() {
+				c.Services().WriteClipboard(a.bannerDraft)
+				c.Toast(tr("已复制草稿"))
+			}
+		} else {
+			copyText := a.banner
+			if location != "" {
+				copyText = a.banner + "\n" + location
+			}
+			copyIconButton(c, "banner-copy-err", tr("复制错误信息"), copyText)
 		}
-		copyIconButton(c, "banner-copy-err", tr("复制错误信息"), copyText)
 		if closeBtn := closeIconButton(c, "banner-close", tr("关闭提示")); closeBtn.Clicked() {
 			a.setBanner("", "")
 		}

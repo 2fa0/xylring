@@ -600,7 +600,7 @@ func (a *app) worktreeCommitDraft(wtPath string) string {
 	if wtPath == "" {
 		return ""
 	}
-	if t := a.tabByPath(wtPath); t != nil {
+	if t := a.tabByPathMatching(wtPath); t != nil {
 		if strings.TrimSpace(t.commitMsg) != "" {
 			return t.commitMsg
 		}
@@ -610,7 +610,54 @@ func (a *app) worktreeCommitDraft(wtPath string) string {
 			return r.Draft
 		}
 	}
+	for _, t := range a.tabs {
+		if t != nil && !t.closed && repoContains(wtPath, t.path) && strings.TrimSpace(t.commitMsg) != "" {
+			return t.commitMsg
+		}
+	}
+	for _, r := range a.preservedRepos {
+		if repoContains(wtPath, r.Path) && strings.TrimSpace(r.Draft) != "" {
+			return r.Draft
+		}
+	}
 	return ""
+}
+
+func resolveLinkedWorktreeIdentity(wtPath string) (adminDir, adminID string) {
+	if wtPath == "" || isDockerRepoPath(wtPath) {
+		return "", ""
+	}
+	if _, _, isWSL := parseWSLUNCPath(wtPath); isWSL {
+		return "", ""
+	}
+	dotGit := filepath.Join(wtPath, ".git")
+	info, err := os.Lstat(dotGit)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", ""
+	}
+	f, err := os.Open(dotGit)
+	if err != nil {
+		return "", ""
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 4096))
+	if err != nil {
+		return "", ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
+	line = strings.TrimSuffix(line, "\r")
+	if !strings.HasPrefix(line, "gitdir:") {
+		return "", ""
+	}
+	target := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+	if target == "" {
+		return "", ""
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(wtPath, target)
+	}
+	adminDir = evalPathPrefix(target)
+	return adminDir, worktreeAdminIdentity(adminDir)
 }
 
 func findWorktreeInList(list []repoWorktree, wtPath string) (repoWorktree, bool) {
@@ -679,14 +726,13 @@ func filterWorktreesForSibling(linked []repoWorktree, selfPath, parentRepo strin
 	return out
 }
 
-func scrubRemovedFromWorktrees(list []repoWorktree, removedPath string) ([]repoWorktree, bool) {
-	if len(list) == 0 {
+func scrubRemovedSetFromWorktrees(list []repoWorktree, removed *worktreeMembership) ([]repoWorktree, bool) {
+	if len(list) == 0 || len(removed.list) == 0 {
 		return list, false
 	}
-	removedCanon := canonicalRepoDir(removedPath)
 	changed := false
 	for _, wt := range list {
-		if canonicalRepoDir(wt.path) == removedCanon || sameWorktreePath(wt.path, removedPath) {
+		if removed.contains(wt.path) {
 			changed = true
 			break
 		}
@@ -694,9 +740,9 @@ func scrubRemovedFromWorktrees(list []repoWorktree, removedPath string) ([]repoW
 	if !changed {
 		return list, false
 	}
-	out := make([]repoWorktree, 0, len(list)-1)
+	out := make([]repoWorktree, 0, len(list))
 	for _, wt := range list {
-		if canonicalRepoDir(wt.path) == removedCanon || sameWorktreePath(wt.path, removedPath) {
+		if removed.contains(wt.path) {
 			continue
 		}
 		out = append(out, wt)
@@ -704,30 +750,55 @@ func scrubRemovedFromWorktrees(list []repoWorktree, removedPath string) ([]repoW
 	return out, true
 }
 
-func (a *app) applyParentWorktreeList(parentRepo string, linked []repoWorktree) {
-	a.applyParentWorktreeListAt(parentRepo, linked, time.Now())
+func (a *app) applyParentWorktreeList(parentRepo string, linked []repoWorktree) bool {
+	return a.applyParentWorktreeListAt(parentRepo, linked, time.Now())
 }
 
-func (a *app) applyParentWorktreeListAt(parentRepo string, linked []repoWorktree, checkedAt time.Time) {
+func (a *app) applyParentWorktreeListAt(parentRepo string, linked []repoWorktree, checkedAt time.Time) bool {
 	if parentRepo == "" {
-		return
+		return false
 	}
 	if checkedAt.IsZero() {
 		checkedAt = time.Now()
 	}
+	var parentTab *repoTab
+	for _, tab := range a.tabs {
+		if tab != nil && !tab.closed && sameWorktreePath(tab.path, parentRepo) {
+			parentTab = tab
+			break
+		}
+	}
 	var prevWorktrees []repoWorktree
 	hasPrev := false
+	a.summaryMu.Lock()
+	if a.repoSummaries == nil {
+		a.repoSummaries = make(map[string]repoSummary)
+	}
+	var newerCutoff time.Time
+	if parentTab != nil && parentTab.loaded {
+		newerCutoff = parentTab.worktreesChecked
+		prevWorktrees = parentTab.worktrees
+		hasPrev = true
+	}
+	if old, ok := a.repoSummaries[parentRepo]; ok {
+		if old.worktreesChecked.After(newerCutoff) {
+			newerCutoff = old.worktreesChecked
+		}
+		if !hasPrev {
+			prevWorktrees = old.worktrees
+		}
+	}
+	if !newerCutoff.IsZero() && checkedAt.Before(newerCutoff) {
+		a.summaryMu.Unlock()
+		return false
+	}
 	for _, tab := range a.tabs {
 		if tab == nil || tab.closed || !tab.loaded {
 			continue
 		}
 		if sameWorktreePath(tab.path, parentRepo) {
-			if tab.worktreesChecked.IsZero() || !checkedAt.Before(tab.worktreesChecked) {
-				prevWorktrees = tab.worktrees
-				hasPrev = true
-				tab.worktrees = linked
-				tab.worktreesChecked = checkedAt
-			}
+			tab.worktrees = linked
+			tab.worktreesChecked = checkedAt
 			continue
 		}
 		if tab.worktreeParent != "" && sameWorktreePath(tab.worktreeParent, parentRepo) {
@@ -737,15 +808,8 @@ func (a *app) applyParentWorktreeListAt(parentRepo string, linked []repoWorktree
 			}
 		}
 	}
-	a.summaryMu.Lock()
-	if a.repoSummaries == nil {
-		a.repoSummaries = make(map[string]repoSummary)
-	}
 	for path, old := range a.repoSummaries {
 		if sameWorktreePath(path, parentRepo) {
-			if !hasPrev {
-				prevWorktrees = old.worktrees
-			}
 			if old.worktreesChecked.IsZero() || !checkedAt.Before(old.worktreesChecked) {
 				old.worktrees = linked
 				old.worktreesChecked = checkedAt
@@ -763,20 +827,63 @@ func (a *app) applyParentWorktreeListAt(parentRepo string, linked []repoWorktree
 	}
 	a.summaryMu.Unlock()
 	a.reconcileRemovedWorktrees(parentRepo, prevWorktrees, linked)
+	return true
 }
 
 type worktreeMembership struct {
 	canon map[string]struct{}
 	eval  map[string]struct{}
+	memo  map[string]string
 	list  []repoWorktree
 }
 
-func newWorktreeMembership(list []repoWorktree) *worktreeMembership {
+func evalPathPrefixMemo(p string, memo map[string]string) string {
+	clean := canonicalRepoDir(p)
+	if clean == "" || isDockerRepoPath(clean) {
+		return clean
+	}
+	if _, _, isWSL := parseWSLUNCPath(clean); isWSL {
+		return clean
+	}
+	if cached, ok := memo[clean]; ok {
+		return cached
+	}
+	if info, err := os.Lstat(clean); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		resolved := evalPathPrefix(clean)
+		memo[clean] = resolved
+		return resolved
+	}
+	parent := filepath.Dir(clean)
+	if parent == clean {
+		memo[clean] = clean
+		return clean
+	}
+	resolvedParent, ok := memo[parent]
+	if !ok {
+		resolvedParent = evalPathPrefixMemo(parent, memo)
+	}
+	resolved := filepath.Join(resolvedParent, filepath.Base(clean))
+	memo[clean] = resolved
+	return resolved
+}
+
+func newWorktreeMembership(list []repoWorktree, memo map[string]string) *worktreeMembership {
+	if memo == nil {
+		memo = make(map[string]string)
+	}
 	canon := make(map[string]struct{}, len(list))
 	for _, wt := range list {
 		canon[canonicalRepoDir(wt.path)] = struct{}{}
 	}
-	return &worktreeMembership{canon: canon, list: list}
+	return &worktreeMembership{canon: canon, memo: memo, list: list}
+}
+
+func newPathMembership(paths []string, memo map[string]string) *worktreeMembership {
+	list := make([]repoWorktree, len(paths))
+	for i, p := range paths {
+		list[i] = repoWorktree{path: p}
+	}
+	return newWorktreeMembership(list, memo)
 }
 
 func (m *worktreeMembership) contains(path string) bool {
@@ -789,52 +896,61 @@ func (m *worktreeMembership) contains(path string) bool {
 	if m.eval == nil {
 		m.eval = make(map[string]struct{}, len(m.list))
 		for _, wt := range m.list {
-			m.eval[evalPathPrefix(wt.path)] = struct{}{}
+			m.eval[evalPathPrefixMemo(wt.path, m.memo)] = struct{}{}
 		}
 	}
-	_, ok := m.eval[evalPathPrefix(path)]
+	_, ok := m.eval[evalPathPrefixMemo(path, m.memo)]
 	return ok
 }
 
-func tabBranchForMoveMatch(t *repoTab) string {
-	if t == nil || t.branch == "" || t.branch == "尚无提交" || t.branch == "仓库不可用" || strings.HasPrefix(t.branch, "分离头指针 ") {
-		return ""
-	}
-	return t.branch
-}
-
-func matchMovedWorktreeTarget(oldWt repoWorktree, added []repoWorktree, branchCount map[string]int, detachedHeadCount map[[20]byte]int) (repoWorktree, bool) {
-	if oldWt.branch != "" {
-		if branchCount[oldWt.branch] != 1 {
-			return repoWorktree{}, false
-		}
-		for _, cand := range added {
-			if cand.branch == oldWt.branch && isGitWorkTree(cand.path) {
-				return cand, true
-			}
-		}
+func matchMovedWorktreeTarget(oldWt repoWorktree, added []repoWorktree) (repoWorktree, bool) {
+	if oldWt.adminDir == "" || oldWt.adminID == "" {
 		return repoWorktree{}, false
 	}
-	if oldWt.head != zeroHash && detachedHeadCount[oldWt.head] == 1 {
-		for _, cand := range added {
-			if cand.branch == "" && cand.head == oldWt.head && isGitWorkTree(cand.path) {
-				return cand, true
-			}
+	for _, cand := range added {
+		if cand.adminDir == oldWt.adminDir && cand.adminID == oldWt.adminID && isGitWorkTree(cand.path) {
+			return cand, true
 		}
 	}
 	return repoWorktree{}, false
 }
 
-func (a *app) migrateMovedWorktree(parentRepo, oldPath, newPath string) {
+func (a *app) migrateMovedWorktree(parentRepo, oldPath, newPath, adminDir, adminID string) {
 	if oldPath == "" || newPath == "" || sameWorktreePath(oldPath, newPath) {
 		return
 	}
-	for _, tab := range a.tabs {
+	destTab := a.tabByPathMatching(newPath)
+	for i := len(a.tabs) - 1; i >= 0; i-- {
+		tab := a.tabs[i]
 		if tab == nil || tab.closed || !sameWorktreePath(tab.path, oldPath) {
+			continue
+		}
+		if destTab != nil && destTab != tab {
+			if strings.TrimSpace(tab.commitMsg) != "" {
+				if strings.TrimSpace(destTab.commitMsg) == "" {
+					destTab.commitMsg = tab.commitMsg
+					destTab.commitAmend = tab.commitAmend
+					destTab.commitProv = tab.commitProv
+					destTab.commitProvEdited = tab.commitProvEdited
+				} else if destTab.commitMsg != tab.commitMsg {
+					a.setDraftRecoveryBanner(tab.commitMsg)
+				}
+			}
+			if a.activeTab() == tab {
+				if destIdx := a.tabIndex(destTab.path); destIdx >= 0 {
+					a.activate(destIdx)
+				}
+			}
+			tab.restorePending = false
+			a.closeTab(i)
 			continue
 		}
 		tab.path = newPath
 		tab.worktreeParent = parentRepo
+		if adminDir != "" {
+			tab.worktreeAdminDir = adminDir
+			tab.worktreeAdminID = adminID
+		}
 		tab.worktreeCache = nil
 		tab.refWatch = nil
 		tab.refsChecked = time.Time{}
@@ -843,25 +959,55 @@ func (a *app) migrateMovedWorktree(parentRepo, oldPath, newPath string) {
 			a.reload(tab)
 		}
 	}
-	for i := range a.preservedRepos {
-		if sameWorktreePath(a.preservedRepos[i].Path, oldPath) {
-			a.preservedRepos[i].Path = newPath
+	dedupSaved := make([]savedRepo, 0, len(a.preservedRepos))
+	seenSaved := false
+	for _, r := range a.preservedRepos {
+		if sameWorktreePath(r.Path, oldPath) || sameWorktreePath(r.Path, newPath) {
+			if seenSaved {
+				continue
+			}
+			r.Path = newPath
 			if parentRepo != "" {
-				a.preservedRepos[i].WorktreeParent = parentRepo
+				r.WorktreeParent = parentRepo
 			}
+			if adminID != "" {
+				r.WorktreeAdminID = adminID
+			}
+			seenSaved = true
 		}
+		dedupSaved = append(dedupSaved, r)
 	}
-	for i := range a.found {
-		if sameWorktreePath(a.found[i], oldPath) {
-			a.found[i] = newPath
+	a.preservedRepos = dedupSaved
+
+	dedupFound := make([]string, 0, len(a.found))
+	seenNewFound := false
+	for _, p := range a.found {
+		if sameWorktreePath(p, oldPath) || sameWorktreePath(p, newPath) {
+			if seenNewFound {
+				continue
+			}
+			p = newPath
+			seenNewFound = true
 		}
+		dedupFound = append(dedupFound, p)
 	}
+	a.found = dedupFound
+	if a.foundFrom != "" && sameWorktreePath(a.foundFrom, oldPath) {
+		a.foundFrom = newPath
+	}
+
 	if slices.ContainsFunc(a.recent, func(p string) bool { return sameWorktreePath(p, oldPath) }) {
-		updated := slices.Clone(a.recent)
-		for i := range updated {
-			if sameWorktreePath(updated[i], oldPath) {
-				updated[i] = newPath
+		updated := make([]string, 0, len(a.recent))
+		seenRecent := false
+		for _, p := range a.recent {
+			if sameWorktreePath(p, oldPath) || sameWorktreePath(p, newPath) {
+				if seenRecent {
+					continue
+				}
+				p = newPath
+				seenRecent = true
 			}
+			updated = append(updated, p)
 		}
 		a.setRecent(updated)
 	}
@@ -876,6 +1022,7 @@ func (a *app) migrateMovedWorktree(parentRepo, oldPath, newPath string) {
 	}
 	a.summaryMu.Unlock()
 	delete(a.wtProbedAt, evalPathPrefix(oldPath))
+	delete(a.nestedScanGen, evalPathPrefix(oldPath))
 }
 
 func (a *app) reconcileRemovedWorktrees(parentRepo string, prev, next []repoWorktree) {
@@ -893,7 +1040,8 @@ func (a *app) reconcileRemovedWorktrees(parentRepo string, prev, next []repoWork
 		return
 	}
 
-	nextSet := newWorktreeMembership(next)
+	evalMemo := make(map[string]string, len(prev)+len(next))
+	nextSet := newWorktreeMembership(next, evalMemo)
 	var missing []repoWorktree
 	seenMissing := make(map[string]struct{})
 	addMissing := func(wt repoWorktree) {
@@ -914,9 +1062,9 @@ func (a *app) reconcileRemovedWorktrees(parentRepo string, prev, next []repoWork
 	for _, tab := range childTabs {
 		if !nextSet.contains(tab.path) {
 			addMissing(repoWorktree{
-				path:   tab.path,
-				branch: tabBranchForMoveMatch(tab),
-				head:   tab.head,
+				path:     tab.path,
+				adminDir: tab.worktreeAdminDir,
+				adminID:  tab.worktreeAdminID,
 			})
 		}
 	}
@@ -924,18 +1072,11 @@ func (a *app) reconcileRemovedWorktrees(parentRepo string, prev, next []repoWork
 		return
 	}
 
-	prevSet := newWorktreeMembership(prev)
+	prevSet := newWorktreeMembership(prev, evalMemo)
 	var added []repoWorktree
-	branchCount := map[string]int{}
-	detachedHeadCount := map[[20]byte]int{}
 	for _, wt := range next {
 		if !prevSet.contains(wt.path) {
 			added = append(added, wt)
-			if wt.branch != "" {
-				branchCount[wt.branch]++
-			} else if wt.head != zeroHash {
-				detachedHeadCount[wt.head]++
-			}
 		}
 	}
 
@@ -944,14 +1085,14 @@ func (a *app) reconcileRemovedWorktrees(parentRepo string, prev, next []repoWork
 		if wt.path == "" || isDockerRepoPath(wt.path) || isGitWorkTree(wt.path) {
 			continue
 		}
-		if target, ok := matchMovedWorktreeTarget(wt, added, branchCount, detachedHeadCount); ok {
-			a.migrateMovedWorktree(parentRepo, wt.path, target.path)
+		if target, ok := matchMovedWorktreeTarget(wt, added); ok {
+			a.migrateMovedWorktree(parentRepo, wt.path, target.path, target.adminDir, target.adminID)
 			continue
 		}
 		removed = append(removed, wt.path)
 	}
-	for _, path := range removed {
-		a.cleanupRemovedWorktreeState(parentRepo, path, true)
+	if len(removed) > 0 {
+		a.cleanupRemovedWorktreesState(parentRepo, removed, true)
 	}
 }
 
@@ -968,7 +1109,9 @@ func (a *app) probeParentWorktreeRemoval(parentRepo, wtPath string, keepRunning 
 			if a.closed || (keepRunning != nil && !keepRunning()) || err != nil {
 				return
 			}
-			a.applyParentWorktreeListAt(parentRepo, linked, checkedAt)
+			if !a.applyParentWorktreeListAt(parentRepo, linked, checkedAt) {
+				return
+			}
 			if _, ok := findWorktreeInList(linked, wtPath); !ok && !isGitWorkTree(wtPath) {
 				a.cleanupRemovedWorktreeState(parentRepo, wtPath, true)
 			}
@@ -1040,42 +1183,73 @@ func (a *app) cleanupRemovedWorktreeState(parentRepo, removedPath string, preser
 	if removedPath == "" {
 		return
 	}
+	a.cleanupRemovedWorktreesState(parentRepo, []string{removedPath}, preserveDraft)
+}
+
+func (a *app) cleanupRemovedWorktreesState(parentRepo string, removedPaths []string, preserveDraft bool) {
+	if len(removedPaths) == 0 {
+		return
+	}
+	evalMemo := make(map[string]string, len(removedPaths))
+	removedSet := newPathMembership(removedPaths, evalMemo)
 	activePath := ""
 	if active := a.activeTab(); active != nil {
 		activePath = active.path
 	}
-	wasActive := activePath != "" && sameWorktreePath(activePath, removedPath)
+	wasActive := activePath != "" && removedSet.contains(activePath)
 
 	if wasActive && parentRepo != "" {
 		for i, tab := range a.tabs {
-			if sameWorktreePath(tab.path, parentRepo) && !sameWorktreePath(tab.path, removedPath) {
+			if sameWorktreePath(tab.path, parentRepo) && !removedSet.contains(tab.path) {
 				a.activate(i)
 				break
 			}
 		}
 	}
-	preservedDraft := false
-	isRemovedOrNested := func(p string) bool {
-		if sameWorktreePath(p, removedPath) {
-			return true
-		}
-		return repoContains(removedPath, p) && !isGitWorkTree(p)
+
+	isExactRemoved := func(p string) bool {
+		return removedSet.contains(p)
 	}
-	for i := len(a.tabs) - 1; i >= 0; i-- {
-		if isRemovedOrNested(a.tabs[i].path) {
-			if preserveDraft && a.preserveTabDraft(a.tabs[i]) {
-				preservedDraft = true
-				a.tabs[i].restorePending = false
-			}
-			a.closeTab(i)
-		}
-	}
-	a.preservedRepos = slices.DeleteFunc(a.preservedRepos, func(r savedRepo) bool {
-		if !isRemovedOrNested(r.Path) {
+	isNestedUnderRemoved := func(p string) bool {
+		if isGitWorkTree(p) {
 			return false
 		}
-		if preserveDraft && strings.TrimSpace(r.Draft) != "" {
-			preservedDraft = true
+		for _, root := range removedPaths {
+			if repoContains(root, p) {
+				return true
+			}
+		}
+		return false
+	}
+	isRemovedOrNested := func(p string) bool {
+		return isExactRemoved(p) || isNestedUnderRemoved(p)
+	}
+
+	preservedDraftText := ""
+	for i := len(a.tabs) - 1; i >= 0; i-- {
+		tab := a.tabs[i]
+		exact := isExactRemoved(tab.path)
+		if !exact && !isNestedUnderRemoved(tab.path) {
+			continue
+		}
+		// Nested repo drafts were never confirmed in the outer worktree removal dialog.
+		keepTabDraft := preserveDraft || !exact
+		if keepTabDraft && a.preserveTabDraft(tab) {
+			preservedDraftText = tab.commitMsg
+			tab.restorePending = false
+		}
+		a.closeTab(i)
+	}
+	a.preservedRepos = slices.DeleteFunc(a.preservedRepos, func(r savedRepo) bool {
+		exact := isExactRemoved(r.Path)
+		if !exact && !isNestedUnderRemoved(r.Path) {
+			return false
+		}
+		keepSavedDraft := preserveDraft || !exact
+		if keepSavedDraft && strings.TrimSpace(r.Draft) != "" {
+			if preservedDraftText == "" {
+				preservedDraftText = r.Draft
+			}
 			return false
 		}
 		return true
@@ -1084,7 +1258,7 @@ func (a *app) cleanupRemovedWorktreeState(parentRepo, removedPath string, preser
 		a.setRecent(slices.DeleteFunc(slices.Clone(a.recent), isRemovedOrNested))
 	}
 	a.found = slices.DeleteFunc(a.found, isRemovedOrNested)
-	if a.foundFrom != "" && sameWorktreePath(a.foundFrom, removedPath) {
+	if a.foundFrom != "" && isExactRemoved(a.foundFrom) {
 		if len(a.found) == 0 {
 			a.foundFrom = ""
 		} else if parentRepo != "" {
@@ -1098,7 +1272,7 @@ func (a *app) cleanupRemovedWorktreeState(parentRepo, removedPath string, preser
 		if tab == nil || tab.closed {
 			continue
 		}
-		if updated, changed := scrubRemovedFromWorktrees(tab.worktrees, removedPath); changed {
+		if updated, changed := scrubRemovedSetFromWorktrees(tab.worktrees, removedSet); changed {
 			tab.worktrees = updated
 		}
 	}
@@ -1108,16 +1282,21 @@ func (a *app) cleanupRemovedWorktreeState(parentRepo, removedPath string, preser
 			delete(a.repoSummaries, k)
 			continue
 		}
-		if updated, changed := scrubRemovedFromWorktrees(s.worktrees, removedPath); changed {
+		if updated, changed := scrubRemovedSetFromWorktrees(s.worktrees, removedSet); changed {
 			s.worktrees = updated
 			a.repoSummaries[k] = s
 		}
 	}
 	a.summaryMu.Unlock()
-	delete(a.wtProbedAt, evalPathPrefix(removedPath))
+	for _, rp := range removedPaths {
+		key := evalPathPrefixMemo(rp, evalMemo)
+		delete(a.wtProbedAt, key)
+		delete(a.nestedScanGen, key)
+	}
 
-	if preservedDraft {
+	if preservedDraftText != "" {
 		a.pendingToast = tr("工作树已移除，提交草稿已保留")
+		a.setDraftRecoveryBanner(preservedDraftText)
 	}
 
 	if wasActive && parentRepo != "" && a.tabByPathMatching(parentRepo) == nil && isGitWorkTree(parentRepo) {

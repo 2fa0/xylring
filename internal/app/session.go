@@ -21,6 +21,7 @@ type savedRepo struct {
 	File             string
 	DockerName       string          `json:"docker_name,omitempty"`
 	WorktreeParent   string          `json:"worktree_parent,omitempty"`
+	WorktreeAdminID  string          `json:"worktree_admin_id,omitempty"`
 	Provenance       savedProvenance `json:"provenance,omitempty"`
 	ProvenanceEdited bool            `json:"provenance_edited,omitempty"`
 }
@@ -304,6 +305,24 @@ func (a *app) consumePreservedRepo(path string) (savedRepo, bool) {
 	return savedRepo{}, false
 }
 
+// consumePreservedRepoForOpen only matches an archived removed-worktree draft when
+// the target path still belongs to the same Git worktree identity.
+func (a *app) consumePreservedRepoForOpen(path string) (savedRepo, bool) {
+	for i, r := range a.preservedRepos {
+		if r.Path == path || sameWorktreePath(r.Path, path) {
+			if r.WorktreeAdminID != "" {
+				_, curID := resolveLinkedWorktreeIdentity(path)
+				if curID != r.WorktreeAdminID {
+					return savedRepo{}, false
+				}
+			}
+			a.preservedRepos = slices.Delete(a.preservedRepos, i, i+1)
+			return r, true
+		}
+	}
+	return savedRepo{}, false
+}
+
 func mergeSavedRepoIntoTab(tab *repoTab, saved savedRepo) {
 	if tab == nil {
 		return
@@ -324,6 +343,9 @@ func mergeSavedRepoIntoTab(tab *repoTab, saved savedRepo) {
 	}
 	if tab.worktreeParent == "" && saved.WorktreeParent != "" {
 		tab.worktreeParent = saved.WorktreeParent
+	}
+	if tab.worktreeAdminID == "" && saved.WorktreeAdminID != "" {
+		tab.worktreeAdminID = saved.WorktreeAdminID
 	}
 	if tab.pendingSession == nil && tab.inspecting == zeroHash && tab.restore == nil && (saved.Commit != "" || saved.File != "") {
 		savedCopy := saved
@@ -374,6 +396,7 @@ func sessionRepoFields(t *repoTab) (savedRepo, [20]byte) {
 	return savedRepo{
 		Path: t.path, Draft: t.commitMsg, Amend: t.commitAmend, Commit: commit, File: f, DockerName: name,
 		WorktreeParent:   t.worktreeParent,
+		WorktreeAdminID:  t.worktreeAdminID,
 		Provenance:       savedProvenance{Agent: t.commitProv.Agent, Model: t.commitProv.Model, Attribution: t.commitProv.Attribution},
 		ProvenanceEdited: t.commitProvEdited,
 	}, hash
@@ -431,6 +454,7 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 			usable          bool
 			removedWorktree bool
 			parentWorktrees []repoWorktree
+			parentCheckedAt time.Time
 		}
 		validate := func(tab *repoTab) validation {
 			if isDockerRepoPath(tab.path) {
@@ -440,9 +464,13 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 			// A timed-out check leaves the tab available for a later attempt.
 			usable := ctx.Err() != nil || restoredRepoUsable(root, tab.path, err)
 			if !usable && ctx.Err() == nil && tab.worktreeParent != "" && !isGitWorkTree(tab.path) {
+				checkedAt := time.Now()
 				if linked, werr := listWorktrees(ctx, tab.worktreeParent); werr == nil {
 					if _, ok := findWorktreeInList(linked, tab.path); !ok {
-						return validation{tab: tab, usable: false, removedWorktree: true, parentWorktrees: linked}
+						return validation{
+							tab: tab, usable: false, removedWorktree: true,
+							parentWorktrees: linked, parentCheckedAt: checkedAt,
+						}
 					}
 				}
 			}
@@ -450,7 +478,7 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 		}
 		if active != nil {
 			r := validate(active)
-			a.post(func() { a.finishRestoredRepo(r.tab, r.usable, r.removedWorktree, r.parentWorktrees) })
+			a.post(func() { a.finishRestoredRepo(r.tab, r.usable, r.removedWorktree, r.parentWorktrees, r.parentCheckedAt) })
 		}
 
 		jobs := make(chan *repoTab, len(tabs))
@@ -474,7 +502,7 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 			close(results)
 		}()
 		for r := range results {
-			a.post(func() { a.finishRestoredRepo(r.tab, r.usable, r.removedWorktree, r.parentWorktrees) })
+			a.post(func() { a.finishRestoredRepo(r.tab, r.usable, r.removedWorktree, r.parentWorktrees, r.parentCheckedAt) })
 		}
 
 		found := make([]string, 0, len(s.Found))
@@ -499,16 +527,22 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 	}()
 }
 
-func (a *app) finishRestoredRepo(tab *repoTab, usable, removedWorktree bool, parentWorktrees []repoWorktree) {
+func (a *app) finishRestoredRepo(tab *repoTab, usable, removedWorktree bool, parentWorktrees []repoWorktree, parentCheckedAt time.Time) {
 	if a.closed || tab.closed {
 		return
 	}
 	a.consumePreservedRepo(tab.path)
 	tab.restorePending = false
 	if removedWorktree {
-		a.applyParentWorktreeList(tab.worktreeParent, parentWorktrees)
-		a.cleanupRemovedWorktreeState(tab.worktreeParent, tab.path, true)
-		return
+		origPath := tab.path
+		accepted := a.applyParentWorktreeListAt(tab.worktreeParent, parentWorktrees, parentCheckedAt)
+		if !sameWorktreePath(tab.path, origPath) {
+			return
+		}
+		if accepted {
+			a.cleanupRemovedWorktreeState(tab.worktreeParent, origPath, true)
+			return
+		}
 	}
 	if !usable {
 		// Keep the latest draft and location for reopening an offline directory.

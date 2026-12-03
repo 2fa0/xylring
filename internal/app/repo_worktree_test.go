@@ -1218,3 +1218,438 @@ func TestOpenWorktreeRepoDiscoversNestedReposWithoutPollutingFound(t *testing.T)
 		t.Fatalf("nested repo under removed worktree remained in found: %v", a.found)
 	}
 }
+
+func TestDeleteAndRecreateSameBranchNotMistakenForMove(t *testing.T) {
+	workspace := t.TempDir()
+	mainDir := filepath.Join(workspace, "main-repo")
+	initGitDir(t, mainDir)
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"config", "user.name", "Tester"},
+		{"config", "user.email", "tester@example.com"},
+		{"config", "commit.gpgsign", "false"},
+		{"commit", "--allow-empty", "-m", "init"},
+	} {
+		if _, err := runGit(ctx, mainDir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wtOld := filepath.Join(workspace, "wt-a")
+	wtNew := filepath.Join(workspace, "wt-b")
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "feat/reused", wtOld); err != nil {
+		t.Fatal(err)
+	}
+	mainRoot, _ := repoRoot(ctx, mainDir)
+	oldRoot, _ := repoRoot(ctx, wtOld)
+
+	updates := make(chan func(), 64)
+	a := &app{
+		found:    []string{mainRoot},
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	a.openRoot(mainRoot)
+	waitUpdates(t, updates, func() bool {
+		p := a.tabByPath(mainRoot)
+		return p != nil && p.loaded && !p.loading
+	})
+	a.openWorktreeRepo(mainRoot, repoWorktree{path: oldRoot, branch: "feat/reused"})
+	waitUpdates(t, updates, func() bool {
+		w := a.tabByPath(oldRoot)
+		return w != nil && w.loaded && !w.loading
+	})
+	a.tabByPath(oldRoot).commitMsg = "old deleted wt draft"
+
+	// Remove wtOld, then create a brand-new worktree on the same branch.
+	if _, err := runGit(ctx, mainRoot, "worktree", "remove", oldRoot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainRoot, "worktree", "add", wtNew, "feat/reused"); err != nil {
+		t.Fatal(err)
+	}
+	newRoot, _ := repoRoot(ctx, wtNew)
+
+	a.activate(a.tabIndex(mainRoot))
+	a.tabByPath(mainRoot).refsChecked = time.Time{}
+	a.checkActiveRepo()
+	waitUpdates(t, updates, func() bool { return a.tabByPath(oldRoot) == nil })
+
+	if a.tabByPath(newRoot) != nil {
+		t.Fatalf("recreated worktree on same branch was mistakenly migrated into an open tab: %+v", a.tabs)
+	}
+	for _, r := range a.preservedRepos {
+		if sameWorktreePath(r.Path, newRoot) {
+			t.Fatalf("old draft leaked onto newly created worktree path: %+v", r)
+		}
+	}
+}
+
+func TestManualWorktreeRemovalPreservesNestedRepoDraft(t *testing.T) {
+	workspace := t.TempDir()
+	mainRoot := filepath.Join(workspace, "main")
+	wtRoot := filepath.Join(workspace, "wt")
+	nestedRoot := filepath.Join(wtRoot, "packages", "sub")
+
+	wtTab := newTab(1, wtRoot)
+	wtTab.loaded = true
+	nestedTab := newTab(2, nestedRoot)
+	nestedTab.loaded = true
+	nestedTab.commitMsg = "important nested draft"
+
+	updates := make(chan func(), 16)
+	a := &app{
+		tabs:     []*repoTab{wtTab, nestedTab},
+		active:   0,
+		found:    []string{mainRoot, nestedRoot},
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	if got := a.worktreeCommitDraft(wtRoot); got != "important nested draft" {
+		t.Fatalf("expected worktreeCommitDraft to detect nested draft, got %q", got)
+	}
+
+	a.finishWorktreeCleanup(mainRoot, wtRoot, "已移除工作树")
+
+	if a.tabByPath(nestedRoot) != nil {
+		t.Fatalf("nested tab under removed worktree remained open")
+	}
+	if !slices.ContainsFunc(a.preservedRepos, func(r savedRepo) bool {
+		return sameWorktreePath(r.Path, nestedRoot) && r.Draft == "important nested draft"
+	}) {
+		t.Fatalf("expected nested repo draft preserved across outer worktree removal, got %+v", a.preservedRepos)
+	}
+	if a.bannerDraft != "important nested draft" {
+		t.Fatalf("expected bannerDraft recovery for nested draft, got %q", a.bannerDraft)
+	}
+}
+
+func TestStaleParentSnapshotDoesNotCloseChildTab(t *testing.T) {
+	workspace := t.TempDir()
+	mainPath := filepath.Join(workspace, "main")
+	wtPath := filepath.Join(workspace, "wt-temp-offline")
+
+	t0 := time.Now().Add(-10 * time.Second)
+	t1 := time.Now()
+
+	mainTab := newTab(1, mainPath)
+	mainTab.loaded = true
+	mainTab.worktrees = []repoWorktree{{path: wtPath, branch: "feat/live"}}
+	mainTab.worktreesChecked = t1
+
+	wtTab := newTab(2, wtPath)
+	wtTab.loaded = true
+	wtTab.worktreeParent = mainPath
+
+	a := &app{
+		tabs: []*repoTab{mainTab, wtTab},
+		repoSummaries: map[string]repoSummary{
+			mainPath: {branch: "main", worktrees: mainTab.worktrees, worktreesChecked: t1},
+		},
+	}
+	defer func() {
+		mainTab.cancel()
+		wtTab.cancel()
+	}()
+
+	// Stale snapshot queried at t0 (missing wtPath) must not close wtTab.
+	if accepted := a.applyParentWorktreeListAt(mainPath, []repoWorktree{}, t0); accepted {
+		t.Fatal("expected stale snapshot to be rejected")
+	}
+	if a.tabByPath(wtPath) == nil {
+		t.Fatal("stale snapshot closed valid child tab")
+	}
+}
+
+func TestMigrateMovedWorktreeMergesWithAlreadyOpenDestTab(t *testing.T) {
+	workspace := t.TempDir()
+	mainPath := filepath.Join(workspace, "main")
+	oldPath := filepath.Join(workspace, "wt-old")
+	newPath := filepath.Join(workspace, "wt-new")
+
+	oldTab := newTab(1, oldPath)
+	oldTab.loaded = true
+	oldTab.worktreeParent = mainPath
+	oldTab.commitMsg = "draft from old path"
+
+	destTab := newTab(2, newPath)
+	destTab.loaded = true
+	destTab.worktreeParent = mainPath
+
+	updates := make(chan func(), 16)
+	a := &app{
+		tabs:      []*repoTab{oldTab, destTab},
+		active:    0,
+		found:     []string{mainPath, oldPath, newPath},
+		foundFrom: oldPath,
+		recent:    []string{oldPath, newPath},
+		dispatch:  func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	a.migrateMovedWorktree(mainPath, oldPath, newPath, "/repo/.git/worktrees/wt", "1:2")
+
+	count := 0
+	for _, tab := range a.tabs {
+		if sameWorktreePath(tab.path, newPath) {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected single tab for %q, got %d (%+v)", newPath, count, a.tabs)
+	}
+	if destTab.commitMsg != "draft from old path" {
+		t.Fatalf("expected draft transferred to already-open destination tab, got %q", destTab.commitMsg)
+	}
+	if a.foundFrom != newPath {
+		t.Fatalf("expected foundFrom updated to %q, got %q", newPath, a.foundFrom)
+	}
+	countStr := func(list []string, target string) int {
+		n := 0
+		for _, item := range list {
+			if item == target {
+				n++
+			}
+		}
+		return n
+	}
+	if countStr(a.found, newPath) != 1 || countStr(a.recent, newPath) != 1 {
+		t.Fatalf("expected deduplicated found/recent: found=%v recent=%v", a.found, a.recent)
+	}
+}
+
+func TestDetachedHeadWorktreeMoveMigratesDraft(t *testing.T) {
+	workspace := t.TempDir()
+	mainDir := filepath.Join(workspace, "main")
+	initGitDir(t, mainDir)
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"config", "user.name", "Tester"},
+		{"config", "user.email", "tester@example.com"},
+		{"config", "commit.gpgsign", "false"},
+		{"commit", "--allow-empty", "-m", "init"},
+	} {
+		if _, err := runGit(ctx, mainDir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wtOld := filepath.Join(workspace, "wt-detached-old")
+	wtNew := filepath.Join(workspace, "wt-detached-new")
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "--detach", wtOld); err != nil {
+		t.Fatal(err)
+	}
+	mainRoot, _ := repoRoot(ctx, mainDir)
+	oldRoot, _ := repoRoot(ctx, wtOld)
+
+	updates := make(chan func(), 64)
+	a := &app{dispatch: func(fn func()) { updates <- fn }}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	// Only open the detached-HEAD worktree (not the parent).
+	a.openRoot(oldRoot)
+	waitUpdates(t, updates, func() bool {
+		w := a.tabByPath(oldRoot)
+		return w != nil && w.loaded && !w.loading
+	})
+	a.tabByPath(oldRoot).commitMsg = "detached draft"
+
+	if _, err := runGit(ctx, mainRoot, "worktree", "move", oldRoot, wtNew); err != nil {
+		t.Fatal(err)
+	}
+	newRoot, _ := repoRoot(ctx, wtNew)
+
+	a.checkActiveRepo()
+	waitUpdates(t, updates, func() bool {
+		w := a.tabByPath(newRoot)
+		return w != nil && w.loaded && !w.loading
+	})
+
+	if moved := a.tabByPath(newRoot); moved == nil || moved.commitMsg != "detached draft" {
+		t.Fatalf("expected detached worktree draft migrated, got %+v", moved)
+	}
+}
+
+func TestSessionRestoreDoesNotCloseMigratedWorktreeTab(t *testing.T) {
+	workspace := t.TempDir()
+	mainPath := filepath.Join(workspace, "main")
+	oldPath := filepath.Join(workspace, "wt-old")
+	newPath := filepath.Join(workspace, "wt-new")
+	initGitDir(t, mainPath)
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"config", "user.name", "Tester"},
+		{"config", "user.email", "tester@example.com"},
+		{"config", "commit.gpgsign", "false"},
+		{"commit", "--allow-empty", "-m", "init"},
+		{"worktree", "add", "-b", "feat/restore-move", newPath},
+	} {
+		if _, err := runGit(ctx, mainPath, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mainRoot, _ := repoRoot(ctx, mainPath)
+	newRoot, _ := repoRoot(ctx, newPath)
+	adminDir, adminID := resolveLinkedWorktreeIdentity(newRoot)
+
+	wtTab := newTab(1, oldPath)
+	wtTab.restorePending = true
+	wtTab.worktreeParent = mainRoot
+	wtTab.worktreeAdminDir = adminDir
+	wtTab.worktreeAdminID = adminID
+	wtTab.commitMsg = "keep restored moved draft"
+
+	mainTab := newTab(2, mainRoot)
+	mainTab.loaded = true
+	mainTab.worktrees = []repoWorktree{{path: oldPath, branch: "feat/restore-move", adminDir: adminDir, adminID: adminID}}
+
+	updates := make(chan func(), 32)
+	a := &app{
+		tabs:     []*repoTab{wtTab, mainTab},
+		active:   0,
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	parentLinked, err := listWorktrees(ctx, mainRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.finishRestoredRepo(wtTab, false, true, parentLinked, time.Now())
+
+	if !sameWorktreePath(wtTab.path, newRoot) || wtTab.closed || a.tabByPathMatching(newRoot) == nil {
+		t.Fatalf("expected migrated restored tab %q to stay open, got path=%q closed=%v", newRoot, wtTab.path, wtTab.closed)
+	}
+	if wtTab.commitMsg != "keep restored moved draft" {
+		t.Fatalf("lost draft during restore migration: %q", wtTab.commitMsg)
+	}
+}
+
+func TestNestedScanIsolatedFromImportAndInvalidatedOnRemoval(t *testing.T) {
+	workspace := t.TempDir()
+	wtDir := filepath.Join(workspace, "wt")
+	nestedDir := filepath.Join(wtDir, "packages", "sub")
+	initGitDir(t, wtDir)
+	initGitDir(t, nestedDir)
+	wtRoot, _ := repoRoot(context.Background(), wtDir)
+	nestedRoot, _ := repoRoot(context.Background(), nestedDir)
+
+	updates := make(chan func(), 32)
+	a := &app{
+		tabs:     []*repoTab{newTab(1, wtRoot)},
+		foundGen: 7,
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	a.scanWorktreeNestedRepos(wtRoot)
+	if a.foundGen != 7 {
+		t.Fatalf("nested scan mutated explicit import foundGen: got %d, want 7", a.foundGen)
+	}
+
+	// Simulate removal before the in-flight nested scan posts back.
+	if err := os.RemoveAll(wtRoot); err != nil {
+		t.Fatal(err)
+	}
+	a.cleanupRemovedWorktreeState("", wtRoot, true)
+	drainUpdates(updates)
+
+	if slices.Contains(a.found, nestedRoot) {
+		t.Fatalf("late nested scan callback re-added deleted nested repo: %v", a.found)
+	}
+}
+
+func TestBatchWorktreeRemovalPerformance(t *testing.T) {
+	base := t.TempDir()
+	prev := make([]repoWorktree, 300)
+	for i := range prev {
+		prev[i] = repoWorktree{path: filepath.Join(base, fmt.Sprintf("wt-%03d", i)), branch: fmt.Sprintf("b-%03d", i)}
+	}
+	next := slices.Clone(prev[100:]) // remove 100 entries
+
+	a := &app{
+		tabs: []*repoTab{
+			{id: 1, path: filepath.Join(base, "sibling"), loaded: true, worktrees: slices.Clone(prev)},
+		},
+		repoSummaries: map[string]repoSummary{
+			filepath.Join(base, "sibling"): {worktrees: slices.Clone(prev), worktreesChecked: time.Now()},
+		},
+	}
+	defer a.tabs[0].cancel()
+
+	start := time.Now()
+	a.reconcileRemovedWorktrees(filepath.Join(base, "main"), prev, next)
+	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+		t.Fatalf("batch removal of 100/300 worktrees too slow: %v", elapsed)
+	}
+	if len(a.tabs[0].worktrees) != 200 {
+		t.Fatalf("expected 200 worktrees remaining on sibling tab, got %d", len(a.tabs[0].worktrees))
+	}
+}
+
+func TestDraftRecoveryBannerAndAdminIDCollisionGuard(t *testing.T) {
+	workspace := t.TempDir()
+	wtPath := filepath.Join(workspace, "reused-path")
+	initGitDir(t, wtPath) // plain repo at same path (not the removed linked worktree)
+
+	a := &app{
+		tabs: []*repoTab{
+			{id: 1, path: wtPath, loaded: true, commitMsg: "old removed wt draft", worktreeAdminID: "99:888"},
+		},
+		active: 0,
+	}
+	a.cleanupRemovedWorktreeState("", wtPath, true)
+
+	if a.bannerDraft != "old removed wt draft" || a.banner == "" {
+		t.Fatalf("expected draft recovery banner set, got banner=%q draft=%q", a.banner, a.bannerDraft)
+	}
+	tt := ui.NewTester(func(c *ui.Context) { a.globalAlertBanner(c, nil) }, 900, 120)
+	defer retireTester(tt)
+	tt.Frame()
+	if !tt.HasText("复制草稿") {
+		t.Fatalf("expected 复制草稿 button in banner, texts=%q", tt.Texts())
+	}
+
+	// Opening an unrelated repo at the exact same path must NOT inherit the old worktree's draft.
+	if _, ok := a.consumePreservedRepoForOpen(wtPath); ok {
+		t.Fatal("unrelated repository at same path inherited removed worktree's draft")
+	}
+}

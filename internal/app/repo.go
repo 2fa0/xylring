@@ -32,6 +32,13 @@ func (a *app) post(fn func()) {
 func (a *app) setBanner(msg, path string) {
 	a.banner = msg
 	a.bannerPath = path
+	a.bannerDraft = ""
+}
+
+func (a *app) setDraftRecoveryBanner(draft string) {
+	a.banner = tr("工作树已从外部移除，提交草稿已保留")
+	a.bannerPath = ""
+	a.bannerDraft = draft
 }
 
 // bannerWithoutLocation 去掉消息尾部的位置：调用方已经把仓库路径单列一行，
@@ -236,7 +243,9 @@ func (a *app) openRepoWithOptions(path, worktreeParent string, scan bool) {
 		}
 		var parentWorktrees []repoWorktree
 		var parentChecked bool
+		var parentCheckedAt time.Time
 		if err != nil && worktreeParent != "" && (isRepoUnavailable(err) || errors.Is(err, errRepoMissing)) {
+			parentCheckedAt = time.Now()
 			if linked, werr := listWorktrees(ctx, worktreeParent); werr == nil {
 				parentWorktrees = linked
 				parentChecked = true
@@ -245,15 +254,16 @@ func (a *app) openRepoWithOptions(path, worktreeParent string, scan bool) {
 		a.post(func() {
 			if err != nil {
 				if parentChecked {
-					a.applyParentWorktreeList(worktreeParent, parentWorktrees)
-					if freshWt, ok := findWorktreeInList(parentWorktrees, path); ok {
-						if freshWt.prunable != "" {
-							a.openWorktreeRemoveModal(worktreeParent, freshWt)
+					if a.applyParentWorktreeListAt(worktreeParent, parentWorktrees, parentCheckedAt) {
+						if freshWt, ok := findWorktreeInList(parentWorktrees, path); ok {
+							if freshWt.prunable != "" {
+								a.openWorktreeRemoveModal(worktreeParent, freshWt)
+								return
+							}
+						} else if !isGitWorkTree(path) {
+							a.cleanupRemovedWorktreeState(worktreeParent, path, true)
 							return
 						}
-					} else if !isGitWorkTree(path) {
-						a.cleanupRemovedWorktreeState(worktreeParent, path, true)
-						return
 					}
 				}
 				log.Printf("openRepo failed path=%q err=%q", path, err)
@@ -272,7 +282,7 @@ func (a *app) openRepoWithOptions(path, worktreeParent string, scan bool) {
 				a.scanRepos(root, false)
 			} else if worktreeParent != "" {
 				// 从侧栏打开 worktree 时仍要发现其内部嵌套仓库，但不把 worktree 本身写入 found 或覆盖 foundFrom。
-				a.scanReposWithOptions(root, false, true)
+				a.scanWorktreeNestedRepos(root)
 			}
 		})
 	}()
@@ -305,10 +315,6 @@ func (a *app) rescanFound() {
 }
 
 func (a *app) scanRepos(path string, open bool) {
-	a.scanReposWithOptions(path, open, false)
-}
-
-func (a *app) scanReposWithOptions(path string, open, nestedOnly bool) {
 	if a.closed || isDockerRepoPath(path) {
 		// 容器仓库没有可递归扫描的本机目录，也不允许把容器键当主机路径用。
 		return
@@ -351,16 +357,6 @@ func (a *app) scanReposWithOptions(path string, open, nestedOnly bool) {
 			}
 			a.setBanner("", "")
 			a.scanCache = cache
-			if nestedOnly {
-				nested := make([]string, 0, len(roots))
-				for _, r := range roots {
-					if r != from && repoContains(from, r) {
-						nested = append(nested, r)
-					}
-				}
-				a.mergeFoundNested(from, nested)
-				return
-			}
 			if open && len(roots) > 1 && !isRepoDir {
 				a.openFolderImportRepos(from, roots)
 				return
@@ -369,6 +365,43 @@ func (a *app) scanReposWithOptions(path string, open, nestedOnly bool) {
 			if open && len(roots) > 0 {
 				a.openRoot(roots[0])
 			}
+		})
+	}()
+}
+
+// scanWorktreeNestedRepos runs independently of explicit folder imports so opening a
+// linked worktree cannot cancel an in-flight import or resurrect deleted nested paths.
+func (a *app) scanWorktreeNestedRepos(path string) {
+	if a.closed || isDockerRepoPath(path) {
+		return
+	}
+	if a.nestedScanGen == nil {
+		a.nestedScanGen = make(map[string]int)
+	}
+	key := evalPathPrefix(path)
+	a.nestedScanGen[key]++
+	gen := a.nestedScanGen[key]
+	previous := a.scanCache
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		from := workspaceDir(path)
+		roots, cache, err := scanGitRepos(ctx, path, previous)
+		a.post(func() {
+			if a.closed || err != nil || a.nestedScanGen[key] != gen {
+				return
+			}
+			if a.tabByPathMatching(from) == nil || !isGitWorkTree(from) {
+				return
+			}
+			a.scanCache = cache
+			nested := make([]string, 0, len(roots))
+			for _, r := range roots {
+				if r != from && repoContains(from, r) {
+					nested = append(nested, r)
+				}
+			}
+			a.mergeFoundNested(from, nested)
 		})
 	}()
 }
@@ -610,19 +643,19 @@ func (a *app) openRoot(root string) {
 	a.leaveBoard()
 	a.showHome = false
 	for i, t := range a.tabs {
-		if t.path == root {
-			if saved, ok := a.consumePreservedRepo(root); ok {
+		if t.path == root || sameWorktreePath(t.path, root) {
+			if saved, ok := a.consumePreservedRepoForOpen(root); ok {
 				mergeSavedRepoIntoTab(t, saved)
 			}
 			a.activate(i)
 			a.checkActiveRepo()
-			a.remember(root)
+			a.remember(t.path)
 			return
 		}
 	}
 	a.nextID++
 	tab := newTab(a.nextID, root)
-	if saved, ok := a.consumePreservedRepo(root); ok {
+	if saved, ok := a.consumePreservedRepoForOpen(root); ok {
 		mergeSavedRepoIntoTab(tab, saved)
 	}
 	a.tabs = append(a.tabs, tab)
@@ -970,6 +1003,10 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 	}
 	if meta.worktreeParent != "" {
 		t.worktreeParent = meta.worktreeParent
+	}
+	if meta.worktreeAdminDir != "" {
+		t.worktreeAdminDir = meta.worktreeAdminDir
+		t.worktreeAdminID = meta.worktreeAdminID
 	}
 	t.incoming, t.outgoing = hashSet(meta.incoming), hashSet(meta.outgoing)
 	a.summaryMu.Lock()

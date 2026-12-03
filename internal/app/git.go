@@ -760,6 +760,8 @@ type repoMeta struct {
 	worktrees        []repoWorktree // nil 表示「不知道」，分页重建或查询失败的 meta 用它保留已有列表。
 	worktreesChecked time.Time
 	worktreeParent   string
+	worktreeAdminDir string
+	worktreeAdminID  string
 }
 
 var errRepoUnavailable = errors.New("仓库不可用：.git 已被删除或无法访问。恢复 .git 或重新初始化后将自动重新加载；git init 不会恢复原提交历史。")
@@ -813,6 +815,7 @@ func loadMeta(ctx context.Context, dir string) (repoMeta, error) {
 			m.worktreesChecked = checkedAt
 			if mainWt != "" && !sameWorktreePath(mainWt, dir) {
 				m.worktreeParent = mainWt
+				m.worktreeAdminDir, m.worktreeAdminID = resolveLinkedWorktreeIdentity(dir)
 			}
 		}
 	}
@@ -841,12 +844,17 @@ func listWorktreesWithMain(ctx context.Context, dir string) ([]repoWorktree, str
 		mainPath = all[0].path
 	}
 	self := canonicalRepoDir(dir)
+	_, _, isWSLRepo := parseWSLUNCPath(dir)
+	isDocker := isDockerRepoPath(dir)
 	linked := make([]repoWorktree, 0, len(all))
 	for i, wt := range all {
 		// git 把主工作树排在第一条；从 linked worktree 里读时它的路径也不等于 dir，
 		// 所以位置和路径两条都算数。
 		if i == 0 || wt.path == self {
 			continue
+		}
+		if wt.prunable == "" && !isDocker && !isWSLRepo {
+			wt.adminDir, wt.adminID = resolveLinkedWorktreeIdentity(wt.path)
 		}
 		linked = append(linked, wt)
 	}
