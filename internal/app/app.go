@@ -64,42 +64,44 @@ type app struct {
 	menu            *mygo.Menu
 	dispatch        func(func())
 
-	tabs              []*repoTab
-	active            int
-	nextID            int
-	recent            []string
-	recentSearch      string
-	recentSearchInput ui.Handle
-	persist           bool
-	picking           bool
-	banner            string
-	bannerPath        string
-	bannerDraft       string
-	pendingToast      string
-	found             []string
-	foundFrom         string
-	foundGen          int
-	nestedScanGen     map[string]int
-	closed            bool
-	watchCancel       context.CancelFunc
-	scanCancel        context.CancelFunc
-	scanPath          string
-	scanCache         map[string]scannedDir
-	recentWrites      chan []string
-	recentDone        chan struct{}
-	repoListState     ui.ListState
-	repoSel           int
-	repoOrder         []string
-	repoColors        map[string]string
-	repoColorFilter   string
-	repoGroupByColor  bool
-	repoSplit         float32
-	sidebarHidden     bool
-	showHome          bool
-	summaryMu         sync.Mutex
-	repoSummaries     map[string]repoSummary
-	summaryRunning    map[string]bool
-	summaryCancel     context.CancelFunc
+	tabs               []*repoTab
+	active             int
+	nextID             int
+	recent             []string
+	recentSearch       string
+	recentSearchInput  ui.Handle
+	persist            bool
+	picking            bool
+	banner             string
+	bannerPath         string
+	pendingToast       string
+	recoveredDrafts    []savedRepo
+	draftRecoveryIndex int
+	found              []string
+	foundFrom          string
+	foundGen           int
+	nestedScanGen      map[string]int
+	nextNestedScan     int
+	closed             bool
+	watchCancel        context.CancelFunc
+	scanCancel         context.CancelFunc
+	scanPath           string
+	scanCache          map[string]scannedDir
+	recentWrites       chan []string
+	recentDone         chan struct{}
+	repoListState      ui.ListState
+	repoSel            int
+	repoOrder          []string
+	repoColors         map[string]string
+	repoColorFilter    string
+	repoGroupByColor   bool
+	repoSplit          float32
+	sidebarHidden      bool
+	showHome           bool
+	summaryMu          sync.Mutex
+	repoSummaries      map[string]repoSummary
+	summaryRunning     map[string]bool
+	summaryCancel      context.CancelFunc
 
 	showCompare          bool
 	compareFrom          string
@@ -257,6 +259,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	root.Children(func() {
 		a.chrome(c)
+		a.recoveredDraftBanner(c)
 		if a.showBoard {
 			ui.Column(c.Key("page-board")).Grow(1).MinWidth(0).MinHeight(0).Transition(boardPageMotion()).Children(func() {
 				a.boardScreen(c)
@@ -825,20 +828,34 @@ func (a *app) globalAlertBanner(c *ui.Context, tab *repoTab) {
 			}
 		})
 		a.gitLogBannerButton(c)
-		if a.bannerDraft != "" {
-			if ui.Button(c.Key("banner-copy-draft"), tr("复制草稿")).Clicked() {
-				c.Services().WriteClipboard(a.bannerDraft)
-				c.Toast(tr("已复制草稿"))
-			}
-		} else {
-			copyText := a.banner
-			if location != "" {
-				copyText = a.banner + "\n" + location
-			}
-			copyIconButton(c, "banner-copy-err", tr("复制错误信息"), copyText)
+		copyText := a.banner
+		if location != "" {
+			copyText = a.banner + "\n" + location
 		}
+		copyIconButton(c, "banner-copy-err", tr("复制错误信息"), copyText)
 		if closeBtn := closeIconButton(c, "banner-close", tr("关闭提示")); closeBtn.Clicked() {
 			a.setBanner("", "")
+		}
+	})
+}
+
+func (a *app) recoveredDraftBanner(c *ui.Context) {
+	if len(a.recoveredDrafts) == 0 {
+		return
+	}
+	index := a.draftRecoveryIndex % len(a.recoveredDrafts)
+	draft := a.recoveredDrafts[index]
+	subject, _, _ := strings.Cut(strings.TrimSpace(draft.Draft), "\n")
+	ui.Row(c.Key("recovered-draft-banner")).FillWidth().Padding(6, 14).Gap(10).AlignItems(ui.Center).
+		Border(1, c.Theme().Border).Radius(c.Theme().Radius).Shrink(0).Children(func() {
+		ui.Text(c, subject).FontSize(12).SingleLine().MinWidth(0).Grow(1).
+			Tooltip(subject + "\n" + repoLocationTooltip(draft.Path))
+		if ui.Button(c.Key("banner-copy-draft"), tr("复制草稿")).Clicked() {
+			c.Services().WriteClipboard(draft.Draft)
+			c.Toast(tr("已复制草稿"))
+		}
+		if len(a.recoveredDrafts) > 1 && ui.Button(c.Key("next-recovered-draft"), tr("下一份草稿")).Clicked() {
+			a.draftRecoveryIndex = (index + 1) % len(a.recoveredDrafts)
 		}
 	})
 }

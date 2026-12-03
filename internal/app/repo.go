@@ -32,13 +32,6 @@ func (a *app) post(fn func()) {
 func (a *app) setBanner(msg, path string) {
 	a.banner = msg
 	a.bannerPath = path
-	a.bannerDraft = ""
-}
-
-func (a *app) setDraftRecoveryBanner(draft string) {
-	a.banner = tr("工作树已从外部移除，提交草稿已保留")
-	a.bannerPath = ""
-	a.bannerDraft = draft
 }
 
 // bannerWithoutLocation 去掉消息尾部的位置：调用方已经把仓库路径单列一行，
@@ -379,8 +372,9 @@ func (a *app) scanWorktreeNestedRepos(path string) {
 		a.nestedScanGen = make(map[string]int)
 	}
 	key := evalPathPrefix(path)
-	a.nestedScanGen[key]++
-	gen := a.nestedScanGen[key]
+	a.nextNestedScan++
+	gen := a.nextNestedScan
+	a.nestedScanGen[key] = gen
 	previous := a.scanCache
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -388,10 +382,11 @@ func (a *app) scanWorktreeNestedRepos(path string) {
 		from := workspaceDir(path)
 		roots, cache, err := scanGitRepos(ctx, path, previous)
 		a.post(func() {
-			if a.closed || err != nil || a.nestedScanGen[key] != gen {
+			if a.closed || a.nestedScanGen[key] != gen {
 				return
 			}
-			if a.tabByPathMatching(from) == nil || !isGitWorkTree(from) {
+			delete(a.nestedScanGen, key)
+			if err != nil || a.tabByPathMatching(from) == nil || !isGitWorkTree(from) {
 				return
 			}
 			a.scanCache = cache
