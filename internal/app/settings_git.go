@@ -26,10 +26,10 @@ var settingsGitKeys = []configDefinition{
 }
 
 type gitSetting struct {
-	enabled                           bool
-	value                             string
-	original                          []string
-	effective, origin, scope          string
+	enabled                                    bool
+	value                                      string
+	original                                   []string
+	effective, origin, scope                   string
 	inherited, inheritedOrigin, inheritedScope string
 }
 type gitSettingsScope struct {
@@ -82,42 +82,58 @@ func readConfigDirect(ctx context.Context, dir, scope, key string) ([]string, er
 	return strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00"), nil
 }
 func readGitSettings(ctx context.Context, dir, scope string) ([]gitSetting, error) {
-	fields := make([]gitSetting, len(settingsGitKeys))
-	for i, def := range settingsGitKeys {
-		values, err := readConfigDirect(ctx, dir, scope, def.key)
-		if err != nil {
-			return nil, fmt.Errorf("读取 %s：%w", def.key, err)
-		}
-		f := gitSetting{original: values, enabled: len(values) > 0}
-		if f.enabled {
-			f.value = values[len(values)-1]
-		}
-		args := []string{"--includes", "--null", "--show-origin", "--show-scope", "--get-all", def.key}
-		b, err := configCommand(ctx, dir, args...)
+	direct, err := configCommand(ctx, dir, scope, "--no-includes", "--null", "--list")
+	if err != nil {
+		// --list fails for a global config file that does not exist yet. A lookup
+		// distinguishes an empty scope (exit 1) from a real configuration error.
+		direct, err = configCommand(ctx, dir, scope, "--no-includes", "--null", "--get-regexp",
+			`.`)
 		if err != nil && !configExit(err, 1) {
-			return nil, fmt.Errorf("读取 %s 来源：%w", def.key, err)
+			return nil, err
 		}
-		if err == nil {
-			parts := strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
-			if len(parts)%3 != 0 {
-				return nil, fmt.Errorf("无法解析 %s 的配置来源", def.key)
-			}
-			for j := 0; j < len(parts); j += 3 {
-				sc, org, val := parts[j], parts[j+1], parts[j+2]
-				if scope == "--global" && (sc == "local" || sc == "worktree") {
-					continue
-				}
-				f.scope, f.origin, f.effective = sc, org, val
-				if (scope == "--local" && (sc == "system" || sc == "global")) ||
-					(scope == "--global" && sc == "system") {
-					f.inheritedScope, f.inheritedOrigin, f.inherited = sc, org, val
-				}
-			}
+	}
+	effective, err := configCommand(ctx, dir, "--includes", "--null", "--show-origin", "--show-scope", "--list")
+	if err != nil {
+		return nil, err
+	}
+
+	fields := make([]gitSetting, len(settingsGitKeys))
+	indices := make(map[string]int, len(settingsGitKeys))
+	for i, def := range settingsGitKeys {
+		indices[strings.ToLower(def.key)] = i
+	}
+	for entry := range strings.SplitSeq(string(direct), "\x00") {
+		key, value, _ := strings.Cut(entry, "\n")
+		if i, ok := indices[key]; ok {
+			f := &fields[i]
+			f.original = append(f.original, value)
+			f.enabled, f.value = true, value
 		}
-		fields[i] = f
+	}
+	rest := string(effective)
+	for rest != "" {
+		sc, tail, scopeOK := strings.Cut(rest, "\x00")
+		org, tail, originOK := strings.Cut(tail, "\x00")
+		entry, tail, entryOK := strings.Cut(tail, "\x00")
+		if !scopeOK || !originOK || !entryOK {
+			return nil, fmt.Errorf("无法解析 Git 配置来源")
+		}
+		rest = tail
+		key, val, _ := strings.Cut(entry, "\n")
+		i, ok := indices[key]
+		if !ok || scope == "--global" && (sc == "local" || sc == "worktree") {
+			continue
+		}
+		f := &fields[i]
+		f.scope, f.origin, f.effective = sc, org, val
+		if (scope == "--local" && (sc == "system" || sc == "global")) ||
+			(scope == "--global" && sc == "system") {
+			f.inheritedScope, f.inheritedOrigin, f.inherited = sc, org, val
+		}
 	}
 	return fields, nil
 }
+
 func (f gitSetting) changed() bool {
 	if !f.enabled {
 		return len(f.original) > 0
