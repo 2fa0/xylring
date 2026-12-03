@@ -34,7 +34,6 @@ type savedSession struct {
 	RecentProvenance []savedProvenance `json:"recent_provenance,omitempty"`
 	Repos            []savedRepo
 	Active           string
-	BottomFullWidth  *bool    `json:"bottom_full_width,omitempty"`
 	RepoOrder        []string `json:"repo_order,omitempty"`
 	Found            []string `json:"found,omitempty"`
 	FoundFrom        string   `json:"found_from,omitempty"`
@@ -99,19 +98,17 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	}
 	// Compare the persisted fields directly; unchanged frames allocate no JSON.
 	prefs := a.preferences()
-	bw := a.bottomFullWidth
 	s := savedSession{
-		Preferences:     &prefs,
-		RepoAutoFetch:   a.repoAutoFetch,
-		RepoColors:      a.repoColors,
-		ThemeMode:       a.themeMode,
-		RingSkipNotice:  a.ringSkipNotice,
-		Repos:           make([]savedRepo, 0, len(a.tabs)),
-		BottomFullWidth: &bw,
-		RepoOrder:       a.repoOrder,
-		Found:           a.found,
-		FoundFrom:       a.foundFrom,
-		BoardSort:       string(a.board.sortMode),
+		Preferences:    &prefs,
+		RepoAutoFetch:  a.repoAutoFetch,
+		RepoColors:     a.repoColors,
+		ThemeMode:      a.themeMode,
+		RingSkipNotice: a.ringSkipNotice,
+		Repos:          make([]savedRepo, 0, len(a.tabs)),
+		RepoOrder:      a.repoOrder,
+		Found:          a.found,
+		FoundFrom:      a.foundFrom,
+		BoardSort:      string(a.board.sortMode),
 	}
 	for _, p := range a.recentProvenance {
 		s.RecentProvenance = append(s.RecentProvenance, savedProvenance{Agent: p.Agent, Model: p.Model})
@@ -161,12 +158,10 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 		s.Found = a.preservedFound
 		s.FoundFrom = a.preservedFoundFrom
 	}
-	bwEqual := (s.BottomFullWidth == nil && a.lastSession != nil && a.lastSession.BottomFullWidth == nil) ||
-		(s.BottomFullWidth != nil && a.lastSession != nil && a.lastSession.BottomFullWidth != nil && *s.BottomFullWidth == *a.lastSession.BottomFullWidth)
 	repoOrderEqual := (a.lastSession == nil && len(s.RepoOrder) == 0) ||
 		(a.lastSession != nil && slices.Equal(s.RepoOrder, a.lastSession.RepoOrder))
 	prefsEqual := a.lastSession != nil && a.lastSession.Preferences != nil && *a.lastSession.Preferences == prefs
-	if prefsEqual && maps.Equal(s.RepoAutoFetch, a.lastSession.RepoAutoFetch) && maps.Equal(s.RepoColors, a.lastSession.RepoColors) && s.ThemeMode == a.lastSession.ThemeMode && s.Active == a.lastSession.Active && s.RingSkipNotice == a.lastSession.RingSkipNotice && slices.Equal(s.RecentProvenance, a.lastSession.RecentProvenance) && slices.Equal(s.Repos, a.lastSession.Repos) && bwEqual && repoOrderEqual && s.FoundFrom == a.lastSession.FoundFrom && slices.Equal(s.Found, a.lastSession.Found) && s.BoardSort == a.lastSession.BoardSort {
+	if prefsEqual && maps.Equal(s.RepoAutoFetch, a.lastSession.RepoAutoFetch) && maps.Equal(s.RepoColors, a.lastSession.RepoColors) && s.ThemeMode == a.lastSession.ThemeMode && s.Active == a.lastSession.Active && s.RingSkipNotice == a.lastSession.RingSkipNotice && slices.Equal(s.RecentProvenance, a.lastSession.RecentProvenance) && slices.Equal(s.Repos, a.lastSession.Repos) && repoOrderEqual && s.FoundFrom == a.lastSession.FoundFrom && slices.Equal(s.Found, a.lastSession.Found) && s.BoardSort == a.lastSession.BoardSort {
 		return
 	}
 	if a.sessionWrites == nil {

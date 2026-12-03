@@ -28,7 +28,7 @@ func TestEnglishGraphAndDiffHaveNoChineseApplicationText(t *testing.T) {
 	tab.loaded, tab.branch = true, "main"
 	tab.commits = []commit{{hash: hashN(1), author: "Ada", subject: "First commit", when: 1700000000}}
 	tab.graph.add(&tab.commits[0])
-	a := &app{tabs: []*repoTab{tab}, bottomFullWidth: true, dispatch: func(fn func()) { updates <- fn }}
+	a := &app{tabs: []*repoTab{tab}, dispatch: func(fn func()) { updates <- fn }}
 	tt := ui.NewTester(a.view, 1200, 800)
 	defer retireTester(tt)
 	defer tab.cancel()

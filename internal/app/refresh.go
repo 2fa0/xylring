@@ -201,7 +201,8 @@ func (a *app) resetRepoHistory(t *repoTab) {
 	t.restore, t.restoreDiff, t.historyBack, t.fileBack, t.pendingSession = nil, nil, nil, nil, nil
 	t.query = historyQuery{hideRemote: t.query.hideRemote}
 	t.searchText, t.locate, t.branchFilter = "", "", ""
-	t.searchSuggestOpen, t.openFileTabAfterLoad = false, false
+	t.searchSuggestOpen = false
+	t.clearPendingFileTab()
 	t.branch, t.operation, t.upstream = "", "", ""
 	t.head, t.diffFrom, t.diffTo = zeroHash, zeroHash, zeroHash
 	t.ahead, t.behind, t.hasUpstream = 0, 0, false

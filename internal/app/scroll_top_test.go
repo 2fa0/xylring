@@ -95,7 +95,6 @@ func TestCommitScrollTopButtonKeepsExistingSelection(t *testing.T) {
 	a.selectCommit(tab, 15)
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	wantHash := tab.commits[15].hash
-	tab.detailSplit = 10
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	tab.list.ScrollTo(commitScrollTopThreshold+2, ui.Start)

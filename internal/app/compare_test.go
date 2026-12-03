@@ -285,7 +285,6 @@ func TestInspectPaneKeepsGraph(t *testing.T) {
 	}
 	tab.head = tab.commits[0].hash
 	tab.inspecting = tab.commits[0].hash
-	tab.detailSplit = 52
 	tab.compareFiles = []fileChange{{status: "M", path: "graph.go"}}
 	tab.fileSel = 0
 	tab.fileSplit = 28

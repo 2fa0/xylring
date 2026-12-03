@@ -24,7 +24,6 @@ func TestBoardUIWorkflowAndDrawer(t *testing.T) {
 
 	a := &app{
 		tabs:            []*repoTab{tab},
-		bottomFullWidth: true,
 		dispatch:        func(fn func()) { updates <- fn },
 	}
 	tt := ui.NewTester(a.view, 1280, 820)
@@ -215,8 +214,7 @@ func TestBoardUnifiedChromeDrawerAndPreviews(t *testing.T) {
 		a := &app{
 			tabs:            []*repoTab{tab},
 			showBoard:       true,
-			bottomFullWidth: true,
-			dispatch:        func(fn func()) { updates <- fn },
+				dispatch:        func(fn func()) { updates <- fn },
 			board: boardState{
 				commitValid: map[string]bool{
 					boardCommitCacheKey("/tmp/xylring", "1111111111111111111111111111111111111111"): true,
@@ -777,8 +775,7 @@ func TestLinkBoardCommitModal(t *testing.T) {
 		a := &app{
 			tabs:            []*repoTab{tab1, tab2},
 			showBoard:       true,
-			bottomFullWidth: true,
-			dispatch:        func(fn func()) { updates <- fn },
+				dispatch:        func(fn func()) { updates <- fn },
 		}
 		a.ensureBoardLoaded()
 		a.selectBoardTask(created.ID)
@@ -866,7 +863,6 @@ func TestBoardNoteEditDeleteAndReorder(t *testing.T) {
 
 	a := &app{
 		showBoard:       true,
-		bottomFullWidth: true,
 		dispatch:        func(fn func()) { fn() },
 	}
 	a.ensureBoardLoaded()
@@ -1834,8 +1830,7 @@ func TestBoardCraftWallShowcasePreviews(t *testing.T) {
 		a := &app{
 			tabs:            []*repoTab{tab1, tab2},
 			showBoard:       true,
-			bottomFullWidth: true,
-			dispatch:        func(fn func()) { updates <- fn },
+				dispatch:        func(fn func()) { updates <- fn },
 			board: boardState{
 				recentUpdated: map[string]time.Time{
 					tReview.ID: time.Now(),

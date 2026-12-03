@@ -19,7 +19,6 @@ func activateWorktreeInspect(tab *repoTab) {
 	tab.selection.Clear()
 	tab.selection.Add(worktreeHash)
 	tab.fileSplit = 50
-	tab.detailSplit = 45
 }
 
 func TestSidebarBranchName(t *testing.T) {

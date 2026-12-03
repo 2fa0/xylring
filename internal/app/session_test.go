@@ -36,27 +36,6 @@ func TestSessionPersistsWorkspaceAndDraft(t *testing.T) {
 	}
 }
 
-func TestSessionPersistsBottomFullWidth(t *testing.T) {
-	config := t.TempDir()
-	old := userConfigDir
-	userConfigDir = func() (string, error) { return config, nil }
-	defer func() { userConfigDir = old }()
-	tab := newTab(1, "/tmp/repo")
-	a := newApp()
-	a.tabs = []*repoTab{tab}
-	a.persist = true
-	a.sessionReady = true
-	a.bottomFullWidth = false
-	a.queueSession()
-	close(a.sessionWrites)
-	a.sessionWrites = nil
-	<-a.sessionDone
-	s := loadSession()
-	if s.BottomFullWidth == nil || *s.BottomFullWidth != false {
-		t.Fatalf("expected BottomFullWidth=false in saved session, got %+v", s.BottomFullWidth)
-	}
-}
-
 func TestSessionPersistsRepoOrder(t *testing.T) {
 	config := t.TempDir()
 	old := userConfigDir

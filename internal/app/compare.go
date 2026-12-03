@@ -315,9 +315,6 @@ func (a *app) showComparison(t *repoTab, from, to [20]byte, fromLabel, toLabel s
 	a.clearDetails(t)
 	t.inspecting = zeroHash
 	t.diffOpen = true
-	if t.detailSplit == 0 {
-		t.detailSplit = 52
-	}
 	t.comparison = &commitComparison{from: from, to: to, fromLabel: fromLabel, toLabel: toLabel, threeDot: threeDot}
 	t.selected = -1
 	t.selection.Clear()
@@ -383,11 +380,24 @@ func (a *app) showInspection(t *repoTab, item *commit) {
 	t.inspectParent = 0
 	t.diffOpen = false
 	t.diffMaximized = false
-	if t.detailSplit == 0 {
-		t.detailSplit = 52
-	}
 	a.ensureDetails(t)
 	a.startCommitDiff(t, item, 0)
+}
+
+func (a *app) exitInspectDiff(t *repoTab) {
+	if t == nil {
+		return
+	}
+	t.rightInspectorClickFile = ""
+	t.focusFileList = false
+	t.clearPendingFileTab()
+	if t.comparison != nil {
+		a.endComparison(t)
+		return
+	}
+	t.diffOpen = false
+	t.diffMaximized = false
+	t.fileSel = -1
 }
 
 func (a *app) openCommitDiff(t *repoTab, i int) {
@@ -398,7 +408,11 @@ func (a *app) openCommitDiff(t *repoTab, i int) {
 	if !a.hasInspectBottom(t) {
 		return
 	}
+	wasDiffOpen := a.hasInspectDiff(t)
 	t.diffOpen = true
+	if !wasDiffOpen {
+		t.focusFileList = true
+	}
 	if t.compareLoading || len(t.compareFiles) == 0 {
 		return
 	}
@@ -413,7 +427,11 @@ func (a *app) openInspectFile(t *repoTab, idx int) {
 	if t == nil || idx < 0 || idx >= len(t.compareFiles) {
 		return
 	}
+	wasDiffOpen := a.hasInspectDiff(t)
 	t.diffOpen = true
+	if !wasDiffOpen {
+		t.focusFileList = true
+	}
 	needLoad := t.fileSel != idx || (t.diff == nil && t.simpleDiff == nil && t.imageDiff == nil && t.diffNote == "" && !t.diffLoading)
 	t.fileSel = idx
 	if needLoad {
@@ -497,7 +515,7 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 	t.diff, t.simpleDiff, t.imageDiff, t.diffSource = nil, nil, nil, nil
 	t.diffNote = ""
 	t.diffLoading = false
-	t.openFileTabAfterLoad = false
+	t.clearPendingFileTab()
 	t.fileSel = -1
 	t.fileList = ui.ListState{}
 	t.fileListScroll, t.fileListScrollY = ui.ScrollState{}, 0
@@ -527,7 +545,7 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 				t.diffNote = "没有文件变化"
 				return
 			}
-			autoLoad := t.diffOpen || t.comparison != nil || t.openFileTabAfterLoad || t.restoreDiff != nil || t.restoreFile != ""
+			autoLoad := t.diffOpen || t.comparison != nil || t.pendingFileTabKey != "" || t.restoreDiff != nil || t.restoreFile != ""
 			if !autoLoad {
 				t.fileSel = -1
 				t.resetFileTree()
@@ -611,6 +629,8 @@ func (a *app) clearDiff(t *repoTab) {
 	t.diff, t.simpleDiff, t.imageDiff, t.diffSource = nil, nil, nil, nil
 	t.diffNote = ""
 	t.diffLoading = false
+	t.clearPendingFileTab()
+	t.rightInspectorClickFile = ""
 	t.fileSel = -1
 	t.fileFilter = ""
 	t.diffFrom, t.diffTo = zeroHash, zeroHash
@@ -749,6 +769,7 @@ func (s *fileDiffSource) prepare(ctx context.Context, path string, ignoreWhitesp
 }
 
 func (a *app) loadFileDiff(t *repoTab, i int) {
+	t.clearPendingFileTab()
 	if i < 0 || i >= len(t.compareFiles) {
 		t.diff, t.simpleDiff, t.imageDiff, t.diffSource, t.diffNote, t.diffLoading = nil, nil, nil, nil, "", false
 		return
@@ -766,7 +787,7 @@ func (a *app) loadFileDiff(t *repoTab, i int) {
 		t.restoreDiff = nil
 		if saved.from == t.diffFrom && saved.to == t.diffTo && saved.file == f.rowKey() && (saved.diff != nil || saved.imageDiff != nil || saved.note != "") {
 			t.diff, t.simpleDiff, t.imageDiff, t.diffSource, t.diffNote, t.diffLoading = saved.diff, saved.simpleDiff, saved.imageDiff, saved.source, saved.note, false
-			a.finishOpenFileTab(t)
+			a.finishOpenFileTab(t, gen, f.rowKey())
 			return
 		}
 	}
@@ -809,16 +830,16 @@ func (a *app) loadFileDiff(t *repoTab, i int) {
 			t.applyFileStamp(f.rowKey(), stamp)
 			if err != nil {
 				t.diffNote = err.Error()
-				t.openFileTabAfterLoad = false
+				t.clearPendingFileTab()
 				return
 			}
 			if note != "" {
 				t.diffNote = note
-				a.finishOpenFileTab(t)
+				a.finishOpenFileTab(t, gen, f.rowKey())
 				return
 			}
 			t.diff, t.simpleDiff, t.imageDiff = diff, simple, imgDiff
-			a.finishOpenFileTab(t)
+			a.finishOpenFileTab(t, gen, f.rowKey())
 			a.trimInactiveHistory()
 		})
 	}()
@@ -1144,6 +1165,9 @@ func (a *app) fileFlatList(c *ui.Context, t *repoTab) {
 	}
 	selectedRow := currentSel
 	var action func()
+	clickedIdx := -1
+	var clickedRect ui.Rect
+	doubleClicked := false
 	t.fileList.Selected = &selectedRow
 	t.fileList.Header = func(i int) bool { return rows[i].file < 0 }
 	t.fileList.Key = func(i int) any {
@@ -1184,7 +1208,12 @@ func (a *app) fileFlatList(c *ui.Context, t *repoTab) {
 		path := f.fullPath()
 		row.Tooltip(filePathTip(path, scrolling || t.fileRowMoving(c, row, "list:"+f.rowKey(), hovered)))
 		if row.RowDoubleClicked() {
+			doubleClicked = true
+			t.rightInspectorClickFile = ""
 			a.openFileTabAt(t, origIdx)
+		} else if row.RowClicked() {
+			clickedIdx = origIdx
+			clickedRect = row.Bounds()
 		}
 		row.ContextMenu(func(m *ui.Menu) {
 			action = a.fileRowMenu(c, m, t, origIdx)
@@ -1204,11 +1233,27 @@ func (a *app) fileFlatList(c *ui.Context, t *repoTab) {
 			a.fileHoverActions(c, t, origIdx, hovered)
 		})
 	}).Grow(1).MinHeight(0).Padding(4, 8).Gap(2).TrackScroll(&t.fileListScroll)
+	if t.focusFileList && a.hasInspectDiff(t) {
+		t.focusFileList = false
+		t.fileList.Focus(c)
+	}
 	if action != nil {
 		action()
 		return
 	}
-	if list.Changed() && selectedRow >= 0 && selectedRow < len(rows) && rows[selectedRow].file >= 0 {
+	if doubleClicked {
+		return
+	}
+	if clickedIdx >= 0 {
+		wasDiffOpen := a.hasInspectDiff(t)
+		a.openInspectFile(t, clickedIdx)
+		if !wasDiffOpen && clickedIdx < len(t.compareFiles) {
+			t.rightInspectorClickFile = t.compareFiles[clickedIdx].rowKey()
+			t.rightInspectorClickRect = clickedRect
+		}
+		return
+	}
+	if (list.Changed() || list.Submitted()) && selectedRow >= 0 && selectedRow < len(rows) && rows[selectedRow].file >= 0 {
 		a.openInspectFile(t, rows[selectedRow].file)
 	}
 }
@@ -1238,6 +1283,9 @@ func (a *app) fileTreeList(c *ui.Context, t *repoTab) {
 		return t.compareFiles[n.file].rowLabel()
 	}
 	var action func()
+	clickedIdx := -1
+	var clickedRect ui.Rect
+	doubleClicked := false
 	outline := ui.Outline(c.Key(fmt.Sprintf("compare-tree-%d", t.id)), &t.fileOutline, tree.roots, tree.children, func(key string) {
 		n := tree.nodes[key]
 		if n.section != sideNone {
@@ -1259,7 +1307,12 @@ func (a *app) fileTreeList(c *ui.Context, t *repoTab) {
 		if file {
 			idx := n.file
 			if row.RowDoubleClicked() {
+				doubleClicked = true
+				t.rightInspectorClickFile = ""
 				a.openFileTabAt(t, idx)
+			} else if row.RowClicked() {
+				clickedIdx = idx
+				clickedRect = row.Bounds()
 			}
 			row.ContextMenu(func(m *ui.Menu) {
 				action = a.fileRowMenu(c, m, t, idx)
@@ -1280,11 +1333,27 @@ func (a *app) fileTreeList(c *ui.Context, t *repoTab) {
 			}
 		})
 	}).Grow(1).MinHeight(0).Padding(4, 6).Gap(1).TrackScroll(&t.fileTreeScroll)
+	if t.focusFileList && a.hasInspectDiff(t) {
+		t.focusFileList = false
+		t.fileOutline.List.Focus(c)
+	}
 	if action != nil {
 		action()
 		return
 	}
-	if outline.Changed() {
+	if doubleClicked {
+		return
+	}
+	if clickedIdx >= 0 {
+		wasDiffOpen := a.hasInspectDiff(t)
+		a.openInspectFile(t, clickedIdx)
+		if !wasDiffOpen && clickedIdx < len(t.compareFiles) {
+			t.rightInspectorClickFile = t.compareFiles[clickedIdx].rowKey()
+			t.rightInspectorClickRect = clickedRect
+		}
+		return
+	}
+	if outline.Changed() || outline.Submitted() {
 		if t.fileOutlineSel < 0 || t.fileOutlineSel >= t.fileOutline.Rows() {
 			return
 		}

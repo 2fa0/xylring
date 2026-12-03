@@ -185,9 +185,6 @@ func (a *app) showWorktree(t *repoTab) {
 		t.selection.Clear()
 		t.selection.Add(worktreeHash)
 	}
-	if t.detailSplit == 0 {
-		t.detailSplit = 52
-	}
 	if already {
 		return
 	}

@@ -293,10 +293,6 @@ func (a *app) toggleSidebar() {
 	a.sidebarHidden = !a.sidebarHidden
 }
 
-func (a *app) toggleBottomFullWidth() {
-	a.bottomFullWidth = !a.bottomFullWidth
-}
-
 func (a *app) hasInspectBottom(tab *repoTab) bool {
 	return tab != nil && (tab.inspecting != zeroHash || tab.comparison != nil || tab.worktree)
 }

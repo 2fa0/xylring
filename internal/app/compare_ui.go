@@ -14,14 +14,15 @@ type fileViewPillMatch struct{ key string }
 
 type diffLayoutPillMatch struct{}
 
-type inspectFilesMatch struct{ id int }
-
-func inspectFilesMotion(id int) ui.ElementTransition {
+func inspectFilesMotion(inDiff bool) ui.ElementTransition {
+	if inDiff {
+		return ui.ElementTransition{
+			Animation: &uiSpring,
+			Enter:     &ui.Motion{Opacity: 0},
+		}
+	}
 	return ui.ElementTransition{
 		Animation: &uiSpring,
-		Position:  true,
-		Width:     true,
-		Match:     inspectFilesMatch{id: id},
 		Enter:     &ui.Motion{X: 28, Opacity: 0},
 	}
 }
@@ -122,8 +123,9 @@ func (a *app) inspectFilesPane(c *ui.Context, t *repoTab) {
 	if theme.Dark {
 		alpha = 0.095
 	}
-	col := ui.Column(c.Key(fmt.Sprintf("inspect-files-pane-%d", t.id))).Grow(1).MinWidth(0).MinHeight(0).BorderColor(theme.Border).Transition(inspectFilesMotion(t.id))
-	if a.hasInspectDiff(t) {
+	inDiff := a.hasInspectDiff(t)
+	col := ui.Column(c.Key(fmt.Sprintf("inspect-files-pane-%d", t.id))).Grow(1).MinWidth(0).MinHeight(0).BorderColor(theme.Border).Transition(inspectFilesMotion(inDiff))
+	if inDiff {
 		col.BorderWidth(0, 1, 0, 0)
 	} else {
 		col.BorderWidth(0, 0, 0, 1)
@@ -200,6 +202,7 @@ func (a *app) sidebarActiveInspect(c *ui.Context, t *repoTab) {
 func (a *app) fileDiffPane(c *ui.Context, t *repoTab) {
 	theme := c.Theme()
 	ui.Column(c.Key(fmt.Sprintf("inspect-diff-pane-%d", t.id))).Grow(1).MinWidth(0).MinHeight(0).Transition(diffPaneMotion()).Children(func() {
+		a.fileDiffHeader(c, t)
 		if t.compareLoading && len(t.compareFiles) == 0 {
 			busyBlock(c, "diff-loading", tr("正在读取改动…"), "").Grow(1)
 			return
@@ -210,7 +213,6 @@ func (a *app) fileDiffPane(c *ui.Context, t *repoTab) {
 			})
 			return
 		}
-		a.fileDiffHeader(c, t)
 		a.fileDiffContent(c, t.diff, t.simpleDiff, t.imageDiff, t.diffNote, t.diffLoading, t.imageViewMode, t.imageFitActual)
 		a.noteInputBar(c, t)
 	})
@@ -442,13 +444,7 @@ func (a *app) fileDiffHeader(c *ui.Context, t *repoTab) {
 		Background(theme.Surface.Alpha(0.35)).
 		BorderWidth(0, 0, 1, 0).BorderColor(theme.Border.Alpha(0.55)).Children(func() {
 		if iconButton(c, "back-to-graph-from-diff", tr("返回图谱"), iconBack).Shrink(0).Clicked() {
-			if t.comparison != nil {
-				a.endComparison(t)
-			} else {
-				t.diffOpen = false
-				t.diffMaximized = false
-				t.fileSel = -1
-			}
+			a.exitInspectDiff(t)
 		}
 		if t.comparison != nil {
 			if ui.Checkbox(c.Key("compare-three-live"), &t.comparison.threeDot, tr("从分叉点起")).Changed() {

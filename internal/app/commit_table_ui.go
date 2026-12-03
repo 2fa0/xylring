@@ -17,6 +17,10 @@ func (a *app) graphScreen(c *ui.Context) {
 		ui.Column(c.Key("workspace-main")).Grow(1).MinWidth(0).MinHeight(0).Transition(workspaceMainMotion()).Children(func() {
 			a.fileTabBar(c, tab)
 			a.globalAlertBanner(c, tab)
+			if !tab.unavailable {
+				a.dockerWriteGuardBanner(c, tab)
+				a.operationBanner(c, tab)
+			}
 			if tab.comparison != nil {
 				a.comparisonBanner(c, tab)
 			}
@@ -37,6 +41,10 @@ func (a *app) graphScreen(c *ui.Context) {
 						a.fileTabPane(c, tab, fileTab)
 					})
 					return
+				}
+				if !tab.unavailable {
+					a.dockerWriteGuardBanner(c, tab)
+					a.operationBanner(c, tab)
 				}
 				if hasDiff {
 					if tab.comparison != nil {
@@ -84,8 +92,6 @@ func (a *app) graphMain(c *ui.Context, includeBottom bool) {
 	if tab.comparison != nil {
 		a.comparisonBanner(c, tab)
 	}
-	a.dockerWriteGuardBanner(c, tab)
-	a.operationBanner(c, tab)
 	a.historyToolbar(c, tab)
 	a.commitPane(c, tab, includeBottom)
 	ui.Row(c).Padding(4, 12).Gap(12).AlignItems(ui.Center).Shrink(0).Children(func() {

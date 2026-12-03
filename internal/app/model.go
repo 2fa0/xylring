@@ -131,12 +131,15 @@ type repoTab struct {
 
 	inspecting    [20]byte
 	inspectParent int
-	detailSplit   float32
 	inspectSplit  float32
 	diffOpen      bool
 	diffMaximized bool
 	diffFrom      [20]byte
 	diffTo        [20]byte
+
+	focusFileList           bool
+	rightInspectorClickFile string
+	rightInspectorClickRect ui.Rect
 
 	locate     string
 	locateHash [20]byte
@@ -200,7 +203,8 @@ type repoTab struct {
 	imageFitActual       bool
 	diffNote             string
 	diffLoading          bool
-	openFileTabAfterLoad bool
+	pendingFileTabKey    string
+	pendingFileTabGen    int
 	fileTabs             []*fileDiffTab
 	fileTabsScroll       ui.ScrollState
 	fileTabsScrollTarget float32

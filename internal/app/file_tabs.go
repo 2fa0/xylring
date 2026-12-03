@@ -41,28 +41,40 @@ type fileDiffTab struct {
 	closed           bool
 }
 
+func (t *repoTab) clearPendingFileTab() {
+	t.pendingFileTabKey = ""
+	t.pendingFileTabGen = 0
+}
+
 func (a *app) openFileTabAt(t *repoTab, i int) {
 	if t.compareLoading || i < 0 || i >= len(t.compareFiles) {
 		return
 	}
+	f := t.compareFiles[i]
 	if t.fileSel != i {
 		t.fileSel = i
-		t.openFileTabAfterLoad = true
 		a.loadFileDiff(t, i)
+		if t.diffLoading {
+			t.pendingFileTabKey = f.rowKey()
+			t.pendingFileTabGen = t.compareGen
+		} else {
+			a.openFileTab(t)
+		}
 		return
 	}
 	if t.diffLoading {
-		t.openFileTabAfterLoad = true
+		t.pendingFileTabKey = f.rowKey()
+		t.pendingFileTabGen = t.compareGen
 		return
 	}
 	a.openFileTab(t)
 }
 
-func (a *app) finishOpenFileTab(t *repoTab) {
-	if !t.openFileTabAfterLoad {
+func (a *app) finishOpenFileTab(t *repoTab, gen int, fileKey string) {
+	if t.pendingFileTabKey == "" || t.pendingFileTabKey != fileKey || t.pendingFileTabGen != gen {
 		return
 	}
-	t.openFileTabAfterLoad = false
+	t.clearPendingFileTab()
 	a.openFileTab(t)
 }
 
@@ -120,7 +132,7 @@ func (a *app) openWorktreeFileTab(t *repoTab, f fileChange) {
 }
 
 func (a *app) openFileTab(t *repoTab) {
-	t.openFileTabAfterLoad = false
+	t.clearPendingFileTab()
 	if t.compareLoading || t.diffLoading || t.fileSel < 0 || t.fileSel >= len(t.compareFiles) {
 		return
 	}

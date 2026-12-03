@@ -91,7 +91,6 @@ type app struct {
 	repoColorFilter   string
 	repoSplit         float32
 	sidebarHidden     bool
-	bottomFullWidth   bool
 	showHome          bool
 	summaryMu         sync.Mutex
 	repoSummaries     map[string]repoSummary
@@ -166,12 +165,11 @@ func newApp() *app {
 		mode = ""
 	}
 	a := &app{
-		themeMode:       mode,
-		recent:          loadRecent(),
-		persist:         true,
-		repoSummaries:   make(map[string]repoSummary),
-		summaryRunning:  make(map[string]bool),
-		bottomFullWidth: true,
+		themeMode:      mode,
+		recent:         loadRecent(),
+		persist:        true,
+		repoSummaries:  make(map[string]repoSummary),
+		summaryRunning: make(map[string]bool),
 	}
 	if p := session.Preferences; p != nil {
 		if validLanguage(p.Language) {
@@ -207,9 +205,6 @@ func newApp() *app {
 			delete(a.repoColors, path)
 		}
 	}
-	if session.BottomFullWidth != nil {
-		a.bottomFullWidth = *session.BottomFullWidth
-	}
 	a.initDockerWrites()
 	return a
 }
@@ -232,6 +227,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	t := c.Theme()
 	root := ui.Column(c).Fill().Background(t.Background)
+	root.ObserveInput(func(ev ui.InputEvent) {
+		a.handleRightInspectorDoubleClick(ev)
+	})
 	dropped := root.DroppedFiles()
 	isDropOver := root.FileDragOver()
 	dropOpts := transfer.DropOptions{
@@ -301,6 +299,44 @@ func (a *app) view(c *ui.Context) {
 	a.closeGuardModal(c)
 }
 
+func (a *app) handleRightInspectorDoubleClick(ev ui.InputEvent) {
+	tab := a.activeTab()
+	if tab == nil {
+		return
+	}
+	if tab.contentTab != 0 || !a.hasInspectDiff(tab) {
+		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
+			tab.rightInspectorClickFile = ""
+		}
+		return
+	}
+	if tab.rightInspectorClickFile == "" {
+		return
+	}
+	switch ev.Kind {
+	case ui.InputKeyDown:
+		tab.rightInspectorClickFile = ""
+	case ui.InputPointerDown:
+		if ev.Button != 0 || ev.Mods != 0 || ev.Clicks != 2 {
+			tab.rightInspectorClickFile = ""
+			return
+		}
+		r := tab.rightInspectorClickRect
+		if ev.X < r.X || ev.X > r.X+r.W || ev.Y < r.Y || ev.Y > r.Y+r.H {
+			tab.rightInspectorClickFile = ""
+			return
+		}
+		key := tab.rightInspectorClickFile
+		tab.rightInspectorClickFile = ""
+		for i, f := range tab.compareFiles {
+			if f.rowKey() == key {
+				a.openFileTabAt(tab, i)
+				return
+			}
+		}
+	}
+}
+
 func (a *app) handleShortcuts(c *ui.Context) {
 	if a.menu == nil && c.Shortcut(commandModifier(), ui.KeyComma) {
 		a.openSettings()
@@ -364,6 +400,9 @@ func (a *app) handleShortcuts(c *ui.Context) {
 				a.openDiffFind(tab)
 				return
 			}
+			if a.hasInspectDiff(tab) {
+				a.exitInspectDiff(tab)
+			}
 			if tab.query.filePath != "" {
 				a.leaveFileHistory(tab)
 			}
@@ -374,6 +413,9 @@ func (a *app) handleShortcuts(c *ui.Context) {
 		if c.Shortcut(commandModifier(), ui.KeyP) || c.Shortcut(commandModifier(), ui.KeyK) {
 			if tab.contentTab > 0 {
 				tab.contentTab = 0
+			}
+			if a.hasInspectDiff(tab) {
+				a.exitInspectDiff(tab)
 			}
 			if tab.query.filePath != "" {
 				a.leaveFileHistory(tab)
