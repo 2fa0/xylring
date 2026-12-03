@@ -314,6 +314,7 @@ func (a *app) showComparison(t *repoTab, from, to [20]byte, fromLabel, toLabel s
 	t.worktree = false
 	a.clearDetails(t)
 	t.inspecting = zeroHash
+	t.diffOpen = true
 	if t.detailSplit == 0 {
 		t.detailSplit = 52
 	}
@@ -380,11 +381,44 @@ func (a *app) showInspection(t *repoTab, item *commit) {
 	t.comparison = nil
 	t.inspecting = item.hash
 	t.inspectParent = 0
+	t.diffOpen = false
+	t.diffMaximized = false
 	if t.detailSplit == 0 {
 		t.detailSplit = 52
 	}
 	a.ensureDetails(t)
 	a.startCommitDiff(t, item, 0)
+}
+
+func (a *app) openCommitDiff(t *repoTab, i int) {
+	if t == nil {
+		return
+	}
+	a.selectCommit(t, i)
+	if !a.hasInspectBottom(t) {
+		return
+	}
+	t.diffOpen = true
+	if t.compareLoading || len(t.compareFiles) == 0 {
+		return
+	}
+	idx := t.fileSel
+	if idx < 0 || idx >= len(t.compareFiles) {
+		idx = 0
+	}
+	a.openInspectFile(t, idx)
+}
+
+func (a *app) openInspectFile(t *repoTab, idx int) {
+	if t == nil || idx < 0 || idx >= len(t.compareFiles) {
+		return
+	}
+	t.diffOpen = true
+	needLoad := t.fileSel != idx || (t.diff == nil && t.simpleDiff == nil && t.imageDiff == nil && t.diffNote == "" && !t.diffLoading)
+	t.fileSel = idx
+	if needLoad {
+		a.loadFileDiff(t, idx)
+	}
 }
 
 func (a *app) startCommitDiff(t *repoTab, item *commit, parentIdx int) {
@@ -427,6 +461,7 @@ func (a *app) closeBottomPane(t *repoTab) {
 	if t == nil {
 		return
 	}
+	t.diffOpen = false
 	t.diffMaximized = false
 	if t.comparison != nil {
 		a.endComparison(t)
@@ -492,6 +527,12 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 				t.diffNote = "没有文件变化"
 				return
 			}
+			autoLoad := t.diffOpen || t.comparison != nil || t.openFileTabAfterLoad || t.restoreDiff != nil || t.restoreFile != ""
+			if !autoLoad {
+				t.fileSel = -1
+				t.resetFileTree()
+				return
+			}
 			t.fileSel = 0
 			if t.restoreFile != "" {
 				if i := restoreFileIndex(files, t.restoreFile); i >= 0 {
@@ -534,6 +575,8 @@ func restoreFileIndex(files []fileChange, want string) int {
 func (a *app) closeComparison(t *repoTab) {
 	t.comparison = nil
 	if t.inspecting == zeroHash && !t.worktree {
+		t.diffOpen = false
+		t.diffMaximized = false
 		a.clearDiff(t)
 	}
 }
@@ -551,6 +594,8 @@ func (a *app) closeInspection(t *repoTab) {
 	if t.comparison != nil {
 		return
 	}
+	t.diffOpen = false
+	t.diffMaximized = false
 	a.clearDiff(t)
 }
 
@@ -1164,8 +1209,7 @@ func (a *app) fileFlatList(c *ui.Context, t *repoTab) {
 		return
 	}
 	if list.Changed() && selectedRow >= 0 && selectedRow < len(rows) && rows[selectedRow].file >= 0 {
-		t.fileSel = rows[selectedRow].file
-		a.loadFileDiff(t, t.fileSel)
+		a.openInspectFile(t, rows[selectedRow].file)
 	}
 }
 
@@ -1245,11 +1289,10 @@ func (a *app) fileTreeList(c *ui.Context, t *repoTab) {
 			return
 		}
 		n := tree.nodes[t.fileOutline.Item(t.fileOutlineSel)]
-		if n.dir || n.file < 0 || n.file >= len(t.compareFiles) || n.file == t.fileSel {
+		if n.dir || n.file < 0 || n.file >= len(t.compareFiles) {
 			return
 		}
-		t.fileSel = n.file
-		a.loadFileDiff(t, t.fileSel)
+		a.openInspectFile(t, n.file)
 	}
 }
 

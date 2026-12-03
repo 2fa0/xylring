@@ -360,7 +360,7 @@ func (a *app) handleShortcuts(c *ui.Context) {
 				a.openFileTabFind(tab.fileTabs[tab.contentTab-1])
 				return
 			}
-			if a.hasInspectBottom(tab) && (tab.diff != nil || tab.simpleDiff != nil) {
+			if a.hasInspectDiff(tab) && (tab.diff != nil || tab.simpleDiff != nil) {
 				a.openDiffFind(tab)
 				return
 			}
@@ -419,6 +419,11 @@ func (a *app) handleShortcuts(c *ui.Context) {
 		tab.diffMaximized = false
 		return
 	}
+	if tab.diffOpen && tab.comparison == nil {
+		tab.diffOpen = false
+		tab.fileSel = -1
+		return
+	}
 	if tab.comparison != nil {
 		a.endComparison(tab)
 	} else if tab.worktree {
@@ -453,7 +458,7 @@ func (a *app) chromeMetrics(c *ui.Context) (h, padL, padR float32, empty, sideba
 	if !empty && a.showRepoSidebar() && a.repoSplit <= 0 {
 		a.repoSplit = defaultSidebarWidth
 	}
-	sidebarOpen = !empty && a.showRepoSidebar() && a.repoSplit > 0 && (a.showBoard || tab == nil || !tab.diffMaximized)
+	sidebarOpen = !empty && a.showRepoSidebar() && a.repoSplit > 0 && (a.showBoard || tab == nil || !(tab.diffMaximized && a.hasInspectDiff(tab)))
 	rightPadL = padL
 	if sidebarOpen {
 		rightPadL = max(padL, a.repoSplit+10)
@@ -781,8 +786,11 @@ func (a *app) globalAlertBanner(c *ui.Context, tab *repoTab) {
 	})
 }
 
-// defaultSidebarWidth 是仓库侧栏的初始宽度，也是底栏文件列表的默认分栏位置。
-const defaultSidebarWidth float32 = 320
+// defaultSidebarWidth 是仓库侧栏的初始宽度，也是审阅态文件列表的默认分栏位置。
+const (
+	defaultSidebarWidth   float32 = 320
+	defaultInspectorWidth float32 = 340
+)
 
 func (a *app) defaultFileSplit() float32 {
 	if a.repoSplit > 0 {
@@ -795,7 +803,7 @@ func (a *app) inspectBottomPane(c *ui.Context, tab *repoTab) {
 	if tab == nil {
 		return
 	}
-	ui.Column(c.Key("inspect-bottom")).Grow(1).MinWidth(0).MinHeight(0).Transition(fadeEnter()).Children(func() {
+	ui.Column(c.Key("inspect-bottom")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 		if tab.fileSplit <= 100 {
 			tab.fileSplit = a.defaultFileSplit()
 		}

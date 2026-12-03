@@ -198,44 +198,12 @@ func (a *app) recentRepoRow(c *ui.Context, i int, path string) bool {
 		}
 	}
 	remove := false
-	row.ContextMenu(func(m *ui.Menu) {
-		a.repoColorMenu(m, path)
-		a.dockerTerminalMenu(m, path)
-		if !isDockerRepoPath(path) {
-			revealName := "在访达中显示"
-			if runtime.GOOS == "windows" {
-				revealName = "在资源管理器中显示"
-			} else if runtime.GOOS != "darwin" {
-				revealName = "在文件管理器中显示"
-			}
-			if m.Item(tr(revealName)).Chosen() {
-				if err := revealInFileManager(path); err != nil {
-					a.setBanner("定位失败: "+err.Error(), path)
-				}
-			}
-			if m.Item(tr("在终端中打开")).Chosen() {
-				if err := openInTerminal(path); err != nil {
-					a.setBanner("打开终端失败: "+err.Error(), path)
-				}
-			}
-			if m.Item(a.openEditorMenuLabel()).Chosen() {
-				if err := a.openInEditor(path); err != nil {
-					a.setBanner("打开失败: "+err.Error(), path)
-				}
-			}
-		}
-		copyLabel := tr("复制路径")
-		if isDockerRepoPath(path) {
-			copyLabel = tr("复制容器内路径")
-		}
-		if m.Item(copyLabel).Chosen() {
-			c.Services().WriteClipboard(repoCopyPath(path))
-			c.Toast(tr("已复制路径"))
-		}
-		m.Separator()
-		if m.Item(tr("从最近列表中移除")).Chosen() {
+	a.repoContextMenu(c, row, repoContextMenuOptions{
+		path:       path,
+		allowColor: true,
+		removeRecent: func() {
 			remove = true
-		}
+		},
 	})
 	row.Children(func() {
 		ui.Icon(c, iconFolder).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
@@ -333,6 +301,29 @@ func (a *app) hasInspectBottom(tab *repoTab) bool {
 	return tab != nil && (tab.inspecting != zeroHash || tab.comparison != nil || tab.worktree)
 }
 
+func (a *app) hasInspectDiff(tab *repoTab) bool {
+	return a.hasInspectBottom(tab) && (tab.diffOpen || tab.comparison != nil)
+}
+
+func (a *app) hasRightInspector(tab *repoTab) bool {
+	return a.hasInspectBottom(tab) && !a.hasInspectDiff(tab)
+}
+
+func (a *app) rightInspectorWidth(tab *repoTab, mainW float32) float32 {
+	if !a.hasRightInspector(tab) {
+		return 0
+	}
+	w := tab.inspectSplit
+	if w <= 0 {
+		w = defaultInspectorWidth
+	}
+	if mainW > 0 {
+		maxW := max(float32(240), mainW-280)
+		w = max(float32(240), min(w, maxW))
+	}
+	return w
+}
+
 func (a *app) showRepoSidebar() bool {
 	if a.sidebarHidden {
 		return false
@@ -417,74 +408,6 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 		requestClose := func(p string) {
 			closing = p
 		}
-		// 工作树子行按其状态区分菜单：失效工作树只提供清理记录与复制路径，正常工
-		// 作树支持目录操作与安全移除；颜色标签只属于顶层仓库行。
-		contextMenu := func(p, parentRepo string, wt *repoWorktree, allowColor bool) func(m *ui.Menu) {
-			return func(m *ui.Menu) {
-				if wt != nil && wt.prunable != "" {
-					if m.Item(tr("清理失效记录")).Chosen() {
-						a.runPruneWorktreeRecord(parentRepo, p)
-					}
-					m.Separator()
-					if m.Item(tr("复制路径")).Chosen() {
-						c.Services().WriteClipboard(repoCopyPath(p))
-						c.Toast(tr("已复制路径"))
-					}
-					return
-				}
-				if allowColor {
-					a.repoColorMenu(m, p)
-				}
-				a.dockerTerminalMenu(m, p)
-				if !isDockerRepoPath(p) {
-					revealName := "在访达中显示"
-					if runtime.GOOS == "windows" {
-						revealName = "在资源管理器中显示"
-					} else if runtime.GOOS != "darwin" {
-						revealName = "在文件管理器中显示"
-					}
-					if m.Item(tr(revealName)).Chosen() {
-						if err := revealInFileManager(p); err != nil {
-							a.setBanner("定位失败: "+err.Error(), p)
-						}
-					}
-					if m.Item(tr("在终端中打开")).Chosen() {
-						if err := openInTerminal(p); err != nil {
-							a.setBanner("打开终端失败: "+err.Error(), p)
-						}
-					}
-					if m.Item(a.openEditorMenuLabel()).Chosen() {
-						if err := a.openInEditor(p); err != nil {
-							a.setBanner("打开失败: "+err.Error(), p)
-						}
-					}
-				}
-				copyLabel := tr("复制路径")
-				if isDockerRepoPath(p) {
-					copyLabel = tr("复制容器内路径")
-				}
-				if m.Item(copyLabel).Chosen() {
-					c.Services().WriteClipboard(repoCopyPath(p))
-					c.Toast(tr("已复制路径"))
-				}
-				if wt != nil {
-					m.Separator()
-					if m.Item(tr("移除工作树…")).Chosen() {
-						a.openWorktreeRemoveModal(parentRepo, *wt)
-					}
-					if a.tabIndex(p) >= 0 {
-						if m.Item(tr("关闭标签页")).Chosen() {
-							requestClose(p)
-						}
-					}
-					return
-				}
-				m.Separator()
-				if m.Item(tr("关闭仓库")).Chosen() {
-					requestClose(p)
-				}
-			}
-		}
 		var list ui.Element
 		ui.Themed(c.Key("sidebar-repo-theme"), sidebarListTheme(c)).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 			list = ui.List(c.Key("repositories"), &a.repoListState, len(rows), func(i int) {
@@ -498,7 +421,12 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 				padL := float32(9) + float32(level)*c.Theme().Space(4)
 				if record.worktree != nil {
 					parentRepo := record.parentRepo
-					a.sidebarWorktreeRow(c, p, *record.worktree, padL, p == active, contextMenu(p, parentRepo, record.worktree, false))
+					a.sidebarWorktreeRow(c, p, *record.worktree, padL, p == active, repoContextMenuOptions{
+						path:       p,
+						parentRepo: parentRepo,
+						worktree:   record.worktree,
+						closeRepo:  requestClose,
+					})
 					return
 				}
 				isActive := p == active
@@ -518,7 +446,12 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 				row := ui.Row(c).FillWidth().MinHeight(36).Padding(7, 9, 7, padL).Gap(6).Radius(8).
 					AlignItems(ui.Center).Transition(colorMotion())
 				styleSidebarCardRow(c, row, isActive)
-				row.ContextMenu(contextMenu(p, p, nil, level == 0))
+				a.repoContextMenu(c, row, repoContextMenuOptions{
+					path:       p,
+					parentRepo: p,
+					allowColor: level == 0,
+					closeRepo:  requestClose,
+				})
 				row.Children(func() {
 					th := c.Theme()
 					if level == 0 {
@@ -799,7 +732,7 @@ func repoIndexAt(rows []sidebarRow, at, count int) int {
 
 // sidebarWorktreeRow 画一个工作树子行：比它所属的仓库低一层，主文案是分支，
 // 后面是锁定 / 可清理两个图标，点开这个目录。
-func (a *app) sidebarWorktreeRow(c *ui.Context, p string, wt repoWorktree, padL float32, isActive bool, menu func(m *ui.Menu)) {
+func (a *app) sidebarWorktreeRow(c *ui.Context, p string, wt repoWorktree, padL float32, isActive bool, menuOpts repoContextMenuOptions) {
 	var dirty bool
 	if wt.prunable == "" {
 		_, dirty, _, _ = a.repoStatus(p)
@@ -816,7 +749,7 @@ func (a *app) sidebarWorktreeRow(c *ui.Context, p string, wt repoWorktree, padL 
 	row := ui.Row(c).FillWidth().MinHeight(28).Padding(5, 9, 5, padL).Gap(6).Radius(8).
 		AlignItems(ui.Center).Transition(colorMotion())
 	styleSidebarCardRow(c, row, isActive)
-	row.ContextMenu(menu)
+	a.repoContextMenu(c, row, menuOpts)
 	row.Children(func() {
 		th := c.Theme()
 		label := ui.Text(c, worktreeRowLabel(wt)).FontSize(12).SingleLine().MinWidth(0).Grow(1).Tooltip(tip)
@@ -890,4 +823,179 @@ func (a *app) hasTabPath(path string) bool {
 		}
 	}
 	return false
+}
+
+type repoContextMenuOptions struct {
+	path         string
+	parentRepo   string
+	worktree     *repoWorktree
+	allowColor   bool
+	closeRepo    func(string)
+	removeRecent func()
+}
+
+// repoContextMenu 用无样式菜单基座绘制仓库右键菜单，使顶层仓库可在一级菜单
+// 顶部直接横排选择颜色标签（类似 macOS 访达），同时保持工作树与嵌套仓库视觉一致。
+func (a *app) repoContextMenu(c *ui.Context, target ui.Element, opts repoContextMenuOptions) {
+	open := ui.Local(target, "repo-ctx-open", func() bool { return false })
+	m := ui.ContextMenuBase(c, target, open)
+	m.Popup(func(panel ui.Element) {
+		t := c.Theme()
+		panel.MinWidth(196).Padding(5).Gap(1).Radius(10)
+		highlightBg := ui.Hex("#007AFF")
+		dotHoverBg := ui.RGBA(15, 23, 42, 0.08)
+		dotEdge := ui.RGBA(0, 0, 0, 0.16)
+		if t.Dark {
+			panel.Background(ui.Hex("#25272F")).
+				Border(1, ui.RGBA(255, 255, 255, 0.12)).
+				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.45)).
+				Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.28))
+			highlightBg = ui.Hex("#0A84FF")
+			dotHoverBg = ui.RGBA(255, 255, 255, 0.10)
+			dotEdge = ui.RGBA(255, 255, 255, 0.18)
+		} else {
+			panel.Background(ui.Hex("#FFFFFF")).
+				Border(1, ui.RGBA(15, 23, 42, 0.12)).
+				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.14)).
+				Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.08))
+		}
+
+		menuItem := func(label string) bool {
+			item := m.Item().Label(label).FillWidth().Padding(5, 10).Radius(6).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorMotion())
+			fg := t.Text
+			if item.Highlighted() {
+				item.Background(highlightBg)
+				fg = ui.Hex("#FFFFFF")
+			}
+			item.Children(func() {
+				ui.Text(c, label).FontSize(13).TextColor(fg).SingleLine()
+			})
+			return item.Clicked()
+		}
+		menuSep := func() {
+			ui.Box(c).FillWidth().Height(1).Margin(4, 6).Background(t.Border.Alpha(0.55))
+		}
+
+		p := opts.path
+		if opts.worktree != nil && opts.worktree.prunable != "" {
+			if menuItem(tr("清理失效记录")) {
+				a.runPruneWorktreeRecord(opts.parentRepo, p)
+			}
+			menuSep()
+			if menuItem(tr("复制路径")) {
+				c.Services().WriteClipboard(repoCopyPath(p))
+				c.Toast(tr("已复制路径"))
+			}
+			return
+		}
+
+		if opts.allowColor {
+			currentColor := a.repoColors[p]
+			m.Group(func(group ui.Element) {
+				group.FillWidth().Padding(4, 6).Gap(4).AlignItems(ui.Center).
+					Justify(ui.SpaceBetween).Label(tr("标签颜色"))
+				for _, tag := range repoColorTags {
+					selected := currentColor == tag.id
+					dot := m.RadioItem(selected).
+						Label(tr(tag.label)).
+						Tooltip(tr(tag.label)).
+						Size(22, 22).
+						Radius(11).
+						Center().
+						Cursor(ui.CursorPointer).
+						Transition(colorMotion())
+					switch {
+					case selected:
+						dot.Border(1.5, t.Text.Alpha(0.75))
+						if dot.Highlighted() {
+							dot.Background(tag.color.Alpha(0.22))
+						} else {
+							dot.Background(tag.color.Alpha(0.12))
+						}
+					case dot.Highlighted():
+						dot.Background(dotHoverBg).Border(1, tag.color.Alpha(0.45))
+					default:
+						dot.Border(1, ui.Transparent)
+					}
+					dot.Children(func() {
+						ui.Box(c).Size(14, 14).Radius(7).Background(tag.color).Border(0.75, dotEdge).Shrink(0)
+					})
+					if dot.Clicked() {
+						if selected {
+							a.setRepoColor(p, "")
+						} else {
+							a.setRepoColor(p, tag.id)
+						}
+					}
+				}
+			})
+			menuSep()
+		}
+
+		if isDockerRepoPath(p) {
+			if menuItem(tr("进入容器终端")) {
+				a.enterDockerTerminal(p)
+			}
+		} else {
+			revealName := "在访达中显示"
+			if runtime.GOOS == "windows" {
+				revealName = "在资源管理器中显示"
+			} else if runtime.GOOS != "darwin" {
+				revealName = "在文件管理器中显示"
+			}
+			if menuItem(tr(revealName)) {
+				if err := revealInFileManager(p); err != nil {
+					a.setBanner("定位失败: "+err.Error(), p)
+				}
+			}
+			if menuItem(tr("在终端中打开")) {
+				if err := openInTerminal(p); err != nil {
+					a.setBanner("打开终端失败: "+err.Error(), p)
+				}
+			}
+			if menuItem(a.openEditorMenuLabel()) {
+				if err := a.openInEditor(p); err != nil {
+					a.setBanner("打开失败: "+err.Error(), p)
+				}
+			}
+		}
+
+		copyLabel := tr("复制路径")
+		if isDockerRepoPath(p) {
+			copyLabel = tr("复制容器内路径")
+		}
+		if menuItem(copyLabel) {
+			c.Services().WriteClipboard(repoCopyPath(p))
+			c.Toast(tr("已复制路径"))
+		}
+
+		if opts.removeRecent != nil {
+			menuSep()
+			if menuItem(tr("从最近列表中移除")) {
+				opts.removeRecent()
+			}
+			return
+		}
+
+		if opts.worktree != nil {
+			menuSep()
+			if menuItem(tr("移除工作树…")) {
+				a.openWorktreeRemoveModal(opts.parentRepo, *opts.worktree)
+			}
+			if a.tabIndex(p) >= 0 && opts.closeRepo != nil {
+				if menuItem(tr("关闭标签页")) {
+					opts.closeRepo(p)
+				}
+			}
+			return
+		}
+
+		if opts.closeRepo != nil {
+			menuSep()
+			if menuItem(tr("关闭仓库")) {
+				opts.closeRepo(p)
+			}
+		}
+	})
 }

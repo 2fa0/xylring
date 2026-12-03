@@ -14,7 +14,6 @@ import (
 
 	"github.com/2fa0/xylring/internal/crashlog"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -995,34 +994,19 @@ func (a *app) selectCommit(t *repoTab, i int) {
 }
 
 type repoColorTag struct {
-	id       string
-	label    string
-	color    ui.Color
-	menuIcon *mygo.MenuIcon
+	id    string
+	label string
+	color ui.Color
 }
 
 var repoColorTags = []repoColorTag{
-	newRepoColorTag("red", "红色", "#FF3B30"),
-	newRepoColorTag("orange", "橙色", "#FF9500"),
-	newRepoColorTag("yellow", "黄色", "#FFCC00"),
-	newRepoColorTag("green", "绿色", "#34C759"),
-	newRepoColorTag("blue", "蓝色", "#007AFF"),
-	newRepoColorTag("purple", "紫色", "#AF52DE"),
-	newRepoColorTag("gray", "灰色", "#8E8E93"),
-}
-
-func newRepoColorTag(id, label, hex string) repoColorTag {
-	svg := ui.MustParseSVG([]byte(fmt.Sprintf(
-		`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="%s" stroke="rgba(0,0,0,0.18)" stroke-width="0.75"/></svg>`,
-		hex,
-	)))
-	icon, _ := mygo.NewMenuIconSVG(svg, false)
-	return repoColorTag{
-		id:       id,
-		label:    label,
-		color:    ui.Hex(hex),
-		menuIcon: icon,
-	}
+	{id: "red", label: "红色", color: ui.Hex("#FF3B30")},
+	{id: "orange", label: "橙色", color: ui.Hex("#FF9500")},
+	{id: "yellow", label: "黄色", color: ui.Hex("#FFCC00")},
+	{id: "green", label: "绿色", color: ui.Hex("#34C759")},
+	{id: "blue", label: "蓝色", color: ui.Hex("#007AFF")},
+	{id: "purple", label: "紫色", color: ui.Hex("#AF52DE")},
+	{id: "gray", label: "灰色", color: ui.Hex("#8E8E93")},
 }
 
 func repoColorTagByID(id string) (repoColorTag, bool) {
@@ -1125,27 +1109,4 @@ func (a *app) sortReposByColor() {
 	}
 	a.repoOrder = order
 	a.queueSession()
-}
-
-func (a *app) repoColorMenu(m *ui.Menu, path string) {
-	currentColor := a.repoColors[path]
-	m.Submenu(tr("标签颜色"), func(sub *ui.Menu) {
-		for _, tag := range repoColorTags {
-			selected := currentColor == tag.id
-			if sub.Item(tr(tag.label)).ID(tag.id).Icon(tag.menuIcon).Radio(selected).Chosen() {
-				if selected {
-					a.setRepoColor(path, "")
-				} else {
-					a.setRepoColor(path, tag.id)
-				}
-			}
-		}
-		if currentColor != "" {
-			sub.Separator()
-			if sub.Item(tr("清除标签")).Chosen() {
-				a.setRepoColor(path, "")
-			}
-		}
-	})
-	m.Separator()
 }

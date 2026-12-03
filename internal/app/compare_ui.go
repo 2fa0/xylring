@@ -14,6 +14,34 @@ type fileViewPillMatch struct{ key string }
 
 type diffLayoutPillMatch struct{}
 
+type inspectFilesMatch struct{ id int }
+
+func inspectFilesMotion(id int) ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation: &uiSpring,
+		Position:  true,
+		Width:     true,
+		Match:     inspectFilesMatch{id: id},
+		Enter:     &ui.Motion{X: 28, Opacity: 0},
+	}
+}
+
+func diffPaneMotion() ui.ElementTransition {
+	return ui.ElementTransition{
+		Animation: &uiSpring,
+		Enter:     &ui.Motion{X: 28, Opacity: 0},
+	}
+}
+
+func historyPaneMotion() ui.ElementTransition {
+	// 保持不透明，避免对整页提交图谱创建全窗离屏渲染目标。
+	return ui.ElementTransition{
+		Duration: motionPane,
+		Ease:     ui.EaseOut,
+		Enter:    &ui.Motion{X: -12, Opacity: 1},
+	}
+}
+
 func fileViewToggleWidget(c *ui.Context, key, label string, view *int) {
 	theme := c.Theme()
 	trackBg := ui.RGBA(15, 23, 42, 0.045)
@@ -94,7 +122,13 @@ func (a *app) inspectFilesPane(c *ui.Context, t *repoTab) {
 	if theme.Dark {
 		alpha = 0.095
 	}
-	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border).Children(func() {
+	col := ui.Column(c.Key(fmt.Sprintf("inspect-files-pane-%d", t.id))).Grow(1).MinWidth(0).MinHeight(0).BorderColor(theme.Border).Transition(inspectFilesMotion(t.id))
+	if a.hasInspectDiff(t) {
+		col.BorderWidth(0, 1, 0, 0)
+	} else {
+		col.BorderWidth(0, 0, 0, 1)
+	}
+	col.Children(func() {
 		ui.Column(c.Key("inspect-files-header-band")).FillWidth().Shrink(0).
 			LinearGradient(ui.LinearGradient{From: tint.Alpha(alpha), To: ui.Transparent, Angle: 180, Oklab: true}).
 			Children(func() {
@@ -165,17 +199,17 @@ func (a *app) sidebarActiveInspect(c *ui.Context, t *repoTab) {
 
 func (a *app) fileDiffPane(c *ui.Context, t *repoTab) {
 	theme := c.Theme()
-	if t.compareLoading && len(t.compareFiles) == 0 {
-		busyBlock(c, "diff-loading", tr("正在读取改动…"), "").Grow(1)
-		return
-	}
-	if t.compareErr != "" && len(t.compareFiles) == 0 {
-		ui.Column(c).Grow(1).Center().Padding(24).Children(func() {
-			ui.Text(c, trMessage(t.compareErr)).TextColor(theme.Danger)
-		})
-		return
-	}
-	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+	ui.Column(c.Key(fmt.Sprintf("inspect-diff-pane-%d", t.id))).Grow(1).MinWidth(0).MinHeight(0).Transition(diffPaneMotion()).Children(func() {
+		if t.compareLoading && len(t.compareFiles) == 0 {
+			busyBlock(c, "diff-loading", tr("正在读取改动…"), "").Grow(1)
+			return
+		}
+		if t.compareErr != "" && len(t.compareFiles) == 0 {
+			ui.Column(c).Grow(1).Center().Padding(24).Children(func() {
+				ui.Text(c, trMessage(t.compareErr)).TextColor(theme.Danger)
+			})
+			return
+		}
 		a.fileDiffHeader(c, t)
 		a.fileDiffContent(c, t.diff, t.simpleDiff, t.imageDiff, t.diffNote, t.diffLoading, t.imageViewMode, t.imageFitActual)
 		a.noteInputBar(c, t)
@@ -347,6 +381,11 @@ func (a *app) fileListHeader(c *ui.Context, t *repoTab) {
 		if paneIconButton(c, "copy-diff-notes", tr("复制审阅笔记"), iconCopy).Disabled(len(t.diffNotes) == 0).Clicked() {
 			a.copyDiffNotes(c, t)
 		}
+		if !a.hasInspectDiff(t) {
+			if closeIconButton(c, "close-inspector-pane", tr("关闭详情")).Shrink(0).Clicked() {
+				a.closeBottomPane(t)
+			}
+		}
 	})
 }
 
@@ -402,6 +441,15 @@ func (a *app) fileDiffHeader(c *ui.Context, t *repoTab) {
 	ui.Row(c).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Shrink(0).
 		Background(theme.Surface.Alpha(0.35)).
 		BorderWidth(0, 0, 1, 0).BorderColor(theme.Border.Alpha(0.55)).Children(func() {
+		if iconButton(c, "back-to-graph-from-diff", tr("返回图谱"), iconBack).Shrink(0).Clicked() {
+			if t.comparison != nil {
+				a.endComparison(t)
+			} else {
+				t.diffOpen = false
+				t.diffMaximized = false
+				t.fileSel = -1
+			}
+		}
 		if t.comparison != nil {
 			if ui.Checkbox(c.Key("compare-three-live"), &t.comparison.threeDot, tr("从分叉点起")).Changed() {
 				a.loadComparisonDiff(t)
@@ -444,13 +492,6 @@ func (a *app) fileDiffHeader(c *ui.Context, t *repoTab) {
 					a.openDiffFind(t)
 				}
 			}
-		}
-		fullWidthTip := tr("全宽展示 (展开至整窗宽度)")
-		if a.bottomFullWidth {
-			fullWidthTip = tr("侧栏旁展示 (还原底栏宽度)")
-		}
-		if paneToggleIconButton(c, "toggle-bottom-width", tr("切换底栏全宽"), fullWidthTip, iconPanelBottom, a.bottomFullWidth).Clicked() {
-			a.toggleBottomFullWidth()
 		}
 		if paneIconButton(c, "toggle-diff-max", maxLabel, maxIcon).Clicked() {
 			t.diffMaximized = !t.diffMaximized
@@ -718,7 +759,7 @@ func (a *app) fileListTitle(c *ui.Context, t *repoTab) {
 	theme := c.Theme()
 	switch {
 	case t.worktree:
-		ui.Text(c, tr("未提交改动")).Bold().SingleLine().Shrink(0)
+		ui.Text(c, tr("未提交改动")).Bold().SingleLine().Grow(1).MinWidth(0)
 	case t.comparison != nil:
 		from, to := t.comparison.fromLabel, t.comparison.toLabel
 		if from == "" {

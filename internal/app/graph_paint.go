@@ -35,25 +35,44 @@ func (a *app) commitColumns(c *ui.Context, tab *repoTab) []ui.TableColumn {
 		}
 		mainW -= split
 	}
+	mainW -= a.rightInspectorWidth(tab, mainW)
 	narrow := mainW > 0 && mainW < 700
+	hideHash := mainW > 0 && mainW < 560
+	hideAuthor := mainW > 0 && mainW < 480
+	hideDate := mainW > 0 && mainW < 390
+	filterCols := func(cols []ui.TableColumn) []ui.TableColumn {
+		if !hideHash && !hideAuthor && !hideDate {
+			return cols
+		}
+		out := make([]ui.TableColumn, 0, len(cols))
+		for _, col := range cols {
+			if (hideHash && col.ID == "hash") ||
+				(hideAuthor && col.ID == "author") ||
+				(hideDate && col.ID == "date") {
+				continue
+			}
+			out = append(out, col)
+		}
+		return out
+	}
 	if narrow {
 		if a.refsInline {
-			return []ui.TableColumn{
+			return filterCols([]ui.TableColumn{
 				{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
 				{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 160},
 				{ID: "date", Title: tr("日期"), Width: 128, MinWidth: 100},
 				{ID: "author", Title: tr("作者"), Width: 96, MinWidth: 60},
 				{ID: "hash", Title: tr("哈希"), Width: 84, MinWidth: 70},
-			}
+			})
 		}
-		return []ui.TableColumn{
+		return filterCols([]ui.TableColumn{
 			{ID: "refs", Title: tr("引用"), Width: 132, MinWidth: 128},
 			{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
 			{ID: "subject", Title: tr("描述"), MinWidth: 116},
 			{ID: "date", Title: tr("日期"), Width: 112, MinWidth: 92},
 			{ID: "author", Title: tr("作者"), Width: 72, MinWidth: 56},
 			{ID: "hash", Title: tr("哈希"), Width: 72, MinWidth: 64},
-		}
+		})
 	}
 	showProv := tab != nil && tab.provenance.HasAny()
 	if a.refsInline {

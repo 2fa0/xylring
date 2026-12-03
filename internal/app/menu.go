@@ -58,9 +58,6 @@ func (a *app) installMenu() {
 			{ID: "toggle-sidebar", Label: tr("切换侧边栏"), Accelerator: "CmdOrCtrl+B", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.toggleSidebar()
 			}},
-			{ID: "toggle-bottom-full-width", Label: tr("切换底栏全宽展示"), Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.toggleBottomFullWidth()
-			}},
 			mygo.Separator(),
 			{ID: "fetch", Label: tr("获取远程…"), Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
 				if tab := a.activeTab(); tab != nil {
@@ -110,7 +107,6 @@ func (a *app) syncMenu() {
 	empty := tab == nil && len(a.found) <= 1
 	gitReady := a.gitReady()
 	a.setMenuEnabled("toggle-sidebar", !empty)
-	a.setMenuEnabled("toggle-bottom-full-width", has)
 	a.setMenuEnabled("fetch", gitReady && has && !tab.unavailable && !isDockerRepoPath(tab.path) && !tab.remoteBusy() && !a.fetch.busy)
 	a.setMenuEnabled("refresh", gitReady && has && !busy)
 	a.setMenuEnabled("compare", gitReady && has && !tab.unavailable && !busy)

@@ -400,9 +400,6 @@ func (a *app) generalSettings(c *ui.Context) {
 				[]configOption{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}},
 				func(v string) { a.themeMode = v })
 		},
-		func() {
-			settingsSwitchRow(c, "settings-bottom-width", "底部详情面板全宽", "", &a.bottomFullWidth, false, nil)
-		},
 	)
 	startupRows := []func(){
 		func() {

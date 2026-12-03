@@ -11,65 +11,24 @@ import (
 
 func (a *app) graphScreen(c *ui.Context) {
 	tab := a.activeTab()
-	hasInspect := a.hasInspectBottom(tab)
+	hasDiff := a.hasInspectDiff(tab)
 
-	if a.bottomFullWidth && hasInspect && (tab == nil || tab.contentTab == 0) {
-		if tab != nil && tab.diffMaximized {
-			ui.Column(c.Key("workspace-main")).Grow(1).MinWidth(0).MinHeight(0).Transition(workspaceMainMotion()).Children(func() {
-				a.fileTabBar(c, tab)
-				a.globalAlertBanner(c, tab)
-				a.inspectBottomPane(c, tab)
-			})
-			a.maybeInspectOrCompare(tab)
-			return
-		}
-
-		topSection := func() {
-			topMain := func() {
-				ui.Column(c.Key("workspace-main")).Grow(1).MinWidth(0).MinHeight(0).Transition(workspaceMainMotion()).Children(func() {
-					if tab != nil {
-						a.fileTabBar(c, tab)
-						a.globalAlertBanner(c, tab)
-					}
-					ui.Column(c.Key("history-pane")).Grow(1).MinWidth(0).MinHeight(0).Transition(fadeEnter()).Children(func() {
-						a.graphMain(c, false)
-					})
-				})
+	if tab != nil && tab.contentTab == 0 && hasDiff && tab.diffMaximized {
+		ui.Column(c.Key("workspace-main")).Grow(1).MinWidth(0).MinHeight(0).Transition(workspaceMainMotion()).Children(func() {
+			a.fileTabBar(c, tab)
+			a.globalAlertBanner(c, tab)
+			if tab.comparison != nil {
+				a.comparisonBanner(c, tab)
 			}
-			if !a.showRepoSidebar() {
-				topMain()
-				return
-			}
-			if a.repoSplit <= 0 {
-				a.repoSplit = defaultSidebarWidth
-			}
-			ui.Split(c.Key("repo-split"), &a.repoSplit, func() {
-				a.repoList(c)
-			}, topMain).Grow(1).MinHeight(0)
-		}
-
-		bottomSection := func() {
 			a.inspectBottomPane(c, tab)
-		}
-
-		if tab != nil && tab.detailSplit == 0 {
-			tab.detailSplit = 52
-		}
-		detailSplit := float32(52)
-		splitKey := "inspect-split-0"
-		splitPtr := &detailSplit
-		if tab != nil {
-			detailSplit = tab.detailSplit
-			splitKey = fmt.Sprintf("inspect-split-%d", tab.id)
-			splitPtr = &tab.detailSplit
-		}
-		ui.SplitVerticalPercent(c.Key(splitKey), splitPtr, topSection, bottomSection).Grow(1).MinHeight(0)
+		})
+		a.maybeInspectOrCompare(tab)
 		return
 	}
 
 	main := func() {
 		ui.Column(c.Key("workspace-main")).Grow(1).MinWidth(0).MinHeight(0).Transition(workspaceMainMotion()).Children(func() {
-			if tab := a.activeTab(); tab != nil {
+			if tab != nil {
 				a.fileTabBar(c, tab)
 				a.globalAlertBanner(c, tab)
 				if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
@@ -79,9 +38,17 @@ func (a *app) graphScreen(c *ui.Context) {
 					})
 					return
 				}
+				if hasDiff {
+					if tab.comparison != nil {
+						a.comparisonBanner(c, tab)
+					}
+					a.inspectBottomPane(c, tab)
+					a.maybeInspectOrCompare(tab)
+					return
+				}
 			}
-			ui.Column(c.Key("history-pane")).Grow(1).MinWidth(0).MinHeight(0).Transition(fadeEnter()).Children(func() {
-				a.graphMain(c, true)
+			ui.Column(c.Key("history-pane")).Grow(1).MinWidth(0).MinHeight(0).Transition(historyPaneMotion()).Children(func() {
+				a.graphMain(c, false)
 			})
 		})
 	}
@@ -224,24 +191,35 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 					_, y, over := table.PointerPosition()
 					pointerY, pointerOver = table.Bounds().Y+y, over
 					if table.Submitted() && tab.selected >= 0 {
-						a.selectCommit(tab, tab.selected)
+						a.openCommitDiff(tab, tab.selected)
 					}
 				})
 				a.commitTableFooter(c, tab)
 			})
 		})
 	}
-	if includeBottom && a.hasInspectBottom(tab) {
-		bottom := func() {
-			a.inspectBottomPane(c, tab)
-		}
-		if tab.diffMaximized {
-			bottom()
-		} else {
-			if tab.detailSplit == 0 {
-				tab.detailSplit = 52
+	if a.hasRightInspector(tab) {
+		winW, _ := c.Size()
+		mainW := winW
+		if a.showRepoSidebar() {
+			split := a.repoSplit
+			if split <= 0 {
+				split = defaultSidebarWidth
 			}
-			ui.SplitVerticalPercent(c.Key(fmt.Sprintf("inspect-split-%d", tab.id)), &tab.detailSplit, graph, bottom).Grow(1).MinHeight(0)
+			mainW -= split
+		}
+		rightW := a.rightInspectorWidth(tab, mainW)
+		leftW := float32(600)
+		if mainW > 0 {
+			leftW = max(float32(280), mainW-rightW)
+		}
+		expectedLeft := leftW
+		ui.Split(c.Key(fmt.Sprintf("inspect-right-split-%d", tab.id)), &leftW, graph, func() {
+			a.inspectFilesPane(c, tab)
+		}).SplitReset(max(float32(280), mainW-defaultInspectorWidth)).Grow(1).MinHeight(0)
+		if mainW > 0 && leftW != expectedLeft {
+			maxRight := max(float32(240), mainW-280)
+			tab.inspectSplit = max(float32(240), min(mainW-leftW, maxRight))
 		}
 	} else {
 		graph()
@@ -303,7 +281,7 @@ func (a *app) searchFilterBanner(c *ui.Context, tab *repoTab) {
 const commitScrollTopThreshold = 8
 
 func (a *app) commitScrollTopButton(c *ui.Context, tab *repoTab) {
-	if tab.unavailable || tab.contentTab != 0 || tab.rows() == 0 || (tab.diffMaximized && a.hasInspectBottom(tab)) {
+	if tab.unavailable || tab.contentTab != 0 || tab.rows() == 0 || a.hasInspectDiff(tab) {
 		return
 	}
 	first, _ := tab.list.Visible()
@@ -475,6 +453,7 @@ func (a *app) subjectColumnWidth(c *ui.Context, columns []ui.TableColumn) float3
 		}
 		mainW -= split
 	}
+	mainW -= a.rightInspectorWidth(a.activeTab(), mainW)
 	// Table has Padding(0, 12) -> 24px horizontal padding.
 	avail := mainW - 24
 	var subjectMin float32
