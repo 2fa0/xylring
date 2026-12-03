@@ -1,3 +1,17 @@
+## 0.12.0 - 2026-12-03
+
+### 更新内容
+
+- 提交详情移到右侧检视栏，保留图谱上下文。打开文件时可展开差异审阅区，支持长行折行、改动块间切换、标记文件已读和复制行级审阅笔记。
+- 恢复多个仓库时优先加载上次活动的仓库，其余仓库在切入时再读取历史。提交草稿和原来的审阅位置随会话恢复。
+- 减少侧栏摘要、提交文件统计和 Git 设置的 Git 命令调用。大文件列表滚动时复用分组、筛选和已读计数，提交图谱也会复用已读出的增减行统计。
+
+### Changes
+
+- Move commit details to a right-side inspector so the graph stays in context. Expand file diffs for review with line wrapping, hunk navigation, viewed status, and copyable line notes.
+- Restore the last active repository first and load other histories when selected. Session restore keeps commit drafts and the previous review position.
+- Reduce Git calls for sidebar summaries, commit file statistics, and Git settings. Reuse grouping, filtering, and viewed counts when scrolling large file lists, and reuse cached graph line statistics.
+
 ## 0.11.3 - 2026-12-02
 
 ### 更新内容
