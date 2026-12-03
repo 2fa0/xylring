@@ -136,6 +136,11 @@ func (t *repoTab) metadataBytes() int64 {
 			n += int64(len(f.path) + len(f.oldPath) + len(f.worktreeVersion))
 		}
 	}
+	n += int64(cap(t.fileRows.indices)+cap(t.fileRows.rowByFile)) * int64(unsafe.Sizeof(int(0)))
+	n += int64(cap(t.fileRows.rows)) * int64(unsafe.Sizeof(fileListRow{}))
+	for key := range t.fileReviewCounts.byKey {
+		n += int64(len(key)) + 32
+	}
 	tree := t.fileTreeData
 	n += int64(cap(tree.roots)) * 16
 	for key, node := range tree.nodes {
@@ -211,7 +216,8 @@ func (t *repoTab) evictHistory() {
 	t.worktree = false
 	t.comparison = nil
 	t.diff, t.simpleDiff, t.imageDiff, t.diffSource, t.details = nil, nil, nil, nil, nil
-	t.compareFiles, t.worktreeFiles = nil, nil
+	t.setCompareFiles(nil)
+	t.worktreeFiles, t.stagedCountInput, t.stagedCount = nil, nil, 0
 	t.worktreeCount = 0
 	t.worktreeCache = nil
 	t.loading, t.loaded, t.compareLoading, t.diffLoading, t.detailsLoading = false, false, false, false, false

@@ -165,9 +165,13 @@ type repoTab struct {
 	worktreeCache      *worktreeStatusCache
 	worktreeFiles      []fileChange
 	worktreeRow        commit
+	stagedCountInput   []fileChange
+	stagedCount        int
 
 	comparison           *commitComparison
 	compareFiles         []fileChange
+	fileRows             fileRowsCache
+	fileReviewCounts     fileReviewCounts
 	compareLoading       bool
 	compareErr           string
 	compareGen           int

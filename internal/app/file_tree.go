@@ -213,22 +213,39 @@ func fileSetKey(files []fileChange) string {
 	return b.String()
 }
 
+type fileRowsCache struct {
+	files     []fileChange
+	filter    string
+	indices   []int
+	rows      []fileListRow
+	rowByFile []int // Row index plus one. Zero means filtered out.
+}
+
+// File lists are immutable after installation. The backing slice identifies the version.
+func sameFileList(a, b []fileChange) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
 func (t *repoTab) filteredFileIndices() []int {
+	c := &t.fileRows
+	if sameFileList(c.files, t.compareFiles) && c.filter == t.fileFilter {
+		return c.indices
+	}
+	*c = fileRowsCache{files: t.compareFiles, filter: t.fileFilter}
 	filter := strings.ToLower(strings.TrimSpace(t.fileFilter))
 	if filter == "" {
-		res := make([]int, len(t.compareFiles))
+		c.indices = make([]int, len(t.compareFiles))
 		for i := range t.compareFiles {
-			res[i] = i
+			c.indices[i] = i
 		}
-		return res
+		return c.indices
 	}
-	var res []int
 	for i, f := range t.compareFiles {
 		if strings.Contains(strings.ToLower(f.path), filter) || (f.oldPath != "" && strings.Contains(strings.ToLower(f.oldPath), filter)) {
-			res = append(res, i)
+			c.indices = append(c.indices, i)
 		}
 	}
-	return res
+	return c.indices
 }
 
 func (t *repoTab) resetFileTree() {

@@ -506,10 +506,11 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 	if reviewCtx := diffReviewContext(t, from, to); reviewCtx != t.reviewCtx {
 		t.reviewCtx = reviewCtx
 		t.reviewed = nil
+		t.fileReviewCounts = fileReviewCounts{}
 		t.diffNotes = nil
 		t.noteEdit = nil
 	}
-	t.compareFiles = nil
+	t.setCompareFiles(nil)
 	t.compareErr = ""
 	t.compareLoading = true
 	t.diff, t.simpleDiff, t.imageDiff, t.diffSource = nil, nil, nil, nil
@@ -539,7 +540,7 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 				t.compareErr = err.Error()
 				return
 			}
-			t.compareFiles = files
+			t.setCompareFiles(files)
 			if len(files) == 0 {
 				t.restoreDiff, t.restoreFile = nil, ""
 				t.diffNote = "没有文件变化"
@@ -623,7 +624,7 @@ func (a *app) clearDiff(t *repoTab) {
 		t.compareCancel = nil
 	}
 	t.compareGen++
-	t.compareFiles = nil
+	t.setCompareFiles(nil)
 	t.compareLoading = false
 	t.compareErr = ""
 	t.diff, t.simpleDiff, t.imageDiff, t.diffSource = nil, nil, nil, nil
@@ -1111,14 +1112,33 @@ func (t *repoTab) soloFileSide() fileSide {
 	return side
 }
 
-// fileRowIndex 把 compareFiles 的下标换成列表行号：分组标题也占行。
-func (t *repoTab) fileRowIndex(file int) int {
-	for i, r := range fileListRows(t.compareFiles, t.filteredFileIndices()) {
-		if r.file == file {
-			return i
+func (t *repoTab) setCompareFiles(files []fileChange) {
+	t.compareFiles = files
+	t.fileRows = fileRowsCache{}
+	t.fileReviewCounts = fileReviewCounts{}
+}
+
+func (t *repoTab) flatFileRows() []fileListRow {
+	indices := t.filteredFileIndices()
+	c := &t.fileRows
+	if c.rows == nil && len(indices) != 0 {
+		c.rows = fileListRows(t.compareFiles, indices)
+		c.rowByFile = make([]int, len(t.compareFiles))
+		for i, row := range c.rows {
+			if row.file >= 0 {
+				c.rowByFile[row.file] = i + 1
+			}
 		}
 	}
-	return -1
+	return c.rows
+}
+
+func (t *repoTab) fileRowIndex(file int) int {
+	t.flatFileRows()
+	if file < 0 || file >= len(t.fileRows.rowByFile) {
+		return -1
+	}
+	return t.fileRows.rowByFile[file] - 1
 }
 
 // fileSectionRow 是分组标题：标题点名这一组是什么，右边是这一组的批量操作。
@@ -1150,20 +1170,12 @@ func (a *app) bulkStageButton(c *ui.Context, t *repoTab, side fileSide) {
 func (a *app) fileFlatList(c *ui.Context, t *repoTab) {
 	theme := c.Theme()
 	scrolling := takeScrollMove(&t.fileListScroll, &t.fileListScrollY)
-	indices := t.filteredFileIndices()
-	if len(indices) == 0 && len(t.compareFiles) > 0 {
+	rows := t.flatFileRows()
+	if len(rows) == 0 && len(t.compareFiles) > 0 {
 		noMatchingFiles(c, &t.fileFilter)
 		return
 	}
-	rows := fileListRows(t.compareFiles, indices)
-	currentSel := -1
-	for row, r := range rows {
-		if r.file == t.fileSel {
-			currentSel = row
-			break
-		}
-	}
-	selectedRow := currentSel
+	selectedRow := t.fileRowIndex(t.fileSel)
 	var action func()
 	clickedIdx := -1
 	var clickedRect ui.Rect
@@ -1626,7 +1638,9 @@ func (t *repoTab) applyFileStamp(key, stamp string) {
 	if rec.stamp == stamp {
 		return
 	}
-	if rec.stamp != "" {
+	if rec.stamp != "" && rec.viewed {
+		counts := t.reviewCounts()
+		counts.viewed -= counts.byKey[key]
 		rec.viewed = false
 	}
 	rec.stamp = stamp
@@ -1642,19 +1656,43 @@ func (t *repoTab) toggleFileReviewed(key string) {
 		t.reviewed = map[string]fileReview{}
 	}
 	rec := t.reviewed[key]
+	counts := t.reviewCounts()
 	rec.viewed = !rec.viewed
+	if rec.viewed {
+		counts.viewed += counts.byKey[key]
+	} else {
+		counts.viewed -= counts.byKey[key]
+	}
 	t.reviewed[key] = rec
 }
 
-// reviewedCount 数这批行里已读的有几个、共几个。
-func (t *repoTab) reviewedCount() (viewed, total int) {
+type fileReviewCounts struct {
+	files  []fileChange
+	byKey  map[string]int
+	viewed int
+}
+
+func (t *repoTab) reviewCounts() *fileReviewCounts {
+	c := &t.fileReviewCounts
+	if c.byKey != nil && sameFileList(c.files, t.compareFiles) {
+		return c
+	}
+	*c = fileReviewCounts{files: t.compareFiles, byKey: make(map[string]int, len(t.compareFiles))}
 	for _, f := range t.compareFiles {
-		total++
-		if t.fileViewed(f.rowKey()) {
-			viewed++
+		key := f.rowKey()
+		c.byKey[key]++
+		if t.fileViewed(key) {
+			c.viewed++
 		}
 	}
-	return viewed, total
+	return c
+}
+
+func (t *repoTab) reviewedCount() (viewed, total int) {
+	if len(t.reviewed) == 0 {
+		return 0, len(t.compareFiles)
+	}
+	return t.reviewCounts().viewed, len(t.compareFiles)
 }
 
 // currentFileRowKey 是详情面板正在看的那一行的身份。

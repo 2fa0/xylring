@@ -535,13 +535,7 @@ func (a *app) runCommitWorktree(t *repoTab) {
 		t.commitErr = "请输入提交说明"
 		return
 	}
-	stagedCount := 0
-	for _, f := range t.worktreeFiles {
-		if f.hasStaged() {
-			stagedCount++
-		}
-	}
-	if stagedCount == 0 && !t.commitAmend {
+	if t.stagedFileCount() == 0 && !t.commitAmend {
 		t.commitErr = "请先暂存要提交的改动"
 		return
 	}
@@ -617,17 +611,25 @@ func commitPinTip(pinned, expanded bool) string {
 	return tr("展开提交面板")
 }
 
+func (t *repoTab) stagedFileCount() int {
+	if !sameFileList(t.stagedCountInput, t.worktreeFiles) {
+		t.stagedCountInput = t.worktreeFiles
+		t.stagedCount = 0
+		for _, f := range t.worktreeFiles {
+			if f.hasStaged() {
+				t.stagedCount++
+			}
+		}
+	}
+	return t.stagedCount
+}
+
 func (a *app) worktreeCommitCard(c *ui.Context, t *repoTab) {
 	if t == nil {
 		return
 	}
 	theme := c.Theme()
-	stagedCount := 0
-	for _, f := range t.worktreeFiles {
-		if f.hasStaged() {
-			stagedCount++
-		}
-	}
+	stagedCount := t.stagedFileCount()
 	ui.Column(c.Key(fmt.Sprintf("worktree-commit-wrap-%d", t.id))).FillWidth().Padding(6, 8, 8, 8).Shrink(0).Children(func() {
 		card := ui.Column(c.Key(fmt.Sprintf("worktree-commit-card-%d", t.id))).
 			FillWidth().

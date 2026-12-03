@@ -684,3 +684,54 @@ func TestUnstageKeepsTrackedFilesTracked(t *testing.T) {
 		t.Fatalf("c.txt 不该被删除: %v", err)
 	}
 }
+
+func TestCachedFileRowsAndCountsFollowFilterAndStaging(t *testing.T) {
+	tab := newTab(1, "/unused")
+	files := partialFiles()
+	tab.worktreeFiles = files
+	tab.setCompareFiles(expandWorktreeRows(files))
+	file := tab.compareFiles[len(tab.compareFiles)-1]
+	index := len(tab.compareFiles) - 1
+	tab.toggleFileReviewed(file.rowKey())
+	if tab.fileRowIndex(index) <= index || tab.stagedFileCount() != 2 {
+		t.Fatal("missing initial section or staged count")
+	}
+	tab.fileFilter = "NO MATCH"
+	if tab.fileRowIndex(index) != -1 {
+		t.Fatal("filtered file still has a row")
+	}
+	if n, _ := tab.reviewedCount(); n != 1 {
+		t.Fatal("filter changed the review count")
+	}
+	tab.fileFilter = ""
+	tab.worktreeFiles = []fileChange{{path: file.path, status: "M", workStatus: 'M'}}
+	tab.setCompareFiles(expandWorktreeRows(tab.worktreeFiles))
+	if tab.fileRowIndex(0) != 0 || tab.stagedFileCount() != 0 {
+		t.Fatal("staging change left stale rows or staged count")
+	}
+	if n, total := tab.reviewedCount(); n != 1 || total != 1 {
+		t.Fatalf("review count after staging change = %d/%d", n, total)
+	}
+}
+
+func BenchmarkCachedFlatFileRowsAndReviewCount(b *testing.B) {
+	tab := newTab(1, "/unused")
+	files := make([]fileChange, 50000)
+	for i := range files {
+		side := sideStaged
+		if i >= len(files)/2 {
+			side = sideUnstaged
+		}
+		files[i] = fileChange{path: "src/file" + strconv.Itoa(i) + ".go", side: side}
+	}
+	tab.setCompareFiles(files)
+	tab.toggleFileReviewed(files[0].rowKey())
+	tab.fileRowIndex(len(files) - 1)
+	tab.reviewedCount()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		tab.fileRowIndex(len(files) - 1)
+		tab.reviewedCount()
+	}
+}
