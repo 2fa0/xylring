@@ -31,7 +31,11 @@ func TestHistoryControlsStayVisible(t *testing.T) {
 			for _, dark := range []bool{false, true} {
 				tt.SetDark(dark)
 				tt.Frame()
-				hoverSelectedFile(t, tt, tab)
+				if len(tab.compareFiles) > 0 {
+					if r, ok := tt.Find(tab.compareFiles[0].rowLabel()); ok {
+						tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					}
+				}
 				for _, text := range []string{"搜索", "本地分支", "全部分支", "筛选分支", "图谱", "复制哈希", "完整信息", "复制路径", "文件历史", "比较"} {
 					r, ok := tt.Find(text)
 					if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.Y < 0 || r.X+r.W > float32(size.w)+1 || r.Y+r.H > float32(size.h)+1 {
@@ -72,7 +76,7 @@ func TestHistoryControlsStayVisible(t *testing.T) {
 			if !ok || back.W <= 0 || back.X+back.W > float32(size.w) || search.X+search.W > back.X {
 				t.Fatalf("search controls overlap: search=%+v back=%+v", search, back)
 			}
-			a.selectCommit(tab, 0)
+			a.openCommitDiff(tab, 0)
 			waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 			a.openFileHistory(tab)
 			waitUpdates(t, updates, func() bool { return !tab.loading })
@@ -121,7 +125,7 @@ func TestWorkflowOptimizations(t *testing.T) {
 	defer tab.cancel()
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.selectCommit(tab, 1)
+	a.openCommitDiff(tab, 1)
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading && tab.details != nil })
 
 	tt := ui.NewTester(a.view, 1200, 800)

@@ -20,7 +20,7 @@ func TestFileTabsKeepVersionsAndHistorySelection(t *testing.T) {
 	defer tab.cancel()
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.selectCommit(tab, 0)
+	a.openCommitDiff(tab, 0)
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	a.openFileTab(tab)
 	first := tab.fileTabs[0]
@@ -108,7 +108,9 @@ func TestFileTabsFreezeWorktreeContents(t *testing.T) {
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	a.showWorktree(tab)
-	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
+	a.openInspectFile(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
 	a.openFileTab(tab)
 	a.openFileTab(tab)
 	if len(tab.fileTabs) != 1 {
@@ -301,7 +303,9 @@ func TestWorktreeSnapshotSurvivesWhitespaceToggle(t *testing.T) {
 			a.reload(tab)
 			waitUpdates(t, updates, func() bool { return !tab.loading })
 			a.showWorktree(tab)
-			waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+			waitUpdates(t, updates, func() bool { return !tab.compareLoading })
+			a.openInspectFile(tab, 0)
+			waitUpdates(t, updates, func() bool { return !tab.diffLoading })
 			a.openFileTab(tab)
 			snapshot := tab.fileTabs[0]
 			opened := snapshot.openedAt

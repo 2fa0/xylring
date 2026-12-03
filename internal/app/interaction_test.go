@@ -83,11 +83,6 @@ func TestSidebarRepoContextMenu(t *testing.T) {
 		t.Fatalf("RightClick failed: %v", err)
 	}
 
-	menu := tt.Menu()
-	if len(menu) == 0 {
-		t.Fatal("expected context menu for sidebar repo item, got none")
-	}
-
 	revealName := "在访达中显示"
 	if runtime.GOOS == "windows" {
 		revealName = "在资源管理器中显示"
@@ -95,26 +90,15 @@ func TestSidebarRepoContextMenu(t *testing.T) {
 		revealName = "在文件管理器中显示"
 	}
 
-	hasReveal, hasTerminal, hasCopy, hasClose := false, false, false, false
-	for _, it := range menu {
-		switch it {
-		case revealName:
-			hasReveal = true
-		case "在终端中打开":
-			hasTerminal = true
-		case "复制路径":
-			hasCopy = true
-		case "关闭仓库":
-			hasClose = true
+	for _, want := range []string{revealName, "在终端中打开", "复制路径", "关闭仓库"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing menu item %q in %v", want, tt.Texts())
 		}
-	}
-	if !hasReveal || !hasTerminal || !hasCopy || !hasClose {
-		t.Fatalf("missing menu items in %+v", menu)
 	}
 
 	// 2. Test 复制路径
-	if err := tt.ChooseMenuItem("复制路径"); err != nil {
-		t.Fatalf("ChooseMenuItem(复制路径) failed: %v", err)
+	if err := tt.Click("复制路径"); err != nil {
+		t.Fatalf("Click(复制路径) failed: %v", err)
 	}
 	tt.Frame()
 	if tt.Clipboard() != dir2 {
@@ -125,8 +109,8 @@ func TestSidebarRepoContextMenu(t *testing.T) {
 	if err := tt.RightClick("repo-two"); err != nil {
 		t.Fatalf("RightClick failed: %v", err)
 	}
-	if err := tt.ChooseMenuItem("关闭仓库"); err != nil {
-		t.Fatalf("ChooseMenuItem(关闭仓库) failed: %v", err)
+	if err := tt.Click("关闭仓库"); err != nil {
+		t.Fatalf("Click(关闭仓库) failed: %v", err)
 	}
 	tt.Frame()
 
@@ -153,13 +137,12 @@ func TestRecentRepoContextMenu(t *testing.T) {
 		t.Fatalf("RightClick on recent repo failed: %v", err)
 	}
 
-	menu := tt.Menu()
-	if len(menu) == 0 {
-		t.Fatal("expected context menu for recent repo item, got none")
+	if !tt.HasText("复制路径") {
+		t.Fatalf("expected context menu for recent repo item, texts=%v", tt.Texts())
 	}
 
-	if err := tt.ChooseMenuItem("复制路径"); err != nil {
-		t.Fatalf("ChooseMenuItem(复制路径) failed: %v", err)
+	if err := tt.Click("复制路径"); err != nil {
+		t.Fatalf("Click(复制路径) failed: %v", err)
 	}
 	tt.Frame()
 	if tt.Clipboard() != dir {
@@ -170,8 +153,8 @@ func TestRecentRepoContextMenu(t *testing.T) {
 	if err := tt.RightClick("my-recent-project"); err != nil {
 		t.Fatalf("RightClick failed: %v", err)
 	}
-	if err := tt.ChooseMenuItem("从最近列表中移除"); err != nil {
-		t.Fatalf("ChooseMenuItem failed: %v", err)
+	if err := tt.Click("从最近列表中移除"); err != nil {
+		t.Fatalf("Click(从最近列表中移除) failed: %v", err)
 	}
 	tt.Frame()
 	if len(a.recent) != 0 {
@@ -412,12 +395,6 @@ func TestSidebarRepoColorTagsAndFilter(t *testing.T) {
 		active:   0,
 		dispatch: func(fn func()) {},
 	}
-	for _, tag := range repoColorTags {
-		if tag.menuIcon == nil {
-			t.Fatalf("expected non-nil menuIcon for color tag %q", tag.id)
-		}
-	}
-
 	tt := ui.NewTester(a.view, 1200, 760)
 	defer retireTester(tt)
 	tt.Frame()
@@ -425,37 +402,36 @@ func TestSidebarRepoColorTagsAndFilter(t *testing.T) {
 	if err := tt.RightClick("repo-two"); err != nil {
 		t.Fatalf("RightClick failed: %v", err)
 	}
-	if err := tt.ChooseMenuItem("标签颜色", "蓝色"); err != nil {
-		t.Fatal(err)
+	if err := tt.Click("蓝色"); err != nil {
+		t.Fatalf("Click(蓝色) failed: %v", err)
 	}
-	tt.CloseMenu()
 	tt.Frame()
 	if got := a.repoColors[dir2]; got != "blue" {
 		t.Fatalf("expected repo-two color blue, got %q", got)
 	}
 
+	// Clicking the already-selected color dot clears the tag directly
 	if err := tt.RightClick("repo-two"); err != nil {
 		t.Fatalf("RightClick failed: %v", err)
 	}
-	if err := tt.ChooseMenuItem("标签颜色", "清除标签"); err != nil {
-		t.Fatal(err)
+	blueDot, ok := tt.AccessByRole(ui.RoleMenuItemRadio, "蓝色")
+	if !ok {
+		t.Fatal("expected 蓝色 radio dot in top-level context menu")
 	}
-	tt.CloseMenu()
+	tt.ClickAt(blueDot.Bounds.X+blueDot.Bounds.W/2, blueDot.Bounds.Y+blueDot.Bounds.H/2)
 	tt.Frame()
 	if _, ok := a.repoColors[dir2]; ok {
 		t.Fatalf("expected repo-two color cleared, got %+v", a.repoColors)
 	}
 
-	// Worktree sub-row should not show 标签颜色
+	// Worktree sub-row should not show inline color tags
 	if err := tt.RightClick("feat-wt"); err != nil {
 		t.Fatalf("RightClick on worktree failed: %v", err)
 	}
-	for _, it := range tt.Menu() {
-		if it == "标签颜色" {
-			t.Fatalf("worktree row should not have 标签颜色 menu item, got %+v", tt.Menu())
-		}
+	if _, ok := tt.AccessByRole(ui.RoleMenuItemRadio, "蓝色"); ok {
+		t.Fatal("worktree row should not have inline color tag dots")
 	}
-	tt.CloseMenu()
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
 	// 2. Color filter bar & sort by color
@@ -511,8 +487,8 @@ func TestRecentRepoColorTag(t *testing.T) {
 	if err := tt.RightClick("my-recent-project"); err != nil {
 		t.Fatalf("RightClick on recent repo failed: %v", err)
 	}
-	if err := tt.ChooseMenuItem("标签颜色", "绿色"); err != nil {
-		t.Fatal(err)
+	if err := tt.Click("绿色"); err != nil {
+		t.Fatalf("Click(绿色) failed: %v", err)
 	}
 	tt.Frame()
 	if got := a.repoColors[dir]; got != "green" {
@@ -523,10 +499,7 @@ func TestRecentRepoColorTag(t *testing.T) {
 func TestRepoColorMenuKeyboard(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "repo-keyboard")
 	a := &app{showHome: true, recent: []string{path}, dispatch: func(fn func()) {}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.SetMenuPresentation(ui.PopoverMenus)
-		a.view(c)
-	}, 1000, 700)
+	tt := ui.NewTester(a.view, 1000, 700)
 	defer retireTester(tt)
 	tt.Frame()
 
@@ -535,9 +508,8 @@ func TestRepoColorMenuKeyboard(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyRight)
-	tt.Key(0, ui.KeyHome)
-	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
 	if got := a.repoColors[path]; got != "orange" {
 		t.Fatalf("expected keyboard to select orange, got %q", got)
 	}
@@ -581,16 +553,14 @@ func TestNestedRepoColorGroupFilterAndSort(t *testing.T) {
 	defer retireTester(tt)
 	tt.Frame()
 
-	// Nested child repo should not show 标签颜色 in context menu
+	// Nested child repo should not show inline color tags in context menu
 	if err := tt.RightClick("service-api"); err != nil {
 		t.Fatalf("RightClick on nested repo failed: %v", err)
 	}
-	for _, it := range tt.Menu() {
-		if it == "标签颜色" {
-			t.Fatalf("nested child repo should not have 标签颜色 menu item, got %+v", tt.Menu())
-		}
+	if _, ok := tt.AccessByRole(ui.RoleMenuItemRadio, "蓝色"); ok {
+		t.Fatal("nested child repo should not have inline color tag dots")
 	}
-	tt.CloseMenu()
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
 	// Filtering by parent's blue tag should include parent + all nested children

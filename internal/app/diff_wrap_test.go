@@ -16,6 +16,7 @@ func diffWrapTestTab() *repoTab {
 	tab.commits = []commit{{hash: hashN(1), author: "Ada", subject: "初始提交", when: 1700000000}}
 	tab.graph.add(&tab.commits[0])
 	tab.inspecting = hashN(1)
+	tab.diffOpen = true
 	tab.compareFiles = []fileChange{{status: "M", path: "cmd/main.go"}}
 	tab.fileSel = 0
 	tab.diff = &editor.DiffState{

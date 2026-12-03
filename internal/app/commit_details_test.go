@@ -27,7 +27,7 @@ func TestCommitDetailsAndClipboard(t *testing.T) {
 	defer tab.cancel()
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.selectCommit(tab, 0)
+	a.openCommitDiff(tab, 0)
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	tt := ui.NewTester(a.view, 1100, 900)
 	tt.Frame()

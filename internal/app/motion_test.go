@@ -21,6 +21,18 @@ func TestMotionTokensStayQuiet(t *testing.T) {
 	if workspaceMainMotion().Match == nil || commitGraphMotion(1).Match == nil {
 		t.Fatal("pane layout changes need a match identity")
 	}
+	inspect := inspectFilesMotion(1)
+	if inspect.Match == nil || inspect.Enter == nil || inspect.Enter.X <= 0 || inspect.Animation == nil {
+		t.Fatal("inspectFilesMotion should slide in with a spring and keep match identity")
+	}
+	diff := diffPaneMotion()
+	if diff.Enter == nil || diff.Enter.X <= 0 || diff.Animation == nil {
+		t.Fatal("diffPaneMotion should slide in from the right with a spring")
+	}
+	hist := historyPaneMotion()
+	if hist.Enter == nil || hist.Enter.X >= 0 || hist.Enter.Opacity != 1 {
+		t.Fatal("historyPaneMotion should stay opaque while sliding back in")
+	}
 }
 
 func TestHomeGraphSwitchKeepsLabels(t *testing.T) {

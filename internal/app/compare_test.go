@@ -226,7 +226,7 @@ func TestComparisonView(t *testing.T) {
 	a := &app{tabs: []*repoTab{tab}}
 	tt := ui.NewTester(a.view, 1100, 720)
 	tt.Frame()
-	for _, text := range []string{"main", "...", "feature", "M  a.txt", "A  b.txt", "返回", "没有载入内容", "画出提交图谱", "图谱"} {
+	for _, text := range []string{"main", "...", "feature", "M  a.txt", "A  b.txt", "返回", "返回图谱", "没有载入内容"} {
 		if !tt.HasText(text) {
 			t.Fatalf("缺少 %q，当前文本：%q", text, tt.Texts())
 		}

@@ -124,7 +124,7 @@ func TestDiffLayoutAndIgnoreWhitespaceToggle(t *testing.T) {
 	defer tab.cancel()
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.selectCommit(tab, 0)
+	a.openCommitDiff(tab, 0)
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 
 	tt := ui.NewTester(a.view, 1100, 720)
@@ -273,7 +273,7 @@ func readDiffWithWhitespaceIgnored(ctx context.Context, dir, fromRev, toRev, old
 	return d, note, err
 }
 
-func TestBottomFullWidthToggle(t *testing.T) {
+func TestRightInspectorToDiffReviewFlow(t *testing.T) {
 	tab := newTab(1, "/tmp/prototype-repo")
 	tab.loaded = true
 	tab.branch = "main"
@@ -285,7 +285,7 @@ func TestBottomFullWidthToggle(t *testing.T) {
 	tab.compareFiles = []fileChange{
 		{status: "M", path: "main.go"},
 	}
-	tab.fileSel = 0
+	tab.fileSel = -1
 	tab.diffNote = "测试差异内容"
 	a := newApp()
 	a.tabs = []*repoTab{tab}
@@ -294,53 +294,47 @@ func TestBottomFullWidthToggle(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
-	// 1. By default, bottomFullWidth is true
-	if !a.bottomFullWidth {
-		t.Fatalf("newApp should have bottomFullWidth enabled by default")
+	// 1. Browse mode: graph stays visible on the left, inspector is docked on the right without diff.
+	if !tt.HasText("图谱") || tt.HasText("并排") || tt.HasText("测试差异内容") {
+		t.Fatalf("browse mode should show graph and right inspector without diff: %v", tt.Texts())
 	}
-	fileRect, ok := tt.Find("main.go")
-	if !ok {
-		t.Fatalf("main.go not found: %v", tt.Texts())
+	graphHeader, okGraph := tt.Find("图谱")
+	fileRect, okFile := tt.Find("main.go")
+	if !okGraph || !okFile {
+		t.Fatalf("graph or file list missing: graph=%v file=%v", okGraph, okFile)
 	}
-	// In full-width mode, inspect-bottom spans the whole window (starts at x=0),
-	// so the changed files pane is on the left edge, left of the sidebar boundary.
-	sidebarEdge := a.repoSplit
-	if fileRect.X >= sidebarEdge {
-		t.Fatalf("in full-width mode, file list should be at the left edge below sidebar, got X=%v edge=%v", fileRect.X, sidebarEdge)
+	if fileRect.X <= graphHeader.X {
+		t.Fatalf("right inspector should sit to the right of graph: file.X=%v graph.X=%v", fileRect.X, graphHeader.X)
 	}
 
-	// 2. Click toggle button to switch to beside-sidebar mode
-	if err := tt.Click("切换底栏全宽"); err != nil {
-		t.Fatalf("failed to click toggle-bottom-width: %v", err)
+	// 2. Clicking a file enters review mode: left file tree + right diff, replacing the graph.
+	if err := tt.Click("M  main.go"); err != nil {
+		t.Fatalf("failed to click file in right inspector: %v", err)
 	}
 	tt.Frame()
-	if a.bottomFullWidth {
-		t.Fatalf("bottomFullWidth should be false after toggle")
+	if !tab.diffOpen || tab.fileSel != 0 {
+		t.Fatalf("clicking file should open diff review: diffOpen=%v fileSel=%d", tab.diffOpen, tab.fileSel)
+	}
+	if _, hasGraphCol := tt.AccessByRole(ui.RoleColumnHeader, "图谱"); hasGraphCol || !tt.HasText("返回图谱") || !tt.HasText("并排") {
+		t.Fatalf("review mode should show diff controls and back button without graph table: %v", tt.Texts())
+	}
+	reviewFileRect, ok := tt.Find("main.go")
+	if !ok || reviewFileRect.X >= fileRect.X {
+		t.Fatalf("in review mode, file list should move to left of diff: review.X=%v browse.X=%v", reviewFileRect.X, fileRect.X)
 	}
 
-	fileRectDocked, ok := tt.Find("main.go")
-	if !ok {
-		t.Fatalf("main.go not found after docking: %v", tt.Texts())
-	}
-	// In docked mode, inspect-bottom is beside the sidebar.
-	if fileRectDocked.X < a.repoSplit {
-		t.Fatalf("in docked mode, file list should be beside sidebar (x >= %v), got X=%v", a.repoSplit, fileRectDocked.X)
-	}
-
-	// 3. Click toggle button again to restore full-width
-	if err := tt.Click("切换底栏全宽"); err != nil {
-		t.Fatalf("failed to click toggle-bottom-width again: %v", err)
-	}
+	// 3. First Esc steps back to browse mode (right inspector stays open, graph returns).
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if !a.bottomFullWidth {
-		t.Fatalf("bottomFullWidth should be restored to true")
+	if tab.diffOpen || tab.inspecting == zeroHash || !tt.HasText("图谱") || !tt.HasText("main.go") {
+		t.Fatalf("first Esc should step back to right inspector: diffOpen=%v inspecting=%x", tab.diffOpen, tab.inspecting)
 	}
-	fileRectRestored, ok := tt.Find("main.go")
-	if !ok {
-		t.Fatalf("main.go not found after restoring full width: %v", tt.Texts())
-	}
-	if fileRectRestored.X >= a.repoSplit {
-		t.Fatalf("after restoring, file list should be at the left edge, got X=%v", fileRectRestored.X)
+
+	// 4. Second Esc closes the right inspector completely.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tab.inspecting != zeroHash || tt.HasText("main.go") {
+		t.Fatalf("second Esc should close right inspector: inspecting=%x", tab.inspecting)
 	}
 }
 
@@ -354,6 +348,7 @@ func TestInspectFilesSplitDefaultMatchesSidebar(t *testing.T) {
 	tab.graph.add(&tab.commits[0])
 	tab.inspecting = hashN(1)
 	tab.worktree = true
+	tab.diffOpen = true
 	tab.compareFiles = []fileChange{
 		{status: "M", path: "main.go"},
 	}
@@ -377,6 +372,7 @@ func TestInspectFilesSplitDefaultMatchesSidebar(t *testing.T) {
 	tab2.loaded = true
 	tab2.inspecting = hashN(1)
 	tab2.worktree = true
+	tab2.diffOpen = true
 	tab2.compareFiles = []fileChange{{status: "M", path: "other.go"}}
 	a.tabs = append(a.tabs, tab2)
 	a.active = 1
@@ -396,6 +392,7 @@ func TestDiffFindInView(t *testing.T) {
 	}
 	tab.graph.add(&tab.commits[0])
 	tab.inspecting = hashN(1)
+	tab.diffOpen = true
 	tab.compareFiles = []fileChange{
 		{status: "M", path: "cmd/main.go"},
 	}

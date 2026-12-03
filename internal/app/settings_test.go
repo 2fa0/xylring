@@ -241,12 +241,12 @@ func TestSettingsRowsToggleFromTheirLabels(t *testing.T) {
 	tt := ui.NewTester(a.view, 900, 720)
 	defer retireTester(tt)
 	tt.Frame()
-	if err := tt.Click("底部详情面板全宽"); err != nil {
+	if err := tt.Click("启动时恢复上次打开的仓库"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.bottomFullWidth {
-		t.Fatal("bottom panel preference not updated")
+	if !a.restoreDisabled {
+		t.Fatal("restore preference not updated")
 	}
 	if err := tt.Click("差异与视图"); err != nil {
 		t.Fatal(err)

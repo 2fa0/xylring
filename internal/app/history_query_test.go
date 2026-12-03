@@ -68,7 +68,7 @@ func TestSearchEntireHistory(t *testing.T) {
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	a.loadMore(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.selectCommit(tab, len(tab.commits)-1)
+	a.openCommitDiff(tab, len(tab.commits)-1)
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	originalHash, originalDiff := tab.inspecting, tab.diff
 	tab.searchText = "later 0"

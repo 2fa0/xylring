@@ -95,7 +95,7 @@ func TestFileHistoryReadsHistoricalPathsAndReturns(t *testing.T) {
 	defer tab.cancel()
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.selectCommit(tab, 0)
+	a.openCommitDiff(tab, 0)
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	originalDiff, originalHash := tab.diff, tab.inspecting
 	tt := ui.NewTester(a.view, 1100, 720)
@@ -109,19 +109,27 @@ func TestFileHistoryReadsHistoricalPathsAndReturns(t *testing.T) {
 	if err := tt.Click("rename"); err != nil {
 		t.Fatal(err)
 	}
-	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
+	a.openInspectFile(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
 	tt.Frame()
 	if len(tab.compareFiles) != 1 || tab.diff == nil || tab.diff.Old.String() != "one\n" || tab.diff.New.String() != "one\n" || tab.compareFiles[0].oldPath != "旧名[1].txt" {
 		t.Fatalf("wrong rename diff: files=%+v note=%s", tab.compareFiles, tab.diffNote)
 	}
+	tab.diffOpen = false
+	tt.Frame()
 	if err := tt.Click("create"); err != nil {
 		t.Fatal(err)
 	}
-	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
+	a.openInspectFile(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
 	tt.Frame()
 	if tab.compareFiles[0].path != "旧名[1].txt" || tab.diff.New.String() != "one\n" {
 		t.Fatal("old path not loaded")
 	}
+	tab.diffOpen = false
+	tt.Frame()
 	if err := tt.Click("返回"); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +161,7 @@ func TestFileHistoryLocateKeepsScope(t *testing.T) {
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	a.changeScope(tab, historyQuery{ref: "HEAD"})
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.selectCommit(tab, 0)
+	a.openCommitDiff(tab, 0)
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	a.openFileHistory(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })

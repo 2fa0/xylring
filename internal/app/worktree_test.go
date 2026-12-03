@@ -147,15 +147,31 @@ func TestWorktreeShowsUncommittedAndKeepsGraph(t *testing.T) {
 	}
 	waitUpdates(t, updates, func() bool { return tab.worktree && !tab.compareLoading && !tab.diffLoading })
 	tt.Frame()
-	for _, text := range []string{"未提交改动", "提交改动", "a.txt", "b.txt", "+1", "-1", "-0", "图谱", "base", "并排", "内联"} {
+	for _, text := range []string{"未提交改动", "提交改动", "a.txt", "b.txt", "+1", "-1", "-0", "图谱", "base"} {
 		if !tt.HasText(text) {
 			t.Fatalf("缺少 %q，当前文本：%q", text, tt.Texts())
 		}
 	}
+	if tt.HasText("并排") || tt.HasText("内联") {
+		t.Fatalf("单击未提交改动不应直接打开 diff 视图：%q", tt.Texts())
+	}
+	if err := tt.Click("a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
+	tt.Frame()
+	if !tab.diffOpen || !tt.HasText("并排") || !tt.HasText("内联") {
+		t.Fatalf("点击工作区文件后应进入 diff 审阅态：%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tab.diffOpen || !tab.worktree || tt.HasText("并排") {
+		t.Fatalf("第一次 Esc 应退回右侧工作区检视栏：%q", tt.Texts())
+	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if tab.worktree || tt.HasText("并排") {
-		t.Fatalf("Esc 没有离开工作区：%q", tt.Texts())
+		t.Fatalf("第二次 Esc 没有离开工作区：%q", tt.Texts())
 	}
 	if !tt.HasText("未提交改动") {
 		t.Fatalf("离开后工作区行消失了：%q", tt.Texts())
@@ -315,6 +331,7 @@ func TestWorktreeDiffTakesFullBottomWidthWithoutInspectFilesPane(t *testing.T) {
 	tab.compareFiles = expandWorktreeRows(tab.worktreeFiles)
 	tab.fileSel = 0
 	tab.worktree = true
+	tab.diffOpen = true
 	tab.selected = 0
 	tab.selection.Add(worktreeHash)
 	tab.inspecting = zeroHash

@@ -130,6 +130,7 @@ func TestImageDiffUIRendering(t *testing.T) {
 	}
 	tab.graph.add(&tab.commits[0])
 	tab.inspecting = hashN(1)
+	tab.diffOpen = true
 
 	oldPNG := makeTestPNG(50, 50)
 	newPNG := makeTestPNG(100, 100)

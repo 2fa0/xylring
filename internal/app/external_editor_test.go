@@ -207,9 +207,8 @@ func TestSidebarRepoMenuIncludesDefaultEditor(t *testing.T) {
 	if err := tt.RightClick(repoTitle(dir)); err != nil {
 		t.Fatal(err)
 	}
-	menu := tt.Menu()
-	if !slices.Contains(menu, "在 Zed 中打开") {
-		t.Fatalf("expected editor item in repo context menu, got %v", menu)
+	if !tt.HasText("在 Zed 中打开") {
+		t.Fatalf("expected editor item in repo context menu, got %v", tt.Texts())
 	}
 }
 
