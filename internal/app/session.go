@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"log"
 	"maps"
@@ -97,48 +98,39 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 		}
 	default:
 	}
-	// Compare the persisted fields directly; unchanged frames allocate no JSON.
 	prefs := a.preferences()
+	if !a.sessionDirty {
+		a.sessionDirty = a.sessionStateChanged(prefs)
+	}
+	if !allowPendingRestore && !a.sessionDirty {
+		return
+	}
+	found, foundFrom := a.sessionFound()
+	snapshotPreferences := prefs
 	s := savedSession{
-		Preferences:    &prefs,
+		Preferences:    &snapshotPreferences,
 		RepoAutoFetch:  a.repoAutoFetch,
 		RepoColors:     a.repoColors,
 		ThemeMode:      a.themeMode,
 		RingSkipNotice: a.ringSkipNotice,
 		Repos:          make([]savedRepo, 0, len(a.tabs)),
 		RepoOrder:      a.repoOrder,
-		Found:          a.found,
-		FoundFrom:      a.foundFrom,
+		Found:          found,
+		FoundFrom:      foundFrom,
 		BoardSort:      string(a.board.sortMode),
 	}
 	for _, p := range a.recentProvenance {
 		s.RecentProvenance = append(s.RecentProvenance, savedProvenance{Agent: p.Agent, Model: p.Model})
 	}
-	livePaths := make(map[string]bool, len(a.tabs))
 	for _, t := range a.tabs {
-		livePaths[t.path] = true
 		s.Repos = append(s.Repos, savedRepoForTab(t))
 	}
 	for _, r := range a.preservedRepos {
-		if !livePaths[r.Path] {
+		if a.tabByPath(r.Path) == nil {
 			s.Repos = append(s.Repos, r)
 		}
 	}
-	if t := a.activeTab(); t != nil {
-		s.Active = t.path
-	} else if a.preservedActive != "" {
-		s.Active = a.preservedActive
-	}
-	if len(s.Found) == 0 && s.FoundFrom == "" && (len(a.preservedFound) > 0 || a.preservedFoundFrom != "") {
-		s.Found = a.preservedFound
-		s.FoundFrom = a.preservedFoundFrom
-	}
-	repoOrderEqual := (a.lastSession == nil && len(s.RepoOrder) == 0) ||
-		(a.lastSession != nil && slices.Equal(s.RepoOrder, a.lastSession.RepoOrder))
-	prefsEqual := a.lastSession != nil && a.lastSession.Preferences != nil && *a.lastSession.Preferences == prefs
-	if prefsEqual && maps.Equal(s.RepoAutoFetch, a.lastSession.RepoAutoFetch) && maps.Equal(s.RepoColors, a.lastSession.RepoColors) && s.ThemeMode == a.lastSession.ThemeMode && s.Active == a.lastSession.Active && s.RingSkipNotice == a.lastSession.RingSkipNotice && slices.Equal(s.RecentProvenance, a.lastSession.RecentProvenance) && slices.Equal(s.Repos, a.lastSession.Repos) && repoOrderEqual && s.FoundFrom == a.lastSession.FoundFrom && slices.Equal(s.Found, a.lastSession.Found) && s.BoardSort == a.lastSession.BoardSort {
-		return
-	}
+	s.Active = a.sessionActive()
 	if a.sessionWrites == nil {
 		p, err := configFile("session.json")
 		if err != nil {
@@ -159,11 +151,63 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	s.RepoOrder = slices.Clone(s.RepoOrder)
 	s.Found = slices.Clone(s.Found)
 	a.lastSession = &s
+	a.sessionDirty = false
 	select {
 	case <-a.sessionWrites:
 	default:
 	}
 	a.sessionWrites <- s
+}
+
+// UI controls can write directly to the model. Detect those edits in place,
+// without constructing an owned snapshot for each frame.
+func (a *app) sessionStateChanged(prefs appPreferences) bool {
+	last := a.lastSession
+	found, foundFrom := a.sessionFound()
+	if last == nil || last.Preferences == nil || *last.Preferences != prefs ||
+		last.ThemeMode != a.themeMode || last.Active != a.sessionActive() ||
+		last.RingSkipNotice != a.ringSkipNotice || last.BoardSort != string(a.board.sortMode) ||
+		last.FoundFrom != foundFrom || !slices.Equal(last.Found, found) ||
+		!slices.Equal(last.RepoOrder, a.repoOrder) ||
+		!maps.Equal(last.RepoAutoFetch, a.repoAutoFetch) || !maps.Equal(last.RepoColors, a.repoColors) ||
+		len(last.RecentProvenance) != len(a.recentProvenance) {
+		return true
+	}
+	for i, p := range a.recentProvenance {
+		if last.RecentProvenance[i] != (savedProvenance{Agent: p.Agent, Model: p.Model}) {
+			return true
+		}
+	}
+	i := 0
+	for _, tab := range a.tabs {
+		if i >= len(last.Repos) || !sameSavedRepo(tab, last.Repos[i]) {
+			return true
+		}
+		i++
+	}
+	for _, repo := range a.preservedRepos {
+		if a.tabByPath(repo.Path) == nil {
+			if i >= len(last.Repos) || last.Repos[i] != repo {
+				return true
+			}
+			i++
+		}
+	}
+	return i != len(last.Repos)
+}
+
+func (a *app) sessionActive() string {
+	if t := a.activeTab(); t != nil {
+		return t.path
+	}
+	return a.preservedActive
+}
+
+func (a *app) sessionFound() ([]string, string) {
+	if len(a.found) == 0 && a.foundFrom == "" {
+		return a.preservedFound, a.preservedFoundFrom
+	}
+	return a.found, a.foundFrom
 }
 
 // Coalesce edits, retry failed writes, and flush the newest snapshot on shutdown.
@@ -281,23 +325,40 @@ func mergeSavedRepoIntoTab(tab *repoTab, saved savedRepo) {
 }
 
 func savedRepoForTab(t *repoTab) savedRepo {
-	f := ""
+	repo, hash := sessionRepoFields(t)
+	if hash != zeroHash {
+		repo.Commit = hashHex(hash)
+	}
+	return repo
+}
+
+func sameSavedRepo(t *repoTab, saved savedRepo) bool {
+	live, hash := sessionRepoFields(t)
+	if hash != zeroHash {
+		var buf [40]byte
+		hex.Encode(buf[:], hash[:])
+		if saved.Commit != string(buf[:]) {
+			return false
+		}
+		live.Commit = saved.Commit
+	}
+	return live == saved
+}
+
+func sessionRepoFields(t *repoTab) (savedRepo, [20]byte) {
+	var f, commit string
+	hash := t.inspecting
 	if t.fileSel >= 0 && t.fileSel < len(t.compareFiles) {
 		f = t.compareFiles[t.fileSel].path
 	}
-	commit := ""
-	if t.inspecting != zeroHash && t.inspecting != worktreeHash {
-		commit = hashHex(t.inspecting)
-	}
 	if t.restore != nil {
-		commit, f = "", t.restore.file
-		if t.restore.hash != zeroHash && t.restore.hash != worktreeHash {
-			commit = hashHex(t.restore.hash)
-		}
+		hash, f = t.restore.hash, t.restore.file
 	}
 	if t.pendingSession != nil {
-		commit = t.pendingSession.Commit
-		f = t.pendingSession.File
+		hash, commit, f = zeroHash, t.pendingSession.Commit, t.pendingSession.File
+	}
+	if hash == worktreeHash {
+		hash = zeroHash
 	}
 	name := ""
 	if isDockerRepoPath(t.path) {
@@ -307,7 +368,7 @@ func savedRepoForTab(t *repoTab) savedRepo {
 		Path: t.path, Draft: t.commitMsg, Amend: t.commitAmend, Commit: commit, File: f, DockerName: name,
 		Provenance:       savedProvenance{Agent: t.commitProv.Agent, Model: t.commitProv.Model, Attribution: t.commitProv.Attribution},
 		ProvenanceEdited: t.commitProvEdited,
-	}
+	}, hash
 }
 
 func (a *app) restoreSessionWithRepos(openRepos bool) {

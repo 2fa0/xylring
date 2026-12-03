@@ -122,6 +122,7 @@ type app struct {
 	restoreCancel      context.CancelFunc
 	restoreDone        chan struct{}
 	lastSession        *savedSession
+	sessionDirty       bool
 	sessionResults     chan error
 	preservedRepos     []savedRepo
 	preservedActive    string

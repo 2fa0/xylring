@@ -517,3 +517,27 @@ func TestRestoreLoadsOnlySavedActiveRepository(t *testing.T) {
 		t.Fatalf("selected repo loaded %d times", got)
 	}
 }
+
+func TestUnchangedSessionDoesNotAllocateSnapshot(t *testing.T) {
+	tab := newTab(1, "/unused")
+	tab.inspecting = hashN(1)
+	tab.compareFiles = []fileChange{{path: "main.go"}}
+	tab.fileSel = 0
+	a := &app{tabs: []*repoTab{tab}, persist: true, sessionReady: true}
+	prefs := a.preferences()
+	a.lastSession = &savedSession{
+		Preferences: &prefs,
+		Active:      tab.path,
+		Repos:       []savedRepo{savedRepoForTab(tab)},
+	}
+	if got := testing.AllocsPerRun(100, a.queueSession); got != 0 {
+		t.Fatalf("unchanged session allocated %g times per frame", got)
+	}
+	if a.sessionStateChanged(prefs) {
+		t.Fatal("unchanged session was marked dirty")
+	}
+	tab.fileSel = -1
+	if !a.sessionStateChanged(prefs) {
+		t.Fatal("file selection change was missed")
+	}
+}
