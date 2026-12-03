@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"os/exec"
 	"testing"
 	"time"
 )
@@ -985,3 +985,125 @@ func initTestRepo(t *testing.T) (string, func(args ...string) string) {
 	return dir, run
 }
 
+func TestBoardLocationErrorsDoNotSelectDefault(t *testing.T) {
+	withTempBoardConfig(t)
+	path, err := boardLocationFilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BoardAddTask("task", "", BoardTodo, nil); err == nil {
+		t.Fatal("invalid location should stop writes")
+	}
+	info, err := boardDefaultDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(info, "board.json")); !os.IsNotExist(err) {
+		t.Fatalf("default board was written: %v", err)
+	}
+}
+
+func TestBoardSwitchRejectsUnreadableSource(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := BoardAddTask("source", "", BoardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := BoardLocationInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(info.BoardPath, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	targetPath := filepath.Join(target, "board.json")
+	original := BoardFile{Version: 1, NextSeq: 2, Tasks: []BoardTask{{ID: "T-1", Title: "target", Status: BoardTodo}}}
+	if err := WriteBoardFileAtomic(targetPath, original); err != nil {
+		t.Fatal(err)
+	}
+	for _, strategy := range []BoardDirSwitchStrategy{BoardSwitchMergeTarget, BoardSwitchOverwriteTarget} {
+		if _, err := BoardSwitchStorageDir(target, strategy); err == nil {
+			t.Fatalf("%s accepted unreadable source", strategy)
+		}
+		got, err := ReadBoardFileAt(targetPath)
+		if err != nil || len(got.Tasks) != 1 || got.Tasks[0].Title != "target" {
+			t.Fatalf("target changed: %+v %v", got, err)
+		}
+	}
+	if _, err := BoardSwitchStorageDir(t.TempDir(), BoardSwitchAuto); err == nil {
+		t.Fatal("copy accepted unreadable source")
+	}
+	if _, err := BoardSwitchStorageDir(target, BoardSwitchUseTarget); err != nil {
+		t.Fatalf("using existing target must allow recovery: %v", err)
+	}
+}
+
+func TestBoardLegacyInvalidFileStopsWrites(t *testing.T) {
+	withTempBoardConfig(t)
+	path, err := configFile("board.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BoardAddTask("task", "", BoardTodo, nil); err == nil {
+		t.Fatal("invalid legacy board must stop writes")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "{" {
+		t.Fatalf("legacy data changed: %q %v", b, err)
+	}
+}
+
+func TestBoardCopyBackupsReportsFailure(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "board-one.json"), []byte("backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "not-a-directory"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyBoardBackups(src, filepath.Join(dst, "not-a-directory")); err == nil {
+		t.Fatal("backup copy failure ignored")
+	}
+}
+
+func TestBoardRejectsEmptyDirectory(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := BoardProbeDir("  "); err == nil {
+		t.Fatal("probe accepted empty directory")
+	}
+	if _, err := BoardSwitchStorageDir("  ", BoardSwitchAuto); err == nil {
+		t.Fatal("switch accepted empty directory")
+	}
+}
+
+func TestBoardSwitchDoesNotWriteTargetWhenBackupCopyFails(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := BoardAddTask("task", "", BoardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BoardDeleteTask("T-1"); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "backups"), []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BoardSwitchStorageDir(target, BoardSwitchAuto); err == nil {
+		t.Fatal("backup copy failure ignored")
+	}
+	if _, err := os.Stat(filepath.Join(target, "board.json")); !os.IsNotExist(err) {
+		t.Fatalf("target board was written: %v", err)
+	}
+}

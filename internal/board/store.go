@@ -315,7 +315,10 @@ func resolveBoardDir() (dir string, isDefault bool, isCustom bool, fromEnv bool,
 	}
 	defClean := filepath.Clean(defDir)
 	cfg, cfgErr := readBoardLocationConfig()
-	if cfgErr == nil && cfg.Dir != "" && cfg.Dir != defClean {
+	if cfgErr != nil {
+		return "", false, false, false, cfgErr
+	}
+	if cfg.Dir != "" && cfg.Dir != defClean {
 		return cfg.Dir, false, true, false, nil
 	}
 	return defClean, true, false, false, nil
@@ -348,24 +351,45 @@ func migrateLegacyBoardIfNeeded(targetPath string) error {
 		return err
 	}
 	legacyPath, err := configFile("board.json")
-	if err != nil || filepath.Clean(legacyPath) == filepath.Clean(targetPath) {
-		return nil
-	}
-	b, err := os.ReadFile(legacyPath)
-	if err != nil || len(strings.TrimSpace(string(b))) == 0 {
-		return nil
-	}
-	bf, err := ReadBoardFileAt(legacyPath)
 	if err != nil {
-		return nil
-	}
-	if err := WriteBoardFileAtomic(targetPath, bf); err != nil {
 		return err
 	}
-	migrated := legacyPath + ".migrated.bak"
-	_ = os.Remove(migrated)
-	_ = os.Rename(legacyPath, migrated)
-	return nil
+	if filepath.Clean(legacyPath) == filepath.Clean(targetPath) {
+		return nil
+	}
+	if _, err := os.Stat(legacyPath); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return withBoardLock(targetPath, func() error {
+		if _, err := os.Stat(targetPath); err == nil {
+			return nil
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		b, err := os.ReadFile(legacyPath)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(bytes.TrimSpace(b)) == 0 {
+			return nil
+		}
+		bf, err := ReadBoardFileAt(legacyPath)
+		if err != nil {
+			return err
+		}
+		if err := WriteBoardFileAtomic(targetPath, bf); err != nil {
+			return err
+		}
+		migrated := legacyPath + ".migrated.bak"
+		_ = os.Remove(migrated)
+		_ = os.Rename(legacyPath, migrated)
+		return nil
+	})
 }
 
 func BoardConfigPath() (string, error) {
@@ -375,7 +399,9 @@ func BoardConfigPath() (string, error) {
 	}
 	target := filepath.Join(dir, "board.json")
 	if isDefault {
-		_ = migrateLegacyBoardIfNeeded(target)
+		if err := migrateLegacyBoardIfNeeded(target); err != nil {
+			return "", err
+		}
 	}
 	return target, nil
 }
@@ -709,7 +735,7 @@ type BoardTaskPatch struct {
 }
 
 type BoardAddTaskOptions struct {
-	Commit *BoardCommitLink
+	Commit      *BoardCommitLink
 	Title       string
 	Description string
 	Status      BoardStatus
@@ -1887,10 +1913,11 @@ const (
 )
 
 func BoardProbeDir(dir string) (hasBoard bool, taskCount int, err error) {
-	clean := filepath.Clean(strings.TrimSpace(dir))
+	clean := strings.TrimSpace(dir)
 	if clean == "" {
 		return false, 0, errors.New("目录路径不能为空")
 	}
+	clean = filepath.Clean(clean)
 	if err := os.MkdirAll(clean, 0o755); err != nil {
 		return false, 0, err
 	}
@@ -1916,10 +1943,11 @@ func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy) (Boar
 	if strings.TrimSpace(os.Getenv(BoardEnvDirKey)) != "" {
 		return BoardFile{}, errors.New("当前通过环境变量 XYLRING_BOARD_DIR 指定了看板目录，无法在应用内修改")
 	}
-	clean := filepath.Clean(strings.TrimSpace(newDir))
+	clean := strings.TrimSpace(newDir)
 	if clean == "" {
 		return BoardFile{}, errors.New("目录路径不能为空")
 	}
+	clean = filepath.Clean(clean)
 	absDir, err := filepath.Abs(clean)
 	if err == nil {
 		clean = absDir
@@ -1936,12 +1964,15 @@ func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy) (Boar
 	}
 
 	cur, curErr := LoadBoardFile()
-	if curErr != nil {
-		cur = BoardFile{Version: 1, NextSeq: 1}
+	if curErr != nil && strategy != BoardSwitchUseTarget {
+		return BoardFile{}, curErr
 	}
 
 	targetPath := filepath.Join(clean, "board.json")
 	hasTarget, _, probeErr := BoardProbeDir(clean)
+	if curErr != nil && !hasTarget {
+		return BoardFile{}, curErr
+	}
 	if probeErr != nil && strategy != BoardSwitchOverwriteTarget {
 		return BoardFile{}, probeErr
 	}
@@ -1949,6 +1980,16 @@ func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy) (Boar
 	var result BoardFile
 	if !hasTarget {
 		err = withBoardLock(targetPath, func() error {
+			hasBoard, _, err := BoardProbeDir(clean)
+			if err != nil {
+				return err
+			}
+			if hasBoard {
+				return fmt.Errorf("目标目录已存在看板数据: %s", targetPath)
+			}
+			if err := copyBoardBackups(info.BackupsDir, boardBackupsDir(targetPath)); err != nil {
+				return err
+			}
 			if err := WriteBoardFileAtomic(targetPath, cur); err != nil {
 				return err
 			}
@@ -1958,7 +1999,6 @@ func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy) (Boar
 		if err != nil {
 			return BoardFile{}, err
 		}
-		copyBoardBackups(info.BackupsDir, boardBackupsDir(targetPath))
 	} else {
 		switch strategy {
 		case BoardSwitchUseTarget:
@@ -2015,13 +2055,16 @@ func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy) (Boar
 	return result, nil
 }
 
-func copyBoardBackups(srcDir, dstDir string) {
+func copyBoardBackups(srcDir, dstDir string) error {
 	entries, err := os.ReadDir(srcDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return
+		return err
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), "board-") || !strings.HasSuffix(e.Name(), ".json") {
@@ -2030,14 +2073,19 @@ func copyBoardBackups(srcDir, dstDir string) {
 		dst := filepath.Join(dstDir, e.Name())
 		if _, err := os.Stat(dst); err == nil {
 			continue
+		} else if !os.IsNotExist(err) {
+			return err
 		}
 		data, err := os.ReadFile(filepath.Join(srcDir, e.Name()))
 		if err != nil {
-			continue
+			return err
 		}
-		_ = writeBytesAtomic(dst, data, ".backup-copy-*.tmp", 0o644)
+		if err := writeBytesAtomic(dst, data, ".backup-copy-*.tmp", 0o644); err != nil {
+			return err
+		}
 	}
 	pruneBoardBackups(dstDir, maxBoardBackups)
+	return nil
 }
 
 type BoardChecklistItem struct {

@@ -851,9 +851,13 @@ func (a *app) pickBoardStorageDir() {
 }
 
 func (a *app) beginSwitchBoardDir(targetDir string) {
-	clean := filepath.Clean(strings.TrimSpace(targetDir))
+	clean := strings.TrimSpace(targetDir)
 	info := a.currentBoardStorageInfo()
-	if clean == "" || clean == filepath.Clean(info.ActiveDir) {
+	if clean == "" {
+		return
+	}
+	clean = filepath.Clean(clean)
+	if clean == filepath.Clean(info.ActiveDir) {
 		return
 	}
 	hasBoard, count, err := boardProbeDir(clean)
