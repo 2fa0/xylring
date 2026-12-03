@@ -111,7 +111,7 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 	if len(tab.commits) > 0 {
 		a.dockerReconnectButton(c, tab)
 	}
-	if tab.loading && len(tab.commits) == 0 && tab.err == "" {
+	if (tab.loading || tab.restorePending) && len(tab.commits) == 0 && tab.err == "" {
 		busyBlock(c, "history-loading", tr("正在读取提交图谱…"), "").Grow(1)
 		return
 	}

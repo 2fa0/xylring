@@ -573,6 +573,9 @@ func (a *app) closeTab(i int) {
 	if i < 0 || i >= len(a.tabs) {
 		return
 	}
+	if a.tabs[i].restorePending {
+		a.consumePreservedRepo(a.tabs[i].path)
+	}
 	a.tabs[i].closed = true
 	a.tabs[i].cancel()
 	a.closeAllFileTabs(a.tabs[i])
@@ -627,7 +630,7 @@ func (a *app) goHome() {
 }
 
 func (a *app) reload(t *repoTab) {
-	if a.closed || t.closed {
+	if a.closed || t.closed || t.restorePending {
 		return
 	}
 	t.stopHistory()

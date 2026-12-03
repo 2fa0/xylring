@@ -63,6 +63,7 @@ type repoTab struct {
 	commitRingOpen    bool
 	commitProvEdited  bool
 	provenance        provenanceTable
+	restorePending    bool
 	pendingSession    *savedRepo
 	operation         string
 	id                int

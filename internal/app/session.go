@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -116,33 +117,7 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	livePaths := make(map[string]bool, len(a.tabs))
 	for _, t := range a.tabs {
 		livePaths[t.path] = true
-		f := ""
-		if t.fileSel >= 0 && t.fileSel < len(t.compareFiles) {
-			f = t.compareFiles[t.fileSel].path
-		}
-		commit := ""
-		if t.inspecting != zeroHash && t.inspecting != worktreeHash {
-			commit = hashHex(t.inspecting)
-		}
-		if t.restore != nil {
-			commit, f = "", t.restore.file
-			if t.restore.hash != zeroHash && t.restore.hash != worktreeHash {
-				commit = hashHex(t.restore.hash)
-			}
-		}
-		if t.pendingSession != nil {
-			commit = t.pendingSession.Commit
-			f = t.pendingSession.File
-		}
-		name := ""
-		if isDockerRepoPath(t.path) {
-			name = repoTitle(t.path)
-		}
-		s.Repos = append(s.Repos, savedRepo{
-			Path: t.path, Draft: t.commitMsg, Amend: t.commitAmend, Commit: commit, File: f, DockerName: name,
-			Provenance:       savedProvenance{Agent: t.commitProv.Agent, Model: t.commitProv.Model, Attribution: t.commitProv.Attribution},
-			ProvenanceEdited: t.commitProvEdited,
-		})
+		s.Repos = append(s.Repos, savedRepoForTab(t))
 	}
 	for _, r := range a.preservedRepos {
 		if !livePaths[r.Path] {
@@ -305,6 +280,36 @@ func mergeSavedRepoIntoTab(tab *repoTab, saved savedRepo) {
 	}
 }
 
+func savedRepoForTab(t *repoTab) savedRepo {
+	f := ""
+	if t.fileSel >= 0 && t.fileSel < len(t.compareFiles) {
+		f = t.compareFiles[t.fileSel].path
+	}
+	commit := ""
+	if t.inspecting != zeroHash && t.inspecting != worktreeHash {
+		commit = hashHex(t.inspecting)
+	}
+	if t.restore != nil {
+		commit, f = "", t.restore.file
+		if t.restore.hash != zeroHash && t.restore.hash != worktreeHash {
+			commit = hashHex(t.restore.hash)
+		}
+	}
+	if t.pendingSession != nil {
+		commit = t.pendingSession.Commit
+		f = t.pendingSession.File
+	}
+	name := ""
+	if isDockerRepoPath(t.path) {
+		name = repoTitle(t.path)
+	}
+	return savedRepo{
+		Path: t.path, Draft: t.commitMsg, Amend: t.commitAmend, Commit: commit, File: f, DockerName: name,
+		Provenance:       savedProvenance{Agent: t.commitProv.Agent, Model: t.commitProv.Model, Attribution: t.commitProv.Attribution},
+		ProvenanceEdited: t.commitProvEdited,
+	}
+}
+
 func (a *app) restoreSessionWithRepos(openRepos bool) {
 	s := loadSession()
 	a.applySharedSessionState(s)
@@ -315,77 +320,119 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 			mergeSavedRepoIntoTab(t, saved)
 		}
 	}
-	restoreRepos := openRepos && !a.restoreDisabled
-	if !restoreRepos {
+	if !openRepos || a.restoreDisabled || len(a.tabs) != 0 {
 		a.sessionReady = true
 		return
 	}
+	var active *repoTab
+	seen := make(map[string]bool, len(s.Repos))
+	for _, saved := range s.Repos {
+		if saved.Path == "" || seen[saved.Path] {
+			continue
+		}
+		seen[saved.Path] = true
+		a.nextID++
+		tab := newTab(a.nextID, saved.Path)
+		tab.restorePending = true
+		mergeSavedRepoIntoTab(tab, saved)
+		if saved.Path == s.Active {
+			a.active, active = len(a.tabs), tab
+		}
+		a.tabs = append(a.tabs, tab)
+	}
+	if active == nil {
+		active = a.activeTab()
+	}
+	if active != nil {
+		active.usedAt = time.Now()
+		a.showHome = false
+	}
+	tabs := slices.Clone(a.tabs)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	done := make(chan struct{})
 	a.restoreCancel = cancel
 	a.restoreDone = done
 	go func() {
-		defer func() {
-			cancel()
-			close(done)
+		defer cancel()
+		defer close(done)
+
+		type validation struct {
+			tab    *repoTab
+			usable bool
+		}
+		validate := func(tab *repoTab) validation {
+			if isDockerRepoPath(tab.path) {
+				return validation{tab, true}
+			}
+			root, err := repoRoot(ctx, tab.path)
+			// A timed-out check leaves the tab available for a later attempt.
+			return validation{tab, ctx.Err() != nil || restoredRepoUsable(root, tab.path, err)}
+		}
+		if active != nil {
+			r := validate(active)
+			a.post(func() { a.finishRestoredRepo(r.tab, r.usable) })
+		}
+
+		jobs := make(chan *repoTab, len(tabs))
+		for _, tab := range tabs {
+			if tab != active {
+				jobs <- tab
+			}
+		}
+		close(jobs)
+		results := make(chan validation)
+		var workers sync.WaitGroup
+		for range min(3, len(jobs)) {
+			workers.Go(func() {
+				for tab := range jobs {
+					results <- validate(tab)
+				}
+			})
+		}
+		go func() {
+			workers.Wait()
+			close(results)
 		}()
-		var valid []savedRepo
-		var found []string
+		for r := range results {
+			a.post(func() { a.finishRestoredRepo(r.tab, r.usable) })
+		}
+
+		found := make([]string, 0, len(s.Found))
 		for _, path := range s.Found {
 			if ctx.Err() != nil {
-				return
+				found = s.Found
+				break
 			}
 			if isGitWorkTree(path) {
 				found = append(found, path)
 			}
 		}
-		for _, r := range s.Repos {
-			if ctx.Err() != nil {
+		a.post(func() {
+			if a.closed {
 				return
 			}
-			if isDockerRepoPath(r.Path) {
-				// 容器可能尚未启动；不要在恢复会话时把它当成失效记录丢掉。
-				if r.DockerName != "" {
-					if t, ok := parseDockerRepoKey(r.Path); ok {
-						rememberDockerContainer(t.container, r.DockerName)
-					}
-				}
-				valid = append(valid, r)
-				continue
-			}
-			root, e := repoRoot(ctx, r.Path)
-			if restoredRepoUsable(root, r.Path, e) {
-				valid = append(valid, r)
-			}
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		a.post(func() {
-			if len(a.tabs) == 0 {
-				if a.foundFrom == "" {
-					a.found, a.foundFrom = found, s.FoundFrom
-				}
-				for _, r := range valid {
-					a.openRoot(r.Path)
-					if t := a.tabByPath(r.Path); t != nil {
-						mergeSavedRepoIntoTab(t, r)
-					}
-				}
-				for i, t := range a.tabs {
-					if t.path == s.Active {
-						a.activate(i)
-						break
-					}
-				}
-			} else {
-				for _, t := range a.tabs {
-					if saved, ok := a.consumePreservedRepo(t.path); ok {
-						mergeSavedRepoIntoTab(t, saved)
-					}
-				}
+			if a.foundFrom == "" {
+				a.found, a.foundFrom = found, s.FoundFrom
 			}
 			a.sessionReady = true
 		})
 	}()
+}
+
+func (a *app) finishRestoredRepo(tab *repoTab, usable bool) {
+	if a.closed || tab.closed {
+		return
+	}
+	a.consumePreservedRepo(tab.path)
+	tab.restorePending = false
+	if !usable {
+		// Keep the latest draft and location for reopening an offline directory.
+		a.preservedRepos = append(a.preservedRepos, savedRepoForTab(tab))
+		a.closeTab(a.tabIndex(tab.path))
+		return
+	}
+	if a.activeTab() == tab {
+		a.reload(tab)
+	}
 }

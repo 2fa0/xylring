@@ -457,3 +457,63 @@ func cleanupSessionApp(a *app) {
 		tab.cancel()
 	}
 }
+
+func TestRestoreLoadsOnlySavedActiveRepository(t *testing.T) {
+	old := userConfigDir
+	config := t.TempDir()
+	userConfigDir = func() (string, error) { return config, nil }
+	defer func() { userConfigDir = old }()
+	var saved savedSession
+	for range 5 {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		initGitDir(t, dir)
+		saved.Repos = append(saved.Repos, savedRepo{
+			Path: dir, Draft: "unfinished draft", Commit: hashHex(hashN(1)), File: "main.go",
+		})
+	}
+	saved.Active = saved.Repos[3].Path
+	path, err := configFile("session.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(path, saved); err != nil {
+		t.Fatal(err)
+	}
+
+	updates := make(chan func(), 64)
+	a := &app{dispatch: func(fn func()) { updates <- fn }}
+	t.Cleanup(func() {
+		for _, tab := range a.tabs {
+			tab.cancel()
+		}
+	})
+	a.restoreSession()
+	if len(a.tabs) != len(saved.Repos) || a.activeTab().path != saved.Active {
+		t.Fatal("saved tabs or active tab were not restored before background validation")
+	}
+	waitUpdates(t, updates, func() bool { return a.sessionReady && (a.activeTab() == nil || a.activeTab().loaded) })
+	if len(a.tabs) != len(saved.Repos) || a.activeTab().path != saved.Active {
+		t.Fatal("background validation lost saved tabs or switched the active tab")
+	}
+	for _, tab := range a.tabs {
+		if tab.path == saved.Active {
+			if tab.generation != 1 {
+				t.Fatalf("active repo loaded %d times", tab.generation)
+			}
+			continue
+		}
+		if tab.generation != 0 || tab.loaded || tab.pendingSession == nil ||
+			tab.pendingSession.File != "main.go" || tab.pendingSession.Commit != hashHex(hashN(1)) ||
+			tab.commitMsg != "unfinished draft" {
+			t.Fatalf("inactive tab lost its draft or loaded early: loaded=%v generation=%d", tab.loaded, tab.generation)
+		}
+	}
+	a.activate(0)
+	waitUpdates(t, updates, func() bool { return a.activeTab().loaded })
+	if got := a.activeTab().generation; got != 1 {
+		t.Fatalf("selected repo loaded %d times", got)
+	}
+}
