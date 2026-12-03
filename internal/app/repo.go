@@ -696,7 +696,7 @@ func (a *app) reload(t *repoTab) {
 				commits = append(commits, extra...)
 			}
 			if err == nil {
-				prepared, err = prepareHistory(ctx, commits, graph{}, nil, true, query.filtered())
+				prepared, err = prepareHistory(ctx, commits, graph{}, nil, query.filePath == "", query.filtered())
 			}
 		}
 		if err == nil && len(prepared.commits) == 0 {
@@ -810,7 +810,7 @@ func (a *app) loadMore(t *repoTab) {
 		commits, more, err := p.next(ctx, n, remaining)
 		var prepared preparedHistory
 		if err == nil {
-			prepared, err = prepareHistory(ctx, commits, g, authors, true, query.filtered())
+			prepared, err = prepareHistory(ctx, commits, g, authors, query.filePath == "", query.filtered())
 		}
 		a.post(func() {
 			if t.generation != gen || t.closed {
@@ -856,7 +856,7 @@ func (t *repoTab) canLoadHistory() bool {
 
 // Also used by small synchronous model tests; production prepares on the worker.
 func (a *app) applyHistory(t *repoTab, meta repoMeta, commits []commit, _, page int) {
-	prepared, _ := prepareHistory(context.Background(), commits, graph{}, nil, true, t.query.filtered())
+	prepared, _ := prepareHistory(context.Background(), commits, graph{}, nil, t.query.filePath == "", t.query.filtered())
 	if page >= 0 {
 		t.hasMore = len(commits) == page
 	}

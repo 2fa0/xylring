@@ -80,7 +80,7 @@ type preparedHistory struct {
 func prepareHistory(ctx context.Context, commits []commit, g graph, authors map[string]string, drawGraph, filtered bool) (preparedHistory, error) {
 	t := &repoTab{authors: maps.Clone(authors)}
 	p := preparedHistory{commits: commits, graph: g, index: make(map[[20]byte]int, len(commits))}
-	if filtered {
+	if drawGraph && filtered {
 		// 过滤历史里每条父链都在本页内收口，不带上一页的泳道过去，
 		// 只保留已经见过的最大列数，免得列宽随翻页跳动。
 		p.graph.cols, p.graph.colors, p.graph.bends = nil, nil, nil
