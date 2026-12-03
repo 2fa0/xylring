@@ -160,10 +160,7 @@ func (t *repoTab) metadataBytes() int64 {
 	for _, d := range details {
 		if d != nil && !seenDetails[d] {
 			seenDetails[d] = true
-			n += int64(unsafe.Sizeof(*d)) + int64(len(d.formatted)+len(d.message))
-			if d.view.Buffer != nil {
-				n += int64(d.view.Buffer.Len())
-			}
+			n += int64(unsafe.Sizeof(*d)) + int64(len(d.formatted)+len(d.message)+len(d.viewText))
 		}
 	}
 	return n

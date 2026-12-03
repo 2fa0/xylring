@@ -15,21 +15,18 @@ func TestCommitDetailsLanguageSwitchPreservesUserText(t *testing.T) {
 	englishUI.Store(false)
 	d := &commitDetails{hash: "abc123", author: "中文作者", authorEmail: "author@example.com", committer: "Test", commitEmail: "test@example.com", message: "用户提交说明\n中文正文", prov: provenance{Agent: "human"}}
 	d.updateViewLanguage()
-	chineseView := d.view.Buffer
-	if !strings.HasPrefix(d.text(), "年轮印记：") || !strings.Contains(chineseView.String(), "父提交：无（初始提交）") {
+	chineseView := d.viewText
+	if !strings.HasPrefix(d.text(), "年轮印记：") || !strings.Contains(chineseView, "父提交：无（初始提交）") {
 		t.Fatal("missing Chinese commit metadata")
 	}
 	englishUI.Store(true)
 	d.updateViewLanguage()
-	if d.view.Buffer == chineseView {
-		t.Fatal("cached editor did not update after language switch")
+	if d.viewText == chineseView {
+		t.Fatal("cached details text did not update after language switch")
 	}
-	if d.view.Label != "Full commit information" {
-		t.Fatalf("stale editor label %q", d.view.Label)
-	}
-	englishText := d.view.Buffer.String()
+	englishText := d.viewText
 	if englishText != d.text() {
-		t.Fatal("editor and copied commit information use different languages")
+		t.Fatal("displayed and copied commit information use different languages")
 	}
 	if !strings.Contains(englishText, "Parents: None (initial commit)") || !strings.Contains(englishText, "Human (Explicit)") {
 		t.Fatalf("missing English commit metadata: %s", englishText)
@@ -47,7 +44,7 @@ func TestCommitDetailsLanguageSwitchPreservesUserText(t *testing.T) {
 	}
 	englishUI.Store(false)
 	d.updateViewLanguage()
-	if d.view.Buffer.String() != d.text() || !strings.Contains(d.text(), "父提交：") {
+	if d.viewText != d.text() || !strings.Contains(d.text(), "父提交：") {
 		t.Fatal("cannot switch cached details back to Chinese")
 	}
 }

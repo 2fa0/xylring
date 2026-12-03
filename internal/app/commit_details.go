@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 )
 
 type commitDetails struct {
@@ -18,7 +17,7 @@ type commitDetails struct {
 	committer, commitEmail, at    string
 	message                       string
 	formatted                     string
-	view                          editor.State
+	viewText                      string
 	viewEnglish                   bool
 }
 
@@ -56,10 +55,10 @@ func (d *commitDetails) text() string {
 
 func (d *commitDetails) updateViewLanguage() {
 	english := englishUI.Load()
-	if d.view.Buffer != nil && d.viewEnglish == english {
+	if d.viewText != "" && d.viewEnglish == english {
 		return
 	}
-	d.view = editor.State{Buffer: editor.NewBuffer(d.text()), ReadOnly: true, Label: tr("完整提交信息")}
+	d.viewText = d.text()
 	d.viewEnglish = english
 }
 
@@ -157,7 +156,14 @@ func (a *app) commitDetailsInline(c *ui.Context, t *repoTab) {
 				}
 			})
 			item.Panel(func() {
-				editor.View(c.Key(fmt.Sprintf("commit-info-%d", t.id)), &t.details.view).FillWidth().Height(160).MinHeight(0)
+				panelH := float32(220)
+				if _, winH := c.Size(); winH > 0 {
+					panelH = max(float32(180), min(float32(320), winH*0.34))
+				}
+				ui.TextArea(c.Key(fmt.Sprintf("commit-info-%d", t.id)), &t.details.viewText).
+					Label(tr("完整提交信息")).
+					Font("monospace").FontSize(12).LineHeight(1.42).
+					ReadOnly(true).FillWidth().Height(panelH).MinHeight(0)
 			})
 		}
 	})
