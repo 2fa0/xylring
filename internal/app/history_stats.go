@@ -9,9 +9,21 @@ import (
 
 const historyStatsPending = -2
 
-func canReadHistoryStats(ctx context.Context, dir string) bool {
+type historyStatsCapability struct {
+	checked time.Time
+	allowed bool
+}
+
+func queryHistoryStatsCapability(ctx context.Context, dir string) historyStatsCapability {
 	_, err := configCommand(ctx, dir, "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor)$`)
-	return configExit(err, 1)
+	if err == nil || configExit(err, 1) || isDockerRepoPath(dir) {
+		return historyStatsCapability{checked: time.Now(), allowed: configExit(err, 1)}
+	}
+	return historyStatsCapability{}
+}
+
+func canReadHistoryStats(ctx context.Context, dir string) bool {
+	return queryHistoryStatsCapability(ctx, dir).allowed
 }
 
 func (a *app) loadVisibleHistoryStats(t *repoTab) {
@@ -30,25 +42,49 @@ func (a *app) loadVisibleHistoryStats(t *repoTab) {
 		return
 	}
 	var hashes [][20]byte
-	for _, c := range t.commits[from:to] {
-		if c.lines == historyStatsPending {
+	for i := from; i < to; i++ {
+		c := &t.commits[i]
+		if c.lines != historyStatsPending {
+			continue
+		}
+		if n, ok := t.historyStats[c.hash]; ok {
+			c.lines = n
+		} else {
 			hashes = append(hashes, c.hash)
 		}
 	}
 	if len(hashes) == 0 {
 		return
 	}
-	dir, gen := t.path, t.generation
+	dir, gen, capability := t.path, t.generation, t.historyStatsCapability
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.historyStatsCancel = cancel
 	go func() {
 		defer cancel()
-		stats := readHistoryStats(ctx, dir, hashes)
+		if time.Since(capability.checked) >= time.Minute {
+			capability = queryHistoryStatsCapability(ctx, dir)
+		}
+		var stats map[[20]byte]int32
+		if capability.allowed {
+			stats = scanHistoryStats(ctx, dir, hashes)
+		}
 		a.post(func() {
 			if t.closed || t.generation != gen {
 				return
 			}
 			t.historyStatsCancel = nil
+			t.historyStatsCapability = capability
+			if len(stats) != 0 {
+				if t.historyStats == nil {
+					t.historyStats = make(map[[20]byte]int32)
+				}
+				if len(t.historyStats)+len(stats) > 16384 {
+					clear(t.historyStats)
+				}
+				for hash, n := range stats {
+					t.historyStats[hash] = n
+				}
+			}
 			for _, hash := range hashes {
 				i := t.indexOf(hash)
 				if i < 0 {
@@ -69,6 +105,10 @@ func readHistoryStats(ctx context.Context, dir string, hashes [][20]byte) map[[2
 	if !canReadHistoryStats(ctx, dir) {
 		return nil
 	}
+	return scanHistoryStats(ctx, dir, hashes)
+}
+
+func scanHistoryStats(ctx context.Context, dir string, hashes [][20]byte) map[[20]byte]int32 {
 	var input strings.Builder
 	for _, hash := range hashes {
 		input.WriteString(hashHex(hash))
@@ -84,6 +124,6 @@ func readHistoryStats(ctx context.Context, dir string, hashes [][20]byte) map[[2
 			}
 		}
 		return sc.Err()
-	})
+	}, "GIT_NO_LAZY_FETCH=1")
 	return stats
 }

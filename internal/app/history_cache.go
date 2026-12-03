@@ -124,7 +124,7 @@ func (t *repoTab) cachedBytes() int64 {
 
 // This is a cache estimate, not a process heap limit. Shared objects are counted once.
 func (t *repoTab) metadataBytes() int64 {
-	n := t.provenance.Bytes() + int64(len(t.incoming)+len(t.outgoing))*32
+	n := t.provenance.Bytes() + int64(len(t.incoming)+len(t.outgoing)+len(t.historyStats))*32
 	seenFiles := map[*fileChange]bool{}
 	for _, files := range [][]fileChange{t.compareFiles, t.worktreeFiles} {
 		if len(files) == 0 || seenFiles[&files[0]] {
@@ -208,6 +208,8 @@ func (t *repoTab) evictHistory() {
 	t.metaKey = ""
 	t.graph = graph{}
 	t.historyBytes = 0
+	t.historyStats = nil
+	t.historyStatsCapability = historyStatsCapability{}
 	t.list, t.fileList = ui.ListState{}, ui.ListState{}
 	t.selected, t.fileSel = -1, -1
 	t.resetFileTree()

@@ -92,16 +92,18 @@ type repoTab struct {
 	fetchFailCount    int
 	nextAutoFetch     time.Time
 
-	historyCancel      context.CancelFunc
-	historyStarted     time.Time
-	pager              *historyPager
-	pagerCancel        context.CancelFunc
-	commitIndex        map[[20]byte]int
-	historyBytes       int64
-	historyBudget      int64
-	historyStatsCancel context.CancelFunc
-	nextRepoCheck      time.Time
-	repoCheckDelay     time.Duration
+	historyCancel          context.CancelFunc
+	historyStarted         time.Time
+	pager                  *historyPager
+	pagerCancel            context.CancelFunc
+	commitIndex            map[[20]byte]int
+	historyBytes           int64
+	historyBudget          int64
+	historyStatsCancel     context.CancelFunc
+	historyStatsCapability historyStatsCapability
+	historyStats           map[[20]byte]int32
+	nextRepoCheck          time.Time
+	repoCheckDelay         time.Duration
 
 	branch       string
 	head         [20]byte

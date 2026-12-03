@@ -269,3 +269,23 @@ func TestHistoryMergeCommitHasNoStats(t *testing.T) {
 		t.Fatalf("merge commit radius %v, want base 4", commitRadius(&merge))
 	}
 }
+
+func TestHistoryStatsReuseAndPartialCloneConfig(t *testing.T) {
+	dir, git := initTestRepo(t)
+	ctx := context.Background()
+	if !canReadHistoryStats(ctx, dir) {
+		t.Fatal("normal repository should support stats")
+	}
+	git("config", "remote.origin.promisor", "true")
+	if canReadHistoryStats(ctx, dir) {
+		t.Fatal("partial clone must not calculate history stats")
+	}
+	tab := newTab(1, dir)
+	h := hashN(1)
+	tab.commits = []commit{{hash: h, lines: historyStatsPending}}
+	tab.historyStats = map[[20]byte]int32{h: 25}
+	(&app{}).loadVisibleHistoryStats(tab)
+	if tab.commits[0].lines != 25 || tab.historyStatsCancel != nil {
+		t.Fatal("cached stats should be restored without a worker")
+	}
+}

@@ -443,13 +443,13 @@ func (s *gitLease) yield(ctx context.Context, fn func() error) error {
 	return s.acquire(ctx)
 }
 
-func streamLog(ctx context.Context, dir string, args []string, input string, split bufio.SplitFunc, scan func(*bufio.Scanner, *gitLease) error) error {
+func streamLog(ctx context.Context, dir string, args []string, input string, split bufio.SplitFunc, scan func(*bufio.Scanner, *gitLease) error, extraEnv ...string) error {
 	slot := &gitLease{key: canonicalRepoDir(dir), write: gitCommandWrites(args)}
 	if err := slot.acquire(ctx); err != nil {
 		return err
 	}
 	defer slot.release()
-	cmd, bin, err := prepareGitCommand(ctx, dir, []string{"LC_ALL=C"}, gitArgs(args...)...)
+	cmd, bin, err := prepareGitCommand(ctx, dir, append([]string{"LC_ALL=C"}, extraEnv...), gitArgs(args...)...)
 	if err != nil {
 		logGitFailure(dir, args, err, nil)
 		return err
