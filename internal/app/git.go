@@ -1122,25 +1122,60 @@ func commitFiles(ctx context.Context, dir string, hash [20]byte, parents [][20]b
 	return compareFiles(ctx, dir, hashHex(parents[0]), hashHex(hash))
 }
 
-// loadFileChanges 先读 --name-status，再用同一组参数读 --numstat，补上增减行数。
+// Git emits NUL-delimited raw records followed by the numstat records for the same diff.
 func loadFileChanges(ctx context.Context, dir string, args ...string) ([]fileChange, error) {
-	out, err := runGit(ctx, dir, args...)
-	if err != nil {
+	combined := make([]string, 0, len(args)+1)
+	for _, arg := range args {
+		if arg == "--name-status" {
+			combined = append(combined, "--raw", "--numstat")
+		} else {
+			combined = append(combined, arg)
+		}
+	}
+	out, err := runGit(ctx, dir, combined...)
+	if err == nil {
+		return parseRawNumStatZ(out), nil
+	}
+	if ctx.Err() != nil || isRepoUnavailable(err) || isGitUnavailable(err) {
 		return nil, err
 	}
-	files := parseNameStatusZ(out)
-	statArgs := append([]string(nil), args...)
-	for i, a := range statArgs {
-		if a != "--name-status" {
-			continue
-		}
-		statArgs[i] = "--numstat"
-		if statOut, err := runGit(ctx, dir, statArgs...); err == nil {
-			applyNumStat(files, parseNumStatZ(statOut))
-		}
-		break
+	// A partial clone may be able to list paths even when content or stats are unavailable.
+	out, fallbackErr := runGit(ctx, dir, args...)
+	if fallbackErr != nil {
+		return nil, fallbackErr
 	}
-	return files, nil
+	return parseNameStatusZ(out), nil
+}
+
+func parseRawNumStatZ(b []byte) []fileChange {
+	var files []fileChange
+	for len(b) > 0 && b[0] == ':' {
+		header, rest, ok := bytes.Cut(b, []byte{0})
+		if !ok {
+			break
+		}
+		i := bytes.LastIndexByte(header, ' ')
+		if i < 0 || i+1 == len(header) {
+			break
+		}
+		path, rest, ok := bytes.Cut(rest, []byte{0})
+		if !ok {
+			break
+		}
+		status := string(header[i+1 : i+2])
+		file := fileChange{status: status, path: string(path)}
+		if status == "R" || status == "C" {
+			path, rest, ok = bytes.Cut(rest, []byte{0})
+			if !ok {
+				break
+			}
+			file.oldPath, file.path = file.path, string(path)
+		}
+		files = append(files, file)
+		b = rest
+	}
+	applyNumStat(files, parseNumStatZ(b))
+	return files
 }
 
 // parseNameStatusZ 解析 git diff --name-status -z。

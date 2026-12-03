@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -571,6 +572,63 @@ func TestGitWarningsOnly(t *testing.T) {
 	}{{"", true}, {"warning: line endings\nwarning: another\n", true}, {"warning: line endings\nfatal: missing file\n", false}} {
 		if got := gitWarningsOnly(tc.text); got != tc.want {
 			t.Errorf("gitWarningsOnly(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+	}
+}
+
+func TestCombinedFileChangesMatchSeparateCommands(t *testing.T) {
+	dir, git := initTestRepo(t)
+	write := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oid := func() string { return strings.TrimSpace(string(git("rev-parse", "HEAD"))) }
+	check := func(args ...string) []fileChange {
+		t.Helper()
+		var statArgs []string
+		for _, arg := range args {
+			if arg == "--name-status" {
+				arg = "--numstat"
+			}
+			statArgs = append(statArgs, arg)
+		}
+		want := parseNameStatusZ(git(args...))
+		applyNumStat(want, parseNumStatZ(git(statArgs...)))
+		got, err := loadFileChanges(context.Background(), dir, args...)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("combined %v: got %+v, want %+v, error %v", args, got, want, err)
+		}
+		return got
+	}
+
+	write("旧 文件.txt", "rename\n")
+	write("source.txt", "copy\n")
+	write("data.bin", "\x00before")
+	git("add", ".")
+	git("commit", "-m", "root")
+	root := oid()
+	check("diff-tree", "--root", "-r", "--no-commit-id", "--name-status", "-M", "-z", root, "--")
+	git("checkout", "-b", "side")
+	git("mv", "旧 文件.txt", "新 文件.txt")
+	write("copied file.txt", "copy\n")
+	write("data.bin", "\x00after")
+	git("add", ".")
+	git("commit", "-m", "change")
+	side := oid()
+	git("checkout", "main")
+	git("merge", "--no-ff", "-m", "merge", "side")
+	for _, rev := range []string{side, oid()} {
+		files := check("diff", "--name-status", "-M", "-C", "--find-copies-harder", "-z", root, rev, "--")
+		var rename, copy, binary bool
+		for _, f := range files {
+			rename = rename || f.status == "R" && f.oldPath == "旧 文件.txt" && f.path == "新 文件.txt"
+			copy = copy || f.status == "C" && f.oldPath == "source.txt" && f.path == "copied file.txt"
+			binary = binary || f.path == "data.bin" && f.hasStat && f.binary
+		}
+		if !rename || !copy || !binary {
+			t.Fatalf("fixture did not produce rename, copy and binary: %+v", files)
 		}
 	}
 }
