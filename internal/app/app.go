@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/2fa0/xylring/internal/crashlog"
 	"github.com/egoist/mygo"
@@ -137,6 +138,7 @@ type app struct {
 	showWorktreeRemove bool
 	wtRemove           worktreeDialog
 	wtProbing          map[string]bool
+	wtProbedAt         map[string]time.Time
 	showPush           bool
 	push               pushDialog
 	showBoard          bool

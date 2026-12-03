@@ -409,6 +409,7 @@
   "工作树目录已恢复存在，请改用移除工作树": "Worktree directory exists again; use Remove worktree instead",
   "工作树索引文件类型异常": "Worktree index file has an unexpected file type",
   "工作树记录未能移除": "Failed to remove worktree record",
+  "工作树已移除，提交草稿已保留": "Worktree removed; commit draft preserved",
   "左右分栏 (Split)": "Side by side (Split)",
   "左右对照": "Side by side",
   "差异与视图": "Diff & View",

@@ -158,22 +158,25 @@ func (a *app) checkActiveRepo() {
 				changed = true
 				return
 			}
-			if full && !slices.Equal(t.worktrees, meta.worktrees) {
-				prevWorktrees := t.worktrees
-				t.worktrees = meta.worktrees
-				a.summaryMu.Lock()
-				if a.repoSummaries != nil {
-					if summary, ok := a.repoSummaries[t.path]; ok {
-						if len(prevWorktrees) == 0 {
-							prevWorktrees = summary.worktrees
+			if full && meta.worktrees != nil && (t.worktreesChecked.IsZero() || !meta.worktreesChecked.Before(t.worktreesChecked)) {
+				t.worktreesChecked = meta.worktreesChecked
+				if !slices.Equal(t.worktrees, meta.worktrees) {
+					prevWorktrees := t.worktrees
+					t.worktrees = meta.worktrees
+					a.summaryMu.Lock()
+					if a.repoSummaries != nil {
+						if summary, ok := a.repoSummaries[t.path]; ok {
+							if len(prevWorktrees) == 0 {
+								prevWorktrees = summary.worktrees
+							}
+							summary.worktrees, summary.worktreesChecked = meta.worktrees, meta.worktreesChecked
+							a.repoSummaries[t.path] = summary
 						}
-						summary.worktrees, summary.worktreesChecked = meta.worktrees, time.Now()
-						a.repoSummaries[t.path] = summary
 					}
+					a.summaryMu.Unlock()
+					a.reconcileRemovedWorktrees(t.path, prevWorktrees, meta.worktrees)
+					changed = true
 				}
-				a.summaryMu.Unlock()
-				a.reconcileRemovedWorktrees(t.path, prevWorktrees, meta.worktrees)
-				changed = true
 			}
 			if dirtyChanged {
 				a.applyWorktree(t, dirty)

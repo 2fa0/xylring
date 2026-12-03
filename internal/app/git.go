@@ -755,10 +755,11 @@ type repoMeta struct {
 	behind      int
 	incoming    [][20]byte
 	outgoing    [][20]byte
-	upstream       string
-	hasUpstream    bool
-	worktrees      []repoWorktree // nil 表示「不知道」，分页重建的 meta 用它保留已有列表。
-	worktreeParent string
+	upstream         string
+	hasUpstream      bool
+	worktrees        []repoWorktree // nil 表示「不知道」，分页重建或查询失败的 meta 用它保留已有列表。
+	worktreesChecked time.Time
+	worktreeParent   string
 }
 
 var errRepoUnavailable = errors.New("仓库不可用：.git 已被删除或无法访问。恢复 .git 或重新初始化后将自动重新加载；git init 不会恢复原提交历史。")
@@ -802,13 +803,14 @@ func loadMeta(ctx context.Context, dir string) (repoMeta, error) {
 		return m, err
 	}
 	m.refs = parseRefs(rawRefs)
-	// 工作树只是附加信息：读不到就当没有，不阻断仓库加载。非 nil 的空切片
-	// 表示「确实没有」，分页重建的 meta 用 nil 表示「不知道，别覆盖」。
-	m.worktrees = []repoWorktree{}
-	// 第一版不打开 linked worktree，也不把容器内的工作树路径映射成本机路径。
-	if !isDockerRepoPath(dir) {
+	// 工作树只是附加信息：读不到时保持 nil，不覆盖既有缓存；非 nil 的空切片表示确实没有。
+	if isDockerRepoPath(dir) {
+		m.worktrees = []repoWorktree{}
+	} else {
+		checkedAt := time.Now()
 		if linked, mainWt, werr := listWorktreesWithMain(ctx, dir); werr == nil {
 			m.worktrees = linked
+			m.worktreesChecked = checkedAt
 			if mainWt != "" && !sameWorktreePath(mainWt, dir) {
 				m.worktreeParent = mainWt
 			}
@@ -835,7 +837,7 @@ func listWorktreesWithMain(ctx context.Context, dir string) ([]repoWorktree, str
 	}
 	all := parseWorktreeListForRepo(dir, raw)
 	var mainPath string
-	if len(all) > 0 && !all[0].bare {
+	if len(all) > 0 {
 		mainPath = all[0].path
 	}
 	self := canonicalRepoDir(dir)

@@ -664,3 +664,557 @@ func TestWorktreeOpenedDirectlyDiscoversParentAndCleansUp(t *testing.T) {
 		t.Fatalf("expected active tab to fall back to parent %q, got %+v", mainRoot, cur)
 	}
 }
+
+func TestInstallHistoryIgnoresNilWorktreesFromFailedQuery(t *testing.T) {
+	wtPath := filepath.Join(t.TempDir(), "still-registered-wt")
+	tab := newTab(1, "/repo/main")
+	tab.loaded = true
+	tab.worktrees = []repoWorktree{{path: wtPath, branch: "feat/keep"}}
+
+	a := &app{
+		tabs:  []*repoTab{tab},
+		found: []string{"/repo/main", wtPath},
+	}
+	defer tab.cancel()
+
+	// Simulated failed worktree query leaves meta.worktrees == nil.
+	a.applyHistory(tab, repoMeta{branch: "main", worktrees: nil}, nil, 0, -1)
+
+	if len(tab.worktrees) != 1 || tab.worktrees[0].path != wtPath {
+		t.Fatalf("nil meta.worktrees cleared existing worktree list: %+v", tab.worktrees)
+	}
+	if !slices.Contains(a.found, wtPath) {
+		t.Fatalf("nil meta.worktrees evicted worktree from found: %v", a.found)
+	}
+}
+
+func TestExternalWorktreeMoveAndDeletePreserveDraft(t *testing.T) {
+	workspace := t.TempDir()
+	mainDir := filepath.Join(workspace, "demo-repo")
+	initGitDir(t, mainDir)
+	ctx := context.Background()
+	if _, err := runGit(ctx, mainDir, "config", "user.name", "Tester"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "user.email", "tester@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "commit.gpgsign", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "commit", "--allow-empty", "-m", "init"); err != nil {
+		t.Fatal(err)
+	}
+
+	wtOld := filepath.Join(workspace, "demo-wt-old")
+	wtNew := filepath.Join(workspace, "demo-wt-new")
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "feat/move", wtOld); err != nil {
+		t.Fatal(err)
+	}
+	mainRoot, err := repoRoot(ctx, mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRoot, err := repoRoot(ctx, wtOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updates := make(chan func(), 128)
+	a := &app{
+		found:    []string{mainRoot},
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	a.openRoot(mainRoot)
+	waitUpdates(t, updates, func() bool {
+		p := a.tabByPath(mainRoot)
+		return p != nil && p.loaded && !p.loading
+	})
+	a.openWorktreeRepo(mainRoot, repoWorktree{path: oldRoot, branch: "feat/move"})
+	waitUpdates(t, updates, func() bool {
+		w := a.tabByPath(oldRoot)
+		return w != nil && w.loaded && !w.loading
+	})
+
+	wtTab := a.tabByPath(oldRoot)
+	wtTab.commitMsg = "wip: preserve me across move"
+
+	// 1. Move worktree externally -> tab and draft migrate to wtNew.
+	if _, err := runGit(ctx, mainRoot, "worktree", "move", oldRoot, wtNew); err != nil {
+		t.Fatal(err)
+	}
+	newRoot, err := repoRoot(ctx, wtNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.checkActiveRepo()
+	waitUpdates(t, updates, func() bool {
+		w := a.tabByPath(newRoot)
+		return w != nil && w.loaded && !w.loading
+	})
+	if a.tabByPath(oldRoot) != nil {
+		t.Fatalf("old worktree tab still exists after move: %+v", a.tabs)
+	}
+	if moved := a.tabByPath(newRoot); moved == nil || moved.commitMsg != "wip: preserve me across move" {
+		t.Fatalf("expected draft preserved on moved tab, got %+v", moved)
+	}
+
+	// 2. Delete worktree externally -> draft stays in preservedRepos rather than being dropped.
+	if _, err := runGit(ctx, mainRoot, "worktree", "remove", newRoot); err != nil {
+		t.Fatal(err)
+	}
+	a.checkActiveRepo()
+	waitUpdates(t, updates, func() bool {
+		return a.tabByPath(newRoot) == nil
+	})
+	kept := false
+	for _, r := range a.preservedRepos {
+		if sameWorktreePath(r.Path, newRoot) && r.Draft == "wip: preserve me across move" {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Fatalf("expected draft kept in preservedRepos after external removal, got %+v", a.preservedRepos)
+	}
+}
+
+func TestExternalWorktreeRemovalOpensParentNotInFoundAndSkipsBareParent(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("non-bare parent not in found", func(t *testing.T) {
+		workspace := t.TempDir()
+		mainDir := filepath.Join(workspace, "main-repo")
+		otherDir := filepath.Join(workspace, "other-repo")
+		initGitDir(t, mainDir)
+		initGitDir(t, otherDir)
+		for _, d := range []string{mainDir, otherDir} {
+			if _, err := runGit(ctx, d, "config", "user.name", "Tester"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runGit(ctx, d, "config", "user.email", "tester@example.com"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runGit(ctx, d, "config", "commit.gpgsign", "false"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runGit(ctx, d, "commit", "--allow-empty", "-m", "init"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wtDir := filepath.Join(workspace, "main-wt")
+		if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "feat/switch", wtDir); err != nil {
+			t.Fatal(err)
+		}
+		mainRoot, _ := repoRoot(ctx, mainDir)
+		otherRoot, _ := repoRoot(ctx, otherDir)
+		wtRoot, _ := repoRoot(ctx, wtDir)
+
+		updates := make(chan func(), 64)
+		a := &app{dispatch: func(fn func()) { updates <- fn }}
+		defer func() {
+			a.closed = true
+			for _, tab := range a.tabs {
+				tab.closed = true
+				tab.cancel()
+			}
+		}()
+
+		a.openRoot(otherRoot)
+		waitUpdates(t, updates, func() bool { return a.tabByPath(otherRoot).loaded })
+		a.openRoot(wtRoot)
+		waitUpdates(t, updates, func() bool { return a.tabByPath(wtRoot).loaded })
+
+		if _, err := runGit(ctx, mainRoot, "worktree", "remove", wtRoot); err != nil {
+			t.Fatal(err)
+		}
+		a.checkActiveRepo()
+		waitUpdates(t, updates, func() bool { return a.tabByPath(wtRoot) == nil })
+
+		if cur := a.activeTab(); cur == nil || !sameWorktreePath(cur.path, mainRoot) {
+			t.Fatalf("expected active tab to switch to parent %q even when not in found, got %+v", mainRoot, cur)
+		}
+	})
+
+	t.Run("bare repo parent cleans up without opening bare tab", func(t *testing.T) {
+		workspace := t.TempDir()
+		seedDir := filepath.Join(workspace, "seed")
+		bareDir := filepath.Join(workspace, "bare.git")
+		initGitDir(t, seedDir)
+		if _, err := runGit(ctx, seedDir, "config", "user.name", "Tester"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runGit(ctx, seedDir, "config", "user.email", "tester@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runGit(ctx, seedDir, "config", "commit.gpgsign", "false"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runGit(ctx, seedDir, "commit", "--allow-empty", "-m", "init"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runGit(ctx, workspace, "clone", "--bare", seedDir, bareDir); err != nil {
+			t.Fatal(err)
+		}
+		wtDir := filepath.Join(workspace, "bare-wt")
+		if _, err := runGit(ctx, bareDir, "worktree", "add", "-b", "feat/bare", wtDir); err != nil {
+			t.Fatal(err)
+		}
+		wtRoot, err := repoRoot(ctx, wtDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bareCanon, err := filepath.EvalSymlinks(bareDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		updates := make(chan func(), 64)
+		a := &app{dispatch: func(fn func()) { updates <- fn }}
+		defer func() {
+			a.closed = true
+			for _, tab := range a.tabs {
+				tab.closed = true
+				tab.cancel()
+			}
+		}()
+
+		a.openRoot(wtRoot)
+		waitUpdates(t, updates, func() bool {
+			w := a.tabByPath(wtRoot)
+			return w != nil && w.loaded && !w.loading
+		})
+		if got := a.tabByPath(wtRoot).worktreeParent; !sameWorktreePath(got, bareCanon) {
+			t.Fatalf("expected bare parent %q recorded, got %q", bareCanon, got)
+		}
+
+		if _, err := runGit(ctx, bareDir, "worktree", "remove", wtRoot); err != nil {
+			t.Fatal(err)
+		}
+		a.checkActiveRepo()
+		waitUpdates(t, updates, func() bool { return a.tabByPath(wtRoot) == nil })
+
+		if len(a.tabs) != 0 {
+			t.Fatalf("expected no bare repo tab opened, got %+v", a.tabs)
+		}
+	})
+}
+
+func TestSessionRestoreCleansExternallyRemovedWorktree(t *testing.T) {
+	config := t.TempDir()
+	old := userConfigDir
+	userConfigDir = func() (string, error) { return config, nil }
+	defer func() { userConfigDir = old }()
+
+	workspace := t.TempDir()
+	mainDir := filepath.Join(workspace, "main")
+	initGitDir(t, mainDir)
+	ctx := context.Background()
+	if _, err := runGit(ctx, mainDir, "config", "user.name", "Tester"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "user.email", "tester@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "commit.gpgsign", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "commit", "--allow-empty", "-m", "init"); err != nil {
+		t.Fatal(err)
+	}
+
+	wtNoDraft := filepath.Join(workspace, "wt-clean")
+	wtWithDraft := filepath.Join(workspace, "wt-draft")
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "b1", wtNoDraft); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "b2", wtWithDraft); err != nil {
+		t.Fatal(err)
+	}
+	mainRoot, _ := repoRoot(ctx, mainDir)
+	wtCleanRoot, _ := repoRoot(ctx, wtNoDraft)
+	wtDraftRoot, _ := repoRoot(ctx, wtWithDraft)
+
+	// Remove both worktrees while app is closed.
+	if _, err := runGit(ctx, mainRoot, "worktree", "remove", wtCleanRoot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainRoot, "worktree", "remove", wtDraftRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := configFile("session.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(p, savedSession{
+		Repos: []savedRepo{
+			{Path: mainRoot},
+			{Path: wtCleanRoot, WorktreeParent: mainRoot},
+			{Path: wtDraftRoot, WorktreeParent: mainRoot, Draft: "keep offline draft"},
+		},
+		Active: wtCleanRoot,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	updates := make(chan func(), 64)
+	a := &app{
+		recent:   []string{wtCleanRoot, wtDraftRoot, mainRoot},
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	a.restoreSession()
+	waitUpdates(t, updates, func() bool {
+		return a.sessionReady && a.tabByPath(wtCleanRoot) == nil && a.tabByPath(wtDraftRoot) == nil
+	})
+
+	if slices.Contains(a.recent, wtCleanRoot) || slices.Contains(a.recent, wtDraftRoot) {
+		t.Fatalf("removed worktrees remained in recent: %v", a.recent)
+	}
+	for _, r := range a.preservedRepos {
+		if sameWorktreePath(r.Path, wtCleanRoot) {
+			t.Fatalf("clean removed worktree remained in preservedRepos: %+v", a.preservedRepos)
+		}
+	}
+	if !slices.ContainsFunc(a.preservedRepos, func(r savedRepo) bool {
+		return sameWorktreePath(r.Path, wtDraftRoot) && r.Draft == "keep offline draft"
+	}) {
+		t.Fatalf("expected draft of removed worktree kept in preservedRepos, got %+v", a.preservedRepos)
+	}
+}
+
+func TestSiblingWorktreeRemovalScrubsSiblingCache(t *testing.T) {
+	mainPath := filepath.Join(t.TempDir(), "main")
+	wt1 := filepath.Join(t.TempDir(), "wt1")
+	wt2 := filepath.Join(t.TempDir(), "wt2")
+
+	tab1 := newTab(1, wt1)
+	tab1.loaded = true
+	tab1.worktreeParent = mainPath
+	tab1.worktrees = []repoWorktree{{path: wt2, branch: "feat/2"}}
+
+	tab2 := newTab(2, wt2)
+	tab2.loaded = true
+	tab2.worktreeParent = mainPath
+	tab2.worktrees = []repoWorktree{{path: wt1, branch: "feat/1"}}
+
+	updates := make(chan func(), 16)
+	a := &app{
+		tabs: []*repoTab{tab1, tab2},
+		repoSummaries: map[string]repoSummary{
+			wt1: {branch: "feat/1", worktrees: []repoWorktree{{path: wt2, branch: "feat/2"}}, worktreesChecked: time.Now()},
+		},
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		tab1.closed = true
+		tab2.closed = true
+		tab1.cancel()
+		tab2.cancel()
+	}()
+
+	a.applyParentWorktreeList(mainPath, []repoWorktree{{path: wt1, branch: "feat/1"}})
+
+	if len(tab1.worktrees) != 0 {
+		t.Fatalf("sibling tab1 retained removed worktree: %+v", tab1.worktrees)
+	}
+	if len(a.repoSummaries[wt1].worktrees) != 0 {
+		t.Fatalf("sibling summary retained removed worktree: %+v", a.repoSummaries[wt1].worktrees)
+	}
+	if a.tabByPath(wt2) != nil {
+		t.Fatalf("removed sibling wt2 tab stayed open")
+	}
+}
+
+func TestStaleSummaryDoesNotResurrectRemovedWorktree(t *testing.T) {
+	mainPath := filepath.Join(t.TempDir(), "main")
+	wt1 := filepath.Join(t.TempDir(), "wt1")
+	wt2 := filepath.Join(t.TempDir(), "wt2")
+
+	t0 := time.Now().Add(-5 * time.Second)
+	t1 := time.Now()
+
+	tab := newTab(1, mainPath)
+	tab.loaded = true
+	tab.worktrees = []repoWorktree{{path: wt1, branch: "b1"}, {path: wt2, branch: "b2"}}
+	tab.worktreesChecked = t0
+
+	a := &app{
+		tabs: []*repoTab{tab},
+		repoSummaries: map[string]repoSummary{
+			mainPath: {branch: "main", worktrees: tab.worktrees, worktreesChecked: t0},
+		},
+	}
+	defer tab.cancel()
+
+	// Newer probe result at t1 removes wt2.
+	a.applyParentWorktreeListAt(mainPath, []repoWorktree{{path: wt1, branch: "b1"}}, t1)
+	if len(tab.worktrees) != 1 || tab.worktrees[0].path != wt1 {
+		t.Fatalf("expected only wt1 after newer list, got %+v", tab.worktrees)
+	}
+
+	// Stale background summary queried at t0 arrives later.
+	a.installRepoSummary(mainPath, repoSummary{
+		branch:           "main",
+		checked:          t1.Add(time.Millisecond),
+		worktrees:        []repoWorktree{{path: wt1, branch: "b1"}, {path: wt2, branch: "b2"}},
+		worktreesChecked: t0,
+	})
+
+	if len(tab.worktrees) != 1 || tab.worktrees[0].path != wt1 {
+		t.Fatalf("stale summary resurrected removed worktree on tab: %+v", tab.worktrees)
+	}
+	if len(a.repoSummaries[mainPath].worktrees) != 1 {
+		t.Fatalf("stale summary resurrected removed worktree in summary: %+v", a.repoSummaries[mainPath].worktrees)
+	}
+}
+
+func TestUnavailableSummaryRetriesParentProbeAfterCooldown(t *testing.T) {
+	workspace := t.TempDir()
+	mainDir := filepath.Join(workspace, "main")
+	initGitDir(t, mainDir)
+	ctx := context.Background()
+	if _, err := runGit(ctx, mainDir, "config", "user.name", "Tester"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "user.email", "tester@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "commit.gpgsign", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "commit", "--allow-empty", "-m", "init"); err != nil {
+		t.Fatal(err)
+	}
+	wtDir := filepath.Join(workspace, "wt-gone")
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "feat/gone", wtDir); err != nil {
+		t.Fatal(err)
+	}
+	mainRoot, _ := repoRoot(ctx, mainDir)
+	wtRoot, _ := repoRoot(ctx, wtDir)
+
+	// Delete directory without pruning yet so first probe still sees prunable record.
+	if err := os.RemoveAll(wtRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	updates := make(chan func(), 64)
+	a := &app{
+		found: []string{mainRoot, wtRoot},
+		repoSummaries: map[string]repoSummary{
+			mainRoot: {branch: "main", worktrees: []repoWorktree{{path: wtRoot, branch: "feat/gone"}}, worktreesChecked: time.Now()},
+		},
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() { a.closed = true }()
+
+	// First unavailable summary sees prunable record -> keeps wtRoot.
+	a.installRepoSummary(wtRoot, repoSummary{branch: "仓库不可用", checked: time.Now()})
+	waitUpdates(t, updates, func() bool { return !a.wtProbing[evalPathPrefix(wtRoot)] })
+	if !slices.Contains(a.found, wtRoot) {
+		t.Fatalf("prunable worktree should still remain in found before prune: %v", a.found)
+	}
+
+	// Now prune externally and allow cooldown to elapse -> second unavailable summary retries and cleans up.
+	if _, err := runGit(ctx, mainRoot, "worktree", "prune"); err != nil {
+		t.Fatal(err)
+	}
+	a.wtProbedAt[evalPathPrefix(wtRoot)] = time.Now().Add(-15 * time.Second)
+	a.installRepoSummary(wtRoot, repoSummary{branch: "仓库不可用", checked: time.Now()})
+	waitUpdates(t, updates, func() bool { return !slices.Contains(a.found, wtRoot) })
+}
+
+func TestReconcileRemovedWorktreesFastPath(t *testing.T) {
+	base := t.TempDir()
+	list := make([]repoWorktree, 300)
+	for i := range list {
+		list[i] = repoWorktree{path: filepath.Join(base, fmt.Sprintf("wt-%03d", i)), branch: fmt.Sprintf("b-%03d", i)}
+	}
+	a := &app{}
+	start := time.Now()
+	a.reconcileRemovedWorktrees(filepath.Join(base, "main"), list, slices.Clone(list))
+	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
+		t.Fatalf("reconcile fast-path too slow for 300 worktrees: %v", elapsed)
+	}
+}
+
+func TestOpenWorktreeRepoDiscoversNestedReposWithoutPollutingFound(t *testing.T) {
+	workspace := t.TempDir()
+	mainDir := filepath.Join(workspace, "main-repo")
+	initGitDir(t, mainDir)
+	ctx := context.Background()
+	if _, err := runGit(ctx, mainDir, "config", "user.name", "Tester"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "user.email", "tester@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "commit.gpgsign", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "commit", "--allow-empty", "-m", "init"); err != nil {
+		t.Fatal(err)
+	}
+	wtDir := filepath.Join(workspace, "main-repo-wt")
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "feat/nested", wtDir); err != nil {
+		t.Fatal(err)
+	}
+	nestedDir := filepath.Join(wtDir, "packages", "sub-repo")
+	initGitDir(t, nestedDir)
+
+	mainRoot, _ := repoRoot(ctx, mainDir)
+	wtRoot, _ := repoRoot(ctx, wtDir)
+	nestedRoot, _ := repoRoot(ctx, nestedDir)
+	wsRoot, _ := filepath.EvalSymlinks(workspace)
+
+	updates := make(chan func(), 64)
+	a := &app{
+		found:     []string{mainRoot},
+		foundFrom: wsRoot,
+		dispatch:  func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	a.openWorktreeRepo(mainRoot, repoWorktree{path: wtRoot, branch: "feat/nested"})
+	waitUpdates(t, updates, func() bool {
+		return a.tabByPath(wtRoot) != nil && slices.Contains(a.found, nestedRoot)
+	})
+
+	if a.foundFrom != wsRoot {
+		t.Fatalf("foundFrom overwritten: got %q, want %q", a.foundFrom, wsRoot)
+	}
+	if slices.Contains(a.found, wtRoot) {
+		t.Fatalf("worktree itself should not be added to found: %v", a.found)
+	}
+
+	// Removing the worktree also removes its nested repo from found.
+	if _, err := runGit(ctx, mainRoot, "worktree", "remove", "--force", wtRoot); err != nil {
+		t.Fatal(err)
+	}
+	a.cleanupRemovedWorktreeState(mainRoot, wtRoot, true)
+	if slices.Contains(a.found, nestedRoot) {
+		t.Fatalf("nested repo under removed worktree remained in found: %v", a.found)
+	}
+}

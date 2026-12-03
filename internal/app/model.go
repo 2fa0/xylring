@@ -115,6 +115,7 @@ type repoTab struct {
 	upstream          string
 	hasUpstream       bool
 	worktrees         []repoWorktree // 挂在仓库行下面的子行，主工作树不在里面。
+	worktreesChecked  time.Time
 	worktreeParent    string
 	wtParentChecking  bool
 	wtParentCheckedAt time.Time

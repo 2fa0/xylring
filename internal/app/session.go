@@ -296,7 +296,7 @@ func (a *app) preserveSessionRepos(s savedSession) {
 
 func (a *app) consumePreservedRepo(path string) (savedRepo, bool) {
 	for i, r := range a.preservedRepos {
-		if r.Path == path {
+		if r.Path == path || sameWorktreePath(r.Path, path) {
 			a.preservedRepos = slices.Delete(a.preservedRepos, i, i+1)
 			return r, true
 		}
@@ -427,20 +427,30 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 		defer close(done)
 
 		type validation struct {
-			tab    *repoTab
-			usable bool
+			tab             *repoTab
+			usable          bool
+			removedWorktree bool
+			parentWorktrees []repoWorktree
 		}
 		validate := func(tab *repoTab) validation {
 			if isDockerRepoPath(tab.path) {
-				return validation{tab, true}
+				return validation{tab: tab, usable: true}
 			}
 			root, err := repoRoot(ctx, tab.path)
 			// A timed-out check leaves the tab available for a later attempt.
-			return validation{tab, ctx.Err() != nil || restoredRepoUsable(root, tab.path, err)}
+			usable := ctx.Err() != nil || restoredRepoUsable(root, tab.path, err)
+			if !usable && ctx.Err() == nil && tab.worktreeParent != "" && !isGitWorkTree(tab.path) {
+				if linked, werr := listWorktrees(ctx, tab.worktreeParent); werr == nil {
+					if _, ok := findWorktreeInList(linked, tab.path); !ok {
+						return validation{tab: tab, usable: false, removedWorktree: true, parentWorktrees: linked}
+					}
+				}
+			}
+			return validation{tab: tab, usable: usable}
 		}
 		if active != nil {
 			r := validate(active)
-			a.post(func() { a.finishRestoredRepo(r.tab, r.usable) })
+			a.post(func() { a.finishRestoredRepo(r.tab, r.usable, r.removedWorktree, r.parentWorktrees) })
 		}
 
 		jobs := make(chan *repoTab, len(tabs))
@@ -464,7 +474,7 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 			close(results)
 		}()
 		for r := range results {
-			a.post(func() { a.finishRestoredRepo(r.tab, r.usable) })
+			a.post(func() { a.finishRestoredRepo(r.tab, r.usable, r.removedWorktree, r.parentWorktrees) })
 		}
 
 		found := make([]string, 0, len(s.Found))
@@ -489,12 +499,17 @@ func (a *app) restoreSessionWithRepos(openRepos bool) {
 	}()
 }
 
-func (a *app) finishRestoredRepo(tab *repoTab, usable bool) {
+func (a *app) finishRestoredRepo(tab *repoTab, usable, removedWorktree bool, parentWorktrees []repoWorktree) {
 	if a.closed || tab.closed {
 		return
 	}
 	a.consumePreservedRepo(tab.path)
 	tab.restorePending = false
+	if removedWorktree {
+		a.applyParentWorktreeList(tab.worktreeParent, parentWorktrees)
+		a.cleanupRemovedWorktreeState(tab.worktreeParent, tab.path, true)
+		return
+	}
 	if !usable {
 		// Keep the latest draft and location for reopening an offline directory.
 		a.preservedRepos = append(a.preservedRepos, savedRepoForTab(tab))

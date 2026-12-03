@@ -252,7 +252,7 @@ func (a *app) openRepoWithOptions(path, worktreeParent string, scan bool) {
 							return
 						}
 					} else if !isGitWorkTree(path) {
-						a.cleanupRemovedWorktreeState(worktreeParent, path)
+						a.cleanupRemovedWorktreeState(worktreeParent, path, true)
 						return
 					}
 				}
@@ -270,6 +270,9 @@ func (a *app) openRepoWithOptions(path, worktreeParent string, scan bool) {
 				// 导入目录会扫描它下面的仓库；最近仓库只留了一个路径，打开后补扫一次，
 				// 仓库里嵌套的仓库照旧列在左侧。
 				a.scanRepos(root, false)
+			} else if worktreeParent != "" {
+				// 从侧栏打开 worktree 时仍要发现其内部嵌套仓库，但不把 worktree 本身写入 found 或覆盖 foundFrom。
+				a.scanReposWithOptions(root, false, true)
 			}
 		})
 	}()
@@ -302,6 +305,10 @@ func (a *app) rescanFound() {
 }
 
 func (a *app) scanRepos(path string, open bool) {
+	a.scanReposWithOptions(path, open, false)
+}
+
+func (a *app) scanReposWithOptions(path string, open, nestedOnly bool) {
 	if a.closed || isDockerRepoPath(path) {
 		// 容器仓库没有可递归扫描的本机目录，也不允许把容器键当主机路径用。
 		return
@@ -344,6 +351,16 @@ func (a *app) scanRepos(path string, open bool) {
 			}
 			a.setBanner("", "")
 			a.scanCache = cache
+			if nestedOnly {
+				nested := make([]string, 0, len(roots))
+				for _, r := range roots {
+					if r != from && repoContains(from, r) {
+						nested = append(nested, r)
+					}
+				}
+				a.mergeFoundNested(from, nested)
+				return
+			}
 			if open && len(roots) > 1 && !isRepoDir {
 				a.openFolderImportRepos(from, roots)
 				return
@@ -542,6 +559,32 @@ func (a *app) setFound(from string, roots []string) {
 		return
 	}
 	a.found = nil
+}
+
+func (a *app) mergeFoundNested(from string, nested []string) {
+	found := make([]string, 0, len(a.found)+len(nested))
+	for _, path := range a.found {
+		if !repoContains(from, path) && !slices.Contains(found, path) {
+			found = append(found, path)
+		}
+	}
+	for _, path := range nested {
+		if !slices.Contains(found, path) {
+			found = append(found, path)
+		}
+	}
+	if len(nested) == 0 && len(a.found) == 0 {
+		return
+	}
+	if a.foundFrom == "" && len(nested) > 0 {
+		a.foundFrom = from
+	}
+	a.found = found
+	if len(a.found) == 0 {
+		a.found = nil
+		return
+	}
+	a.refreshRepoSummaries()
 }
 
 func workspaceDir(path string) string {
@@ -913,11 +956,17 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 		t.ring.checked = time.Now()
 	}
 	t.ahead, t.behind, t.upstream, t.hasUpstream = meta.ahead, meta.behind, meta.upstream, meta.hasUpstream
-	// 分页重建的 meta 不带工作树（nil），只有整仓加载才覆盖列表。
+	// 分页重建或查询失败的 meta 不带工作树（nil），只有成功读取整仓才覆盖列表。
 	var prevWorktrees []repoWorktree
-	if meta.worktrees != nil {
+	applyWorktrees := meta.worktrees != nil && (t.worktreesChecked.IsZero() || meta.worktreesChecked.IsZero() || !meta.worktreesChecked.Before(t.worktreesChecked))
+	if applyWorktrees {
 		prevWorktrees = t.worktrees
 		t.worktrees = meta.worktrees
+		if !meta.worktreesChecked.IsZero() {
+			t.worktreesChecked = meta.worktreesChecked
+		} else {
+			t.worktreesChecked = time.Now()
+		}
 	}
 	if meta.worktreeParent != "" {
 		t.worktreeParent = meta.worktreeParent
@@ -926,19 +975,19 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
 		summary := a.repoSummaries[t.path]
-		if meta.worktrees != nil && len(prevWorktrees) == 0 {
+		if applyWorktrees && len(prevWorktrees) == 0 {
 			prevWorktrees = summary.worktrees
 		}
 		summary.branch, summary.dirty, summary.checked = t.branch, t.worktreeCount > 0, time.Now()
 		summary.ahead, summary.behind = t.ahead, t.behind
 		summary.upstream, summary.hasUpstream = t.upstream, t.hasUpstream
-		if meta.worktrees != nil {
-			summary.worktrees, summary.worktreesChecked = meta.worktrees, time.Now()
+		if applyWorktrees {
+			summary.worktrees, summary.worktreesChecked = meta.worktrees, t.worktreesChecked
 		}
 		a.repoSummaries[t.path] = summary
 	}
 	a.summaryMu.Unlock()
-	if meta.worktrees != nil {
+	if applyWorktrees {
 		a.reconcileRemovedWorktrees(t.path, prevWorktrees, meta.worktrees)
 	}
 	a.installHistoryPage(t, p)
