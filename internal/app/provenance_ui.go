@@ -492,7 +492,13 @@ func (a *app) ringModal(c *ui.Context) {
 						if ui.Button(c.Key("rule-preview-cancel"), tr("取消")).Disabled(t.ring.busy).Shrink(0).Clicked() {
 							t.ring.preview = nil
 						}
-						if ui.PrimaryButton(c.Key("rule-save"), confirmLabel).Disabled(t.ring.busy).Shrink(0).Clicked() {
+						var saveBtn ui.Element
+						if preview.Remove {
+							saveBtn = dangerButton(c, "rule-save", confirmLabel)
+						} else {
+							saveBtn = ui.PrimaryButton(c.Key("rule-save"), confirmLabel)
+						}
+						if saveBtn.Disabled(t.ring.busy).Shrink(0).Clicked() {
 							a.saveRingRules(t)
 						}
 					})

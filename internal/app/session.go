@@ -31,6 +31,7 @@ type savedSession struct {
 	Preferences      *appPreferences   `json:"preferences,omitempty"`
 	RepoAutoFetch    map[string]string `json:"repo_auto_fetch,omitempty"`
 	RepoColors       map[string]string `json:"repo_colors,omitempty"`
+	RepoGroupByColor bool              `json:"repo_group_by_color,omitempty"`
 	ThemeMode        string            `json:"theme_mode,omitempty"`
 	RingSkipNotice   bool              `json:"ring_skip_notice,omitempty"`
 	RecentProvenance []savedProvenance `json:"recent_provenance,omitempty"`
@@ -108,16 +109,17 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	found, foundFrom := a.sessionFound()
 	snapshotPreferences := prefs
 	s := savedSession{
-		Preferences:    &snapshotPreferences,
-		RepoAutoFetch:  a.repoAutoFetch,
-		RepoColors:     a.repoColors,
-		ThemeMode:      a.themeMode,
-		RingSkipNotice: a.ringSkipNotice,
-		Repos:          make([]savedRepo, 0, len(a.tabs)),
-		RepoOrder:      a.repoOrder,
-		Found:          found,
-		FoundFrom:      foundFrom,
-		BoardSort:      string(a.board.sortMode),
+		Preferences:      &snapshotPreferences,
+		RepoAutoFetch:    a.repoAutoFetch,
+		RepoColors:       a.repoColors,
+		RepoGroupByColor: a.repoGroupByColor,
+		ThemeMode:        a.themeMode,
+		RingSkipNotice:   a.ringSkipNotice,
+		Repos:            make([]savedRepo, 0, len(a.tabs)),
+		RepoOrder:        a.repoOrder,
+		Found:            found,
+		FoundFrom:        foundFrom,
+		BoardSort:        string(a.board.sortMode),
 	}
 	for _, p := range a.recentProvenance {
 		s.RecentProvenance = append(s.RecentProvenance, savedProvenance{Agent: p.Agent, Model: p.Model})
@@ -170,6 +172,7 @@ func (a *app) sessionStateChanged(prefs appPreferences) bool {
 		last.FoundFrom != foundFrom || !slices.Equal(last.Found, found) ||
 		!slices.Equal(last.RepoOrder, a.repoOrder) ||
 		!maps.Equal(last.RepoAutoFetch, a.repoAutoFetch) || !maps.Equal(last.RepoColors, a.repoColors) ||
+		last.RepoGroupByColor != a.repoGroupByColor ||
 		len(last.RecentProvenance) != len(a.recentProvenance) {
 		return true
 	}

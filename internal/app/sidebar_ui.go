@@ -348,13 +348,16 @@ func (a *app) repoItems() []string {
 	return a.orderRepoItems(items)
 }
 
+func repoSidebarBackground(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return ui.Hex("#141519")
+	}
+	return ui.Hex("#F7F6F3")
+}
+
 func (a *app) repoList(c *ui.Context) {
 	t := c.Theme()
-	sidebarBg := ui.Hex("#F7F6F3")
-	if t.Dark {
-		sidebarBg = ui.Hex("#141519")
-	}
-	ui.Column(c).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Background(sidebarBg).Padding(6, 8, 8, 8).Children(func() {
+	ui.Column(c).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Background(repoSidebarBackground(t)).Padding(6, 8, 8, 8).Children(func() {
 		a.sidebarBoardRow(c)
 		ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.55)).Margin(2, 2, 8, 2).Shrink(0)
 		a.sidebarRepoSection(c)
@@ -374,16 +377,15 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 		}
 	}
 	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-		items := a.repoItems()
-		usedColors := a.usedRepoColors(items)
-		if a.repoColorFilter != "" && !slices.ContainsFunc(usedColors, func(tag repoColorTag) bool { return tag.id == a.repoColorFilter }) {
-			a.repoColorFilter = ""
-		}
+		plan := a.buildSidebarRepoPlan(true)
+		items := plan.items
+		usedColors := plan.usedColors
 		if len(usedColors) > 0 {
-			a.sidebarColorFilterBar(c, usedColors)
+			a.sidebarColorFilterBar(c, usedColors, plan.hasUntagged)
 		}
-		visibleItems := a.visibleRepoItems()
-		rows := a.sidebarRows(visibleItems)
+		visibleItems := plan.visibleItems
+		rows := plan.rows
+		grouped := plan.grouped
 		a.repoSel = -1
 		for i, row := range rows {
 			if row.path == active {
@@ -393,7 +395,13 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 		}
 		a.repoListState.Selected = &a.repoSel
 		a.repoListState.Key = func(i int) any { return rows[i].path }
-		if a.repoColorFilter == "" {
+		if c.Theme().Dark {
+			a.repoListState.SelectionColor = ui.Hex("#21242D")
+		} else {
+			a.repoListState.SelectionColor = ui.Hex("#FFFFFF")
+		}
+		a.repoListState.SelectionTextColor = c.Theme().Text
+		if a.repoColorFilter == "" && !grouped {
 			a.repoListState.Reorder = func(dragged []int, to int) {
 				a.reorderRepos(items, repoIndexes(rows, dragged), repoIndexAt(rows, to, len(items)))
 			}
@@ -438,6 +446,12 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 				tip := tr("当前分支：") + displayBranch(branch)
 				if dirty {
 					tip += tr("（工作区有未提交或未跟踪的代码）")
+				}
+				if record.startsColorGroup {
+					// 分组间距接住按下事件，避免选中下方仓库。
+					ui.Box(c).FillWidth().Height(10).Background(repoSidebarBackground(c.Theme())).AccessHidden(true).HandleInput(func(ev ui.InputEvent) bool {
+						return ev.Kind == ui.InputPointerDown
+					})
 				}
 				row := ui.Row(c).FillWidth().MinHeight(36).Padding(7, 9, 7, padL).Gap(6).Radius(8).
 					AlignItems(ui.Center).Transition(colorMotion())
@@ -520,60 +534,134 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 	})
 }
 
-func (a *app) sidebarColorFilterBar(c *ui.Context, usedColors []repoColorTag) {
+func (a *app) sidebarColorFilterBar(c *ui.Context, usedColors []repoColorTag, hasUntagged bool) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Padding(0, 4, 6, 4).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		allActive := a.repoColorFilter == ""
-		allBtn := ui.ButtonBase(c.Key("color-filter-all")).
-			Label(tr("全部")).
-			Padding(2, 7).
-			Radius(10).
-			Cursor(ui.CursorPointer).
-			Transition(colorMotion())
-		if allActive {
-			allBtn.Background(t.SurfaceHover)
-		} else if allBtn.Hovered() {
-			allBtn.Background(t.SurfaceHover.Alpha(0.6))
-		}
-		allBtn.Children(func() {
-			col := t.TextMuted
-			if allActive {
-				col = t.Text
-			}
-			ui.Text(c, tr("全部")).FontSize(11).TextColor(col).SingleLine()
-		})
-		if allBtn.Clicked() {
-			a.repoColorFilter = ""
-		}
-		for _, tag := range usedColors {
-			active := a.repoColorFilter == tag.id
-			dotBtn := ui.ButtonBase(c.Key("color-filter-"+tag.id)).
-				Label(tr(tag.label)).
-				Tooltip(tr(tag.label)).
-				Size(16, 16).
-				Radius(8).
+	ui.Row(c).FillWidth().Padding(0, 4, 6, 4).Gap(4).AlignItems(ui.Start).Shrink(0).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Gap(3).Wrap().AlignItems(ui.Center).Children(func() {
+			allActive := a.repoColorFilter == ""
+			allBtn := ui.ButtonBase(c.Key("color-filter-all")).
+				Role(ui.RoleToggleButton).
+				Label(tr("全部")).
+				Checked(allActive).
+				Height(22).
+				Padding(0, 8).
+				Radius(11).
 				Center().
+				Shrink(0).
 				Cursor(ui.CursorPointer).
 				Transition(colorMotion())
-			if active {
-				dotBtn.Border(1.5, t.Text).Shadow(0, 0, 0, 1.5, tag.color.Alpha(0.35))
-			} else if dotBtn.Hovered() {
-				dotBtn.Background(t.SurfaceHover)
+			if allActive {
+				allBtn.Background(t.SurfaceHover)
+			} else if allBtn.Hovered() {
+				allBtn.Background(t.SurfaceHover.Alpha(0.6))
 			}
-			dotBtn.Children(func() {
-				ui.Box(c).Size(10, 10).Radius(5).Background(tag.color).Shrink(0)
+			allBtn.Children(func() {
+				col := t.TextMuted
+				if allActive {
+					col = t.Text
+				}
+				lbl := ui.Text(c, tr("全部")).FontSize(11).TextColor(col).SingleLine()
+				if allActive {
+					lbl.FontWeight(500)
+				}
 			})
-			if dotBtn.Clicked() {
+			if allBtn.Clicked() {
+				a.repoColorFilter = ""
+			}
+			for _, tag := range usedColors {
+				active := a.repoColorFilter == tag.id
+				dotBtn := ui.ButtonBase(c.Key("color-filter-"+tag.id)).
+					Role(ui.RoleToggleButton).
+					Label(tr(tag.label)).
+					Tooltip(tr(tag.label)).
+					Checked(active).
+					Size(22, 22).
+					Radius(11).
+					Center().
+					Shrink(0).
+					Cursor(ui.CursorPointer).
+					Transition(colorMotion())
 				if active {
-					a.repoColorFilter = ""
-				} else {
-					a.repoColorFilter = tag.id
+					dotBtn.Background(t.SurfaceHover).Border(1.5, tag.color.Alpha(0.65))
+				} else if dotBtn.Hovered() {
+					dotBtn.Background(t.SurfaceHover.Alpha(0.6))
+				}
+				dotBtn.Children(func() {
+					ui.Box(c).Size(9, 9).Radius(4.5).Background(tag.color).Shrink(0)
+				})
+				if dotBtn.Clicked() {
+					if active {
+						a.repoColorFilter = ""
+					} else {
+						a.repoColorFilter = tag.id
+					}
 				}
 			}
+			if hasUntagged {
+				active := a.repoColorFilter == repoColorFilterUntagged
+				untaggedBtn := ui.ButtonBase(c.Key("color-filter-untagged")).
+					Role(ui.RoleToggleButton).
+					Label(tr("无标签")).
+					Tooltip(tr("无标签")).
+					Checked(active).
+					Size(22, 22).
+					Radius(11).
+					Center().
+					Shrink(0).
+					Cursor(ui.CursorPointer).
+					Transition(colorMotion())
+				if active {
+					untaggedBtn.Background(t.SurfaceHover).Border(1.5, t.TextMuted.Alpha(0.55))
+				} else if untaggedBtn.Hovered() {
+					untaggedBtn.Background(t.SurfaceHover.Alpha(0.6))
+				}
+				untaggedBtn.Children(func() {
+					ringCol := t.TextMuted.Alpha(0.65)
+					if active {
+						ringCol = t.Text
+					}
+					ui.Box(c).Size(9, 9).Radius(4.5).Border(1.5, ringCol).Shrink(0)
+				})
+				if untaggedBtn.Clicked() {
+					if active {
+						a.repoColorFilter = ""
+					} else {
+						a.repoColorFilter = repoColorFilterUntagged
+					}
+				}
+			}
+		})
+		groupBtn := ui.ButtonBase(c.Key("group-repos-by-color")).
+			Role(ui.RoleToggleButton).
+			Label(tr("按颜色分组")).
+			Tooltip(tr("按颜色分组")).
+			Checked(a.repoGroupByColor).
+			Height(22).
+			Padding(0, 8).
+			Radius(11).
+			Center().
+			Shrink(0).
+			Cursor(ui.CursorPointer).
+			Transition(colorMotion())
+		groupCol := t.TextMuted
+		switch {
+		case groupBtn.Pressed():
+			groupBtn.Background(t.SurfacePressed)
+		case a.repoGroupByColor:
+			groupBtn.Background(t.Accent.Alpha(0.12))
+			groupCol = t.Accent
+		case groupBtn.Hovered():
+			groupBtn.Background(t.SurfaceHover.Alpha(0.6))
 		}
-		ui.Box(c).Grow(1)
-		if paneIconButton(c, "sort-repos-by-color", "按标签颜色排序", iconExpandAll).Clicked() {
-			a.sortReposByColor()
+		groupBtn.Children(func() {
+			lbl := ui.Text(c, tr("分组")).FontSize(11).TextColor(groupCol).SingleLine()
+			if a.repoGroupByColor {
+				lbl.FontWeight(500)
+			}
+		})
+		if groupBtn.Clicked() {
+			a.repoGroupByColor = !a.repoGroupByColor
+			a.queueSession()
 		}
 	})
 }
@@ -615,20 +703,100 @@ func (a *app) sidebarWorktreeOwnership(items []string) (map[string]bool, map[str
 	return topLevel, ownerOf, worktrees
 }
 
+type sidebarRepoPlan struct {
+	items        []string
+	visibleItems []string
+	rows         []sidebarRow
+	usedColors   []repoColorTag
+	hasUntagged  bool
+	grouped      bool
+}
+
+func (a *app) buildSidebarRepoPlan(sanitizeFilter bool) sidebarRepoPlan {
+	items := a.repoItems()
+	if len(a.repoColors) == 0 || len(items) == 0 {
+		if sanitizeFilter {
+			a.repoColorFilter = ""
+		}
+		return sidebarRepoPlan{
+			items:        items,
+			visibleItems: items,
+			rows:         a.sidebarRows(items),
+		}
+	}
+	topLevel, ownerOf, worktrees := a.sidebarWorktreeOwnership(items)
+	groups := buildRepoGroups(items)
+	usedColors, hasUntagged := a.repoColorStats(items, topLevel, groups)
+	filter := a.repoColorFilter
+	if filter == repoColorFilterUntagged {
+		if !hasUntagged || len(usedColors) == 0 {
+			filter = ""
+		}
+	} else if filter != "" && !slices.ContainsFunc(usedColors, func(tag repoColorTag) bool { return tag.id == filter }) {
+		filter = ""
+	}
+	if sanitizeFilter {
+		a.repoColorFilter = filter
+	}
+	visibleItems := a.visibleRepoItemsWith(items, topLevel, ownerOf, groups, usedColors, hasUntagged, filter)
+	rows := buildSidebarRows(visibleItems, topLevel, worktrees)
+	grouped := filter == "" && a.repoGroupByColor && len(usedColors) > 0
+	if grouped {
+		groupRoots := make(map[string]bool, len(groups))
+		for _, g := range groups {
+			groupRoots[g.root] = true
+		}
+		a.markColorGroupStarts(rows, groupRoots)
+	}
+	return sidebarRepoPlan{
+		items:        items,
+		visibleItems: visibleItems,
+		rows:         rows,
+		usedColors:   usedColors,
+		hasUntagged:  hasUntagged,
+		grouped:      grouped,
+	}
+}
+
+func (a *app) sidebarRenderedRows() []sidebarRow {
+	return a.buildSidebarRepoPlan(false).rows
+}
+
 func (a *app) visibleRepoItems() []string {
 	items := a.repoItems()
-	if a.repoColorFilter == "" {
-		return items
-	}
-	usedColors := a.usedRepoColors(items)
-	if !slices.ContainsFunc(usedColors, func(tag repoColorTag) bool { return tag.id == a.repoColorFilter }) {
+	if len(a.repoColors) == 0 || len(items) == 0 {
 		return items
 	}
 	topLevel, ownerOf, _ := a.sidebarWorktreeOwnership(items)
 	groups := buildRepoGroups(items)
+	usedColors, hasUntagged := a.repoColorStats(items, topLevel, groups)
+	return a.visibleRepoItemsWith(items, topLevel, ownerOf, groups, usedColors, hasUntagged, a.repoColorFilter)
+}
+
+func (a *app) visibleRepoItemsWith(items []string, topLevel map[string]bool, ownerOf map[string]string, groups []repoGroup, usedColors []repoColorTag, hasUntagged bool, filter string) []string {
+	if filter == "" {
+		if a.repoGroupByColor && len(usedColors) > 0 {
+			return a.groupReposByColorWith(items, ownerOf, groups)
+		}
+		return items
+	}
+	if filter == repoColorFilterUntagged {
+		if len(usedColors) == 0 || !hasUntagged {
+			return items
+		}
+	} else if !slices.ContainsFunc(usedColors, func(tag repoColorTag) bool { return tag.id == filter }) {
+		return items
+	}
 	visibleRoots := make(map[string]bool, len(groups))
 	for _, g := range groups {
-		if topLevel[g.root] && a.repoColors[g.root] == a.repoColorFilter {
+		if !topLevel[g.root] {
+			continue
+		}
+		if filter == repoColorFilterUntagged {
+			if _, ok := a.repoColor(g.root); !ok {
+				visibleRoots[g.root] = true
+			}
+		} else if a.repoColors[g.root] == filter {
 			visibleRoots[g.root] = true
 		}
 	}
@@ -651,12 +819,13 @@ func (a *app) visibleRepoItems() []string {
 	return visible
 }
 
-// sidebarRow 是侧栏列表里的一行：仓库本身（worktree 为 nil），或挂在它下面的工作树。
+// sidebarRow 是侧栏列表里的一行：仓库本身（worktree 为 nil）或工作树子行。
 type sidebarRow struct {
-	path       string
-	parentRepo string
-	worktree   *repoWorktree
-	repo       int // visibleItems 里的下标，工作树行指向它所属的仓库
+	path             string
+	parentRepo       string
+	worktree         *repoWorktree
+	repo             int // visibleItems 里的下标，工作树行指向它所属的仓库
+	startsColorGroup bool
 }
 
 // sidebarRows 摊平仓库列表：每个仓库后面跟它的工作树子行。
@@ -669,6 +838,10 @@ func (a *app) sidebarRows(items []string) []sidebarRow {
 		fullItems = all
 	}
 	topLevel, _, worktrees := a.sidebarWorktreeOwnership(fullItems)
+	return buildSidebarRows(items, topLevel, worktrees)
+}
+
+func buildSidebarRows(items []string, topLevel map[string]bool, worktrees map[string][]repoWorktree) []sidebarRow {
 	rows := make([]sidebarRow, 0, len(items))
 	for i, p := range items {
 		if !topLevel[p] {
@@ -681,6 +854,22 @@ func (a *app) sidebarRows(items []string) []sidebarRow {
 		}
 	}
 	return rows
+}
+
+func (a *app) markColorGroupStarts(rows []sidebarRow, groupRoots map[string]bool) {
+	hasPrev := false
+	prevColor := -1
+	for i := range rows {
+		rec := &rows[i]
+		if rec.worktree == nil && groupRoots[rec.path] {
+			curColor := repoColorIndex(a.repoColors[rec.path])
+			if hasPrev && curColor != prevColor {
+				rec.startsColorGroup = true
+			}
+			prevColor = curColor
+			hasPrev = true
+		}
+	}
 }
 
 // repoWorktrees 返回仓库的工作树：已打开且加载完成的标签页直接取它的，否则复用后台摘要。
@@ -779,26 +968,32 @@ func listTheme(c *ui.Context) *ui.Theme {
 
 func sidebarListTheme(c *ui.Context) *ui.Theme {
 	theme := *c.Theme()
+	// 保留 theme.Accent 供 MyGo 绘制拖拽排序时的插入提示线和圆点；
+	// 选中行底色由 ListState.SelectionColor 控制，悬停态由 styleSidebarCardRow 绘制。
 	if theme.Dark {
-		theme.Accent = ui.Hex("#21242D")
 		theme.InactiveAccent = ui.Hex("#21242D")
-		theme.SurfaceHover = ui.RGBA(255, 255, 255, 0.05)
 	} else {
-		theme.Accent = ui.Hex("#FFFFFF")
 		theme.InactiveAccent = ui.Hex("#FFFFFF")
-		theme.SurfaceHover = ui.RGBA(15, 23, 42, 0.045)
 	}
+	theme.SurfaceHover = ui.Transparent
 	theme.AccentText = theme.Text
 	theme.Radius = 8
 	return &theme
 }
 
 func styleSidebarCardRow(c *ui.Context, row ui.Element, isActive bool) {
+	th := c.Theme()
 	if !isActive {
 		row.Border(1, ui.Transparent)
+		if row.Hovered() {
+			if th.Dark {
+				row.Background(ui.RGBA(255, 255, 255, 0.05))
+			} else {
+				row.Background(ui.RGBA(15, 23, 42, 0.045))
+			}
+		}
 		return
 	}
-	th := c.Theme()
 	if th.Dark {
 		row.Background(ui.Hex("#21242D")).
 			Border(1, ui.RGBA(255, 255, 255, 0.10)).

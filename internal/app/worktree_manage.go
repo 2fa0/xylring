@@ -872,8 +872,7 @@ func (a *app) worktreeRemoveModal(c *ui.Context) {
 		if ui.Button(c.Key("wt-remove-cancel"), tr("取消")).Disabled(d.busy).Clicked() {
 			a.showWorktreeRemove = false
 		}
-		btn := ui.Button(c.Key("wt-remove-confirm"), confirmLabel).Padding(2, 12).Disabled(!canConfirm)
-		if btn.Clicked() {
+		if dangerButton(c, "wt-remove-confirm", confirmLabel).Disabled(!canConfirm).Clicked() {
 			a.runRemoveWorktree()
 		}
 	})

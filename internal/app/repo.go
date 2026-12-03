@@ -1001,8 +1001,10 @@ type repoColorTag struct {
 	color ui.Color
 }
 
+const repoColorFilterUntagged = "__untagged__"
+
 var repoColorTags = []repoColorTag{
-	{id: "red", label: "红色", color: ui.Hex("#FF3B30")},
+	{id: "red", label: "玫瑰粉", color: ui.Hex("#E56B8A")},
 	{id: "orange", label: "橙色", color: ui.Hex("#FF9500")},
 	{id: "yellow", label: "黄色", color: ui.Hex("#FFCC00")},
 	{id: "green", label: "绿色", color: ui.Hex("#34C759")},
@@ -1063,22 +1065,24 @@ func (a *app) setRepoColor(path, colorID string) {
 	a.queueSession()
 }
 
-func (a *app) usedRepoColors(items []string) []repoColorTag {
+func (a *app) repoColorStats(items []string, topLevel map[string]bool, groups []repoGroup) ([]repoColorTag, bool) {
 	if len(a.repoColors) == 0 || len(items) == 0 {
-		return nil
+		return nil, false
 	}
-	topLevel, _, _ := a.sidebarWorktreeOwnership(items)
 	used := make(map[string]bool)
-	for _, g := range buildRepoGroups(items) {
+	hasUntagged := false
+	for _, g := range groups {
 		if !topLevel[g.root] {
 			continue
 		}
 		if tag, ok := a.repoColor(g.root); ok {
 			used[tag.id] = true
+		} else {
+			hasUntagged = true
 		}
 	}
 	if len(used) == 0 {
-		return nil
+		return nil, false
 	}
 	out := make([]repoColorTag, 0, len(used))
 	for _, tag := range repoColorTags {
@@ -1086,29 +1090,27 @@ func (a *app) usedRepoColors(items []string) []repoColorTag {
 			out = append(out, tag)
 		}
 	}
-	return out
+	return out, hasUntagged
 }
 
-func (a *app) sortReposByColor() {
-	items := a.repoItems()
-	groups := buildRepoGroups(items)
+func (a *app) groupReposByColorWith(items []string, ownerOf map[string]string, groups []repoGroup) []string {
 	if len(groups) <= 1 {
-		return
+		return items
 	}
-	_, ownerOf, _ := a.sidebarWorktreeOwnership(items)
+	ordered := slices.Clone(groups)
 	colorKey := func(root string) int {
 		if owner := ownerOf[root]; owner != "" {
 			return repoColorIndex(a.repoColors[owner])
 		}
 		return repoColorIndex(a.repoColors[root])
 	}
-	sort.SliceStable(groups, func(i, j int) bool {
-		return colorKey(groups[i].root) < colorKey(groups[j].root)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return colorKey(ordered[i].root) < colorKey(ordered[j].root)
 	})
-	order := make([]string, len(groups))
-	for i, g := range groups {
-		order[i] = g.root
+	out := make([]string, 0, len(items))
+	for _, g := range ordered {
+		out = append(out, g.root)
+		out = append(out, g.children...)
 	}
-	a.repoOrder = order
-	a.queueSession()
+	return out
 }

@@ -760,8 +760,7 @@ func (a *app) discardModal(c *ui.Context) {
 			a.showDiscard = false
 			a.discard.open = false
 		}
-		confirmBtn := ui.Button(c.Key("discard-confirm"), tr("确定丢弃")).Padding(2, 12)
-		if confirmBtn.Clicked() {
+		if dangerButton(c, "discard-confirm", tr("确定丢弃")).Clicked() {
 			a.runDiscardWorktreeFile(tab, f)
 		}
 	})

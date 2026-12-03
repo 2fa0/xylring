@@ -89,6 +89,7 @@ type app struct {
 	repoOrder         []string
 	repoColors        map[string]string
 	repoColorFilter   string
+	repoGroupByColor  bool
 	repoSplit         float32
 	sidebarHidden     bool
 	showHome          bool
@@ -194,6 +195,7 @@ func newApp() *app {
 	}
 	a.repoAutoFetch = session.RepoAutoFetch
 	a.repoColors = session.RepoColors
+	a.repoGroupByColor = session.RepoGroupByColor
 	a.gitExecutable = setGitExecutablePath(a.gitExecutable)
 	a.gitPathDraft = a.gitExecutable
 	for path, value := range a.repoAutoFetch {

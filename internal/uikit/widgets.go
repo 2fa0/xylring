@@ -205,12 +205,13 @@ func DangerButton(c *ui.Context, key, label string) ui.Element {
 		Radius(t.Radius).
 		Cursor(ui.CursorPointer).
 		Transition(ColorMotion())
-	bg := t.Danger
+	// 使用不透明三阶红底，确保白字在浅色与深色主题的默认/悬停/按下态均达到 WCAG AA (≥4.5:1) 对比度。
+	bg := ui.Hex("#DC2626")
 	switch {
 	case b.Pressed():
-		bg = t.Danger.Alpha(0.82)
+		bg = ui.Hex("#991B1B")
 	case b.Hovered():
-		bg = t.Danger.Alpha(0.9)
+		bg = ui.Hex("#B91C1C")
 	}
 	b.Background(bg).Border(1, bg).TextColor(t.AccentText)
 	b.Children(func() {
@@ -222,7 +223,7 @@ func DangerButton(c *ui.Context, key, label string) ui.Element {
 // CopyTextButton confirms a labelled copy in place, as CopyIconButton does for
 // an icon, so the result stays with the button rather than a toast elsewhere.
 func CopyTextButton(c *ui.Context, key, name, content string) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Shrink(0)
+	b := ui.Button(c.Key(key), "").Shrink(0)
 	if b.Clicked() {
 		c.Services().WriteClipboard(content)
 		b.Jump("copied", 1)
@@ -234,7 +235,7 @@ func CopyTextButton(c *ui.Context, key, name, content string) ui.Element {
 	}
 	b.Label(i18n.Tr(label))
 	b.Children(func() {
-		ui.Text(c, i18n.Tr(label))
+		ui.Text(c, i18n.Tr(label)).SingleLine()
 	})
 	return b
 }

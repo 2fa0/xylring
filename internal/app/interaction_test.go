@@ -434,7 +434,7 @@ func TestSidebarRepoColorTagsAndFilter(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	// 2. Color filter bar & sort by color
+	// 2. Color filter bar (including untagged) & group by color toggle
 	a.setRepoColor(dir1, "blue")
 	a.setRepoColor(dir2, "red")
 	tt.Frame()
@@ -442,15 +442,26 @@ func TestSidebarRepoColorTagsAndFilter(t *testing.T) {
 	if !tt.HasText("全部") {
 		t.Fatalf("expected color filter bar with 全部, texts=%v", tt.Texts())
 	}
-	if err := tt.Click("红色"); err != nil {
-		t.Fatalf("Click(红色) filter failed: %v", err)
+	if err := tt.Click("玫瑰粉"); err != nil {
+		t.Fatalf("Click(玫瑰粉) filter failed: %v", err)
 	}
 	tt.Frame()
 	if a.repoColorFilter != "red" {
 		t.Fatalf("expected repoColorFilter=red, got %q", a.repoColorFilter)
 	}
 	if tt.HasText("repo-one") || !tt.HasText("repo-two") || tt.HasText("repo-three") {
-		t.Fatalf("expected only red repo-two visible when filtered, texts=%v", tt.Texts())
+		t.Fatalf("expected only rose repo-two visible when filtered, texts=%v", tt.Texts())
+	}
+
+	if err := tt.Click("无标签"); err != nil {
+		t.Fatalf("Click(无标签) filter failed: %v", err)
+	}
+	tt.Frame()
+	if a.repoColorFilter != repoColorFilterUntagged {
+		t.Fatalf("expected repoColorFilter=%q, got %q", repoColorFilterUntagged, a.repoColorFilter)
+	}
+	if tt.HasText("repo-one") || tt.HasText("repo-two") || !tt.HasText("repo-three") {
+		t.Fatalf("expected only untagged repo-three visible when filtered, texts=%v", tt.Texts())
 	}
 
 	if err := tt.Click("全部"); err != nil {
@@ -461,13 +472,32 @@ func TestSidebarRepoColorTagsAndFilter(t *testing.T) {
 		t.Fatalf("expected all repos visible after clearing filter, texts=%v", tt.Texts())
 	}
 
-	if err := tt.Click("按标签颜色排序"); err != nil {
-		t.Fatalf("Click(按标签颜色排序) failed: %v", err)
+	origOrder := slices.Clone(a.repoOrder)
+	if err := tt.Click("按颜色分组"); err != nil {
+		t.Fatalf("Click(按颜色分组) failed: %v", err)
 	}
 	tt.Frame()
-	wantOrder := []string{dir2, dir1, dir3}
-	if len(a.repoOrder) != len(wantOrder) || a.repoOrder[0] != wantOrder[0] || a.repoOrder[1] != wantOrder[1] || a.repoOrder[2] != wantOrder[2] {
-		t.Fatalf("expected repoOrder %v, got %v", wantOrder, a.repoOrder)
+	if !a.repoGroupByColor {
+		t.Fatal("expected repoGroupByColor=true after toggle")
+	}
+	wantGrouped := []string{dir2, dir1, dir3}
+	if got := a.visibleRepoItems(); !slices.Equal(got, wantGrouped) {
+		t.Fatalf("expected grouped visibleRepoItems %v, got %v", wantGrouped, got)
+	}
+	if !slices.Equal(a.repoOrder, origOrder) {
+		t.Fatalf("expected grouping not to overwrite repoOrder %v, got %v", origOrder, a.repoOrder)
+	}
+
+	if err := tt.Click("按颜色分组"); err != nil {
+		t.Fatalf("Click(按颜色分组) off failed: %v", err)
+	}
+	tt.Frame()
+	if a.repoGroupByColor {
+		t.Fatal("expected repoGroupByColor=false after second toggle")
+	}
+	wantRestored := []string{dir1, dir2, dir3}
+	if got := a.visibleRepoItems(); !slices.Equal(got, wantRestored) {
+		t.Fatalf("expected original order restored %v, got %v", wantRestored, got)
 	}
 }
 
@@ -543,10 +573,12 @@ func TestNestedRepoColorGroupFilterAndSort(t *testing.T) {
 		dispatch: func(fn func()) {},
 	}
 
-	// usedRepoColors only considers top-level group roots
-	used := a.usedRepoColors(a.repoItems())
-	if len(used) != 2 || used[0].id != "red" || used[1].id != "blue" {
-		t.Fatalf("expected used colors [red, blue], got %+v", used)
+	// repoColorStats only considers top-level group roots
+	items := a.repoItems()
+	topLevel, _, _ := a.sidebarWorktreeOwnership(items)
+	used, hasUntagged := a.repoColorStats(items, topLevel, buildRepoGroups(items))
+	if len(used) != 2 || used[0].id != "red" || used[1].id != "blue" || hasUntagged {
+		t.Fatalf("expected used colors [red, blue] without untagged, got %+v untagged=%v", used, hasUntagged)
 	}
 
 	tt := ui.NewTester(a.view, 1200, 760)
@@ -581,14 +613,156 @@ func TestNestedRepoColorGroupFilterAndSort(t *testing.T) {
 		t.Fatalf("expected xylring visible after clearing filter, texts=%v", tt.Texts())
 	}
 
-	// Sorting by color orders group roots only (red before blue) and keeps children attached
-	a.sortReposByColor()
-	wantOrder := []string{other, waf}
-	if !slices.Equal(a.repoOrder, wantOrder) {
-		t.Fatalf("expected repoOrder %v, got %v", wantOrder, a.repoOrder)
-	}
+	// Grouping by color orders group roots only (rose before blue) and keeps children attached without mutating repoOrder
+	a.repoGroupByColor = true
 	wantItems := []string{other, waf, child1, child2}
-	if got := a.repoItems(); !slices.Equal(got, wantItems) {
-		t.Fatalf("expected repoItems %v, got %v", wantItems, got)
+	if got := a.visibleRepoItems(); !slices.Equal(got, wantItems) {
+		t.Fatalf("expected grouped visibleRepoItems %v, got %v", wantItems, got)
+	}
+	if len(a.repoOrder) != 0 {
+		t.Fatalf("expected repoOrder untouched, got %v", a.repoOrder)
+	}
+}
+
+func TestRepoColorGroupEdgeCasesAndPersistence(t *testing.T) {
+	base := t.TempDir()
+	var dirs []string
+	var tabs []*repoTab
+	colors := make(map[string]string)
+	for i, tag := range repoColorTags {
+		d := filepath.Join(base, "repo-"+tag.id)
+		_ = os.MkdirAll(d, 0o755)
+		tab := newTab(i+1, d)
+		tab.loaded = true
+		tab.title = filepath.Base(d)
+		tab.branch = "main"
+		dirs = append(dirs, d)
+		tabs = append(tabs, tab)
+		colors[d] = tag.id
+	}
+	untagged := filepath.Join(base, "repo-untagged")
+	_ = os.MkdirAll(untagged, 0o755)
+	untaggedTab := newTab(99, untagged)
+	untaggedTab.loaded = true
+	untaggedTab.title = "repo-untagged"
+	untaggedTab.branch = "main"
+	dirs = append(dirs, untagged)
+	tabs = append(tabs, untaggedTab)
+
+	a := &app{
+		tabs:       tabs,
+		active:     0,
+		repoOrder:  slices.Clone(dirs),
+		repoColors: colors,
+		repoSplit:  208,
+		dispatch:   func(fn func()) {},
+	}
+	tt := ui.NewTester(a.view, 1000, 720)
+	defer retireTester(tt)
+	tt.Frame()
+
+	// 1. Narrow sidebar (208px) with all 7 colors + untagged must keep group toggle clickable
+	//    and expose toggle accessibility role/checked state.
+	if err := tt.Click("按颜色分组"); err != nil {
+		t.Fatalf("Click(按颜色分组) in 208px sidebar failed: %v", err)
+	}
+	tt.Frame()
+	if !a.repoGroupByColor {
+		t.Fatal("expected repoGroupByColor=true in narrow sidebar")
+	}
+	if a.repoListState.Reorder != nil {
+		t.Fatal("expected Reorder disabled while grouped")
+	}
+	if node, ok := tt.AccessByRole(ui.RoleToggleButton, "按颜色分组"); !ok || !node.Checked {
+		t.Fatalf("expected RoleToggleButton checked for 按颜色分组, ok=%v node=%+v", ok, node)
+	}
+	repoRows := 0
+	for _, node := range tt.AccessAll() {
+		if node.Role == ui.RoleListItem && node.Bounds.X < a.repoSplit {
+			if node.Name == "" {
+				t.Fatal("color group spacing appeared as an unnamed sidebar item")
+			}
+			repoRows++
+		}
+	}
+	if repoRows != len(dirs) {
+		t.Fatalf("expected %d accessible sidebar rows, got %d", len(dirs), repoRows)
+	}
+	firstRepo, hasFirst := tt.Find("repo-red")
+	secondRepo, hasSecond := tt.Find("repo-orange")
+	if !hasFirst || !hasSecond {
+		t.Fatal("expected rose and orange repositories in the sidebar")
+	}
+	tt.ClickAt(secondRepo.X+4, (firstRepo.Y+firstRepo.H/2+secondRepo.Y+secondRepo.H/2)/2)
+	if a.active != 0 {
+		t.Fatal("clicking the gap between color groups switched the active repository")
+	}
+	if err := tt.Click("无标签"); err != nil {
+		t.Fatalf("Click(无标签) failed: %v", err)
+	}
+	tt.Frame()
+	if node, ok := tt.AccessByRole(ui.RoleToggleButton, "无标签"); !ok || !node.Checked {
+		t.Fatalf("expected RoleToggleButton checked for 无标签, ok=%v node=%+v", ok, node)
+	}
+	if err := tt.Click("全部"); err != nil {
+		t.Fatalf("Click(全部) failed: %v", err)
+	}
+	tt.Frame()
+
+	// 1b. A shorter window puts the end of the grouped list below the viewport.
+	tt.SetSize(1000, 300)
+	a.repoListState.ScrollTo(0, ui.Start)
+	tt.Frame()
+	before, _ := a.repoListState.Visible()
+	a.repoListState.ScrollToEnd()
+	tt.Frame()
+	first, last := a.repoListState.Visible()
+	if first <= before || last < first || last >= len(dirs) {
+		t.Fatalf("expected the first visible row to advance from %d, got [%d, %d]", before, first, last)
+	}
+	wantVisible := dirs[first : last+1]
+	if gotVisible := a.visibleRepoPaths(); !slices.Equal(gotVisible, wantVisible) {
+		t.Fatalf("visibleRepoPaths mismatch after scrolling grouped list: got %v, want %v", gotVisible, wantVisible)
+	}
+
+	// 2. Removing the last color tag restores drag reorder while keeping user's grouping preference.
+	for _, d := range dirs {
+		a.setRepoColor(d, "")
+	}
+	tt.Frame()
+	if !a.repoGroupByColor {
+		t.Fatal("expected repoGroupByColor preference preserved after clearing tags")
+	}
+	if a.repoListState.Reorder == nil {
+		t.Fatal("expected Reorder re-enabled when no color tags remain")
+	}
+
+	// 3. Session persistence round-trip preserves RepoGroupByColor and manual RepoOrder
+	//    using isolated userConfigDir (safe across macOS/Linux/Windows).
+	configDir := t.TempDir()
+	oldConfigDir := userConfigDir
+	userConfigDir = func() (string, error) { return configDir, nil }
+	defer func() { userConfigDir = oldConfigDir }()
+	a.setRepoColor(dirs[1], "red")
+	a.setRepoColor(dirs[0], "blue")
+	a.persist = true
+	a.sessionReady = true
+	a.sessionLoaded = true
+	a.queueSession()
+	a.flushSessionOnClose()
+	if a.sessionDone != nil {
+		<-a.sessionDone
+	}
+
+	loaded := loadSession()
+	if !loaded.RepoGroupByColor {
+		t.Fatal("expected RepoGroupByColor=true in saved session")
+	}
+	if !slices.Equal(loaded.RepoOrder, dirs) {
+		t.Fatalf("expected saved RepoOrder %v, got %v", dirs, loaded.RepoOrder)
+	}
+	restored := newApp()
+	if !restored.repoGroupByColor {
+		t.Fatal("expected restored app to keep repoGroupByColor=true")
 	}
 }

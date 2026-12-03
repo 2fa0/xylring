@@ -169,12 +169,12 @@ func (a *app) ensureRepoSummary(path string) {
 
 // Only visible rows need periodic status.
 func (a *app) visibleRepoPaths() []string {
-	rows := a.sidebarRows(a.visibleRepoItems())
+	rows := a.sidebarRenderedRows()
 	first, last := a.repoListState.Visible()
 	if first < 0 || last < first {
 		first, last = 0, min(32, len(rows))-1
 	}
-	// 列表里还有工作树子行，行号不等于仓库下标，按行取路径。
+	// 列表里还有工作树子行，按实际渲染行号取路径。
 	paths := make([]string, 0, last-first+1)
 	for _, row := range rows[min(first, len(rows)):min(last+1, len(rows))] {
 		paths = append(paths, row.path)

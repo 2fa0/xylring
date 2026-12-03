@@ -540,13 +540,21 @@ func (a *app) commitWriteModal(c *ui.Context) {
 			a.showWrite = false
 		}
 		label := "创建"
+		destructive := false
 		switch d.kind {
 		case writeMessage, writeRenameBranch:
 			label = "保存"
 		case writeDeleteBranch, writeDeleteTag:
 			label = "删除"
+			destructive = true
 		}
-		if ui.PrimaryButton(c.Key("write-apply"), tr(label)).Disabled(disabled).Clicked() {
+		var applyBtn ui.Element
+		if destructive {
+			applyBtn = dangerButton(c, "write-apply", tr(label)).Disabled(disabled)
+		} else {
+			applyBtn = ui.PrimaryButton(c.Key("write-apply"), tr(label)).Disabled(disabled)
+		}
+		if applyBtn.Clicked() {
 			a.runCommitWrite()
 		}
 	})

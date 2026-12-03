@@ -240,9 +240,10 @@ func TestAttachedWorktreeDoesNotParticipateInTopLevelColorFiltering(t *testing.T
 	}
 
 	items := a.repoItems()
-	used := a.usedRepoColors(items)
+	topLevel, _, _ := a.sidebarWorktreeOwnership(items)
+	used, _ := a.repoColorStats(items, topLevel, buildRepoGroups(items))
 	if len(used) != 1 || used[0].id != "blue" {
-		t.Fatalf("attached worktree color should not appear in usedRepoColors: got %+v", used)
+		t.Fatalf("attached worktree color should not appear in repoColorStats: got %+v", used)
 	}
 
 	// Filtering by the attached worktree's stale color must not hide main or promote wtPath.

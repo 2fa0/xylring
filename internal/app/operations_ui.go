@@ -360,7 +360,13 @@ func (a *app) operationModal(c *ui.Context) {
 			if d.busy {
 				label = "正在处理…"
 			}
-			if ui.PrimaryButton(c.Key("op-run"), tr(label)).Disabled(d.busy || !d.ready || (needConfirm && !d.confirmed)).Clicked() {
+			var runBtn ui.Element
+			if needConfirm {
+				runBtn = dangerButton(c, "op-run", tr(label))
+			} else {
+				runBtn = ui.PrimaryButton(c.Key("op-run"), tr(label))
+			}
+			if runBtn.Disabled(d.busy || !d.ready || (needConfirm && !d.confirmed)).Clicked() {
 				a.runOperation()
 			}
 		}
@@ -509,7 +515,7 @@ func (a *app) stashHub(c *ui.Context, d *repoOperation) {
 		if ui.Button(c.Key("op-stash-pop"), tr("弹出")).Disabled(d.busy || !d.ready).Clicked() {
 			a.runHubAction("弹出 Stash", true)
 		}
-		if ui.Button(c.Key("op-stash-drop"), tr("删除")).Disabled(d.busy || !d.ready).Clicked() {
+		if dangerButton(c, "op-stash-drop", tr("删除")).Disabled(d.busy || !d.ready).Clicked() {
 			a.runHubAction("删除 Stash", true)
 		}
 	})
@@ -527,7 +533,7 @@ func (a *app) remoteHub(c *ui.Context, d *repoOperation) {
 			if ui.Button(c.Key("op-remote-save"), tr("保存地址")).Disabled(d.busy || !d.ready || d.remote == "").Clicked() {
 				a.runHubAction("修改远程地址", false)
 			}
-			if ui.Button(c.Key("op-remote-delete"), tr("删除远程")).Disabled(d.busy || !d.ready || d.remote == "").Clicked() {
+			if dangerButton(c, "op-remote-delete", tr("删除远程")).Disabled(d.busy || !d.ready || d.remote == "").Clicked() {
 				a.runHubAction("删除远程", true)
 			}
 		})
