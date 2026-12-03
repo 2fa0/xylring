@@ -14,6 +14,8 @@ type fileViewPillMatch struct{ key string }
 
 type diffLayoutPillMatch struct{}
 
+type mergeParentPillMatch struct{ tabID int }
+
 func inspectFilesMotion(inDiff bool) ui.ElementTransition {
 	if inDiff {
 		return ui.ElementTransition{
@@ -137,6 +139,7 @@ func (a *app) inspectFilesPane(c *ui.Context, t *repoTab) {
 				a.fileListHeader(c, t)
 				if !t.worktree {
 					a.commitSummaryCard(c, t)
+					a.mergeParentBar(c, t)
 				}
 			})
 		a.fileFilterBar(c, t)
@@ -191,6 +194,9 @@ func filesEmptyHint(t *repoTab) string {
 	case t.comparison != nil:
 		return tr("这两个版本没有文件差异")
 	default:
+		if idx := t.indexOf(t.inspecting); idx >= 0 && len(t.commits[idx].parents) > 1 {
+			return tr("这两个版本没有文件差异")
+		}
 		return tr("这条提交没有改动任何文件")
 	}
 }
@@ -285,25 +291,6 @@ func (a *app) commitSummaryCard(c *ui.Context, t *repoTab) {
 			if btn.Clicked() {
 				a.toggleDetails(t)
 			}
-			if len(item.parents) > 1 {
-				for pi := range item.parents {
-					pIdx := pi
-					label := fmt.Sprintf(tr("父提交 %d"), pi+1)
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("parent-%d", pi))).Padding(1, 6).Radius(theme.Radius).Cursor(ui.CursorPointer).
-						Tooltip(tr("对比父提交 ") + shortHash(item.parents[pi])).Transition(colorMotion())
-					if t.inspectParent == pi {
-						btn.Background(theme.Accent.Alpha(0.16)).TextColor(theme.Accent).Border(1, theme.Accent.Alpha(0.4))
-					} else {
-						btn.Background(theme.Surface).TextColor(theme.TextMuted).Border(1, theme.Border)
-					}
-					btn.Children(func() {
-						ui.Text(c, tr(label)).FontSize(11).SingleLine()
-					})
-					if btn.Clicked() && t.inspectParent != pIdx {
-						a.startCommitDiff(t, item, pIdx)
-					}
-				}
-			}
 			if tasks := a.boardTasksForCommit(t.path, hashHex(item.hash)); len(tasks) > 0 {
 				limit := min(len(tasks), 2)
 				for _, bt := range tasks[:limit] {
@@ -342,6 +329,89 @@ func (a *app) commitSummaryCard(c *ui.Context, t *repoTab) {
 			}
 		}
 	})
+}
+
+func (a *app) mergeParentBar(c *ui.Context, t *repoTab) {
+	if t.inspecting == zeroHash || t.comparison != nil || t.worktree {
+		return
+	}
+	idx := t.indexOf(t.inspecting)
+	if idx < 0 || len(t.commits[idx].parents) <= 1 {
+		return
+	}
+	item := &t.commits[idx]
+	theme := c.Theme()
+	selected := t.inspectParent
+	if selected < 0 || selected >= len(item.parents) {
+		selected = 0
+	}
+	trackBg := ui.RGBA(15, 23, 42, 0.045)
+	pillActiveBg := ui.Hex("#FFFFFF")
+	if theme.Dark {
+		trackBg = ui.RGBA(255, 255, 255, 0.05)
+		pillActiveBg = ui.Hex("#232630")
+	}
+	ui.Row(c.Key(fmt.Sprintf("merge-parent-bar-%d", t.id))).FillWidth().Padding(2, 8, 6, 8).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
+		ui.Text(c, tr("对比")).FontSize(11.5).TextColor(theme.TextMuted).Shrink(0)
+		seg := ui.SegmentedBase(c.Key(fmt.Sprintf("merge-parent-seg-%d-%x", t.id, item.hash)), &selected, len(item.parents))
+		seg.Track.Height(24).Shrink(0).AlignItems(ui.Stretch).Padding(2).Gap(2).Radius(8).
+			Background(trackBg).Border(1, theme.Border.Alpha(0.55)).Label(tr("对比父提交"))
+		seg.Track.Children(func() {
+			for pi, parent := range item.parents {
+				active := pi == selected
+				label := t.refLabel(parent)
+				s := seg.Segment(pi).Label(label).Tooltip(mergeParentTooltip(t, parent)).
+					Padding(0, 8).Radius(6).Center().MaxWidth(150).
+					Cursor(ui.CursorPointer).Transition(colorMotion())
+				if !active && s.Hovered() {
+					s.Background(theme.SurfaceHover.Alpha(0.7))
+				}
+				s.Children(func() {
+					if active {
+						pill := ui.Box(c.Key(fmt.Sprintf("merge-parent-pill-%d", t.id))).Absolute().Fill().
+							Radius(6).Background(pillActiveBg).
+							Border(1, theme.Border.Alpha(0.55)).
+							IgnoreInput(true).ZIndex(0).
+							Transition(ui.ElementTransition{
+								Animation: &uiSpring,
+								Match:     mergeParentPillMatch{tabID: t.id},
+							})
+						if theme.Dark {
+							pill.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.08))
+						} else {
+							pill.Shadow(0, 1, 2, 0, ui.RGBA(15, 23, 42, 0.08))
+						}
+					}
+					fg := theme.TextMuted
+					weight := 500
+					if active {
+						fg = theme.Text
+						weight = 600
+					}
+					ui.Text(c, label).Font("monospace").FontSize(11.5).FontFeatures("tnum").FontWeight(weight).TextColor(fg).SingleLine().ZIndex(1)
+				})
+			}
+		})
+		if seg.Track.Changed() {
+			a.switchInspectParent(t, item, selected)
+		}
+		ui.Text(c, "→").FontSize(11.5).TextColor(theme.TextMuted).Shrink(0)
+		ui.Text(c, shortHash(item.hash)).Font("monospace").FontSize(11.5).FontFeatures("tnum").TextColor(theme.TextMuted).SingleLine().Shrink(0)
+	})
+}
+
+func mergeParentTooltip(t *repoTab, parent [20]byte) string {
+	label := t.refLabel(parent)
+	short := shortHash(parent)
+	target := short
+	if label != short {
+		target = label + " (" + short + ")"
+	}
+	tip := fmt.Sprintf(tr("对比 %s"), target)
+	if pIdx := t.indexOf(parent); pIdx >= 0 && t.commits[pIdx].subject != "" {
+		tip += " · " + t.commits[pIdx].subject
+	}
+	return tip
 }
 
 func (a *app) fileListHeader(c *ui.Context, t *repoTab) {

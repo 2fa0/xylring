@@ -586,3 +586,97 @@ func TestComparisonBannerAndStability(t *testing.T) {
 		t.Fatal("按 Esc 后仍处于比较模式")
 	}
 }
+
+func TestMergeCommitParentSwitch(t *testing.T) {
+	dir, git := initTestRepo(t)
+	os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o600)
+	git("add", ".")
+	git("commit", "-m", "base")
+
+	git("checkout", "-b", "feature")
+	os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("from feature\n"), 0o600)
+	git("add", ".")
+	git("commit", "-m", "feature commit")
+
+	git("checkout", "main")
+	os.WriteFile(filepath.Join(dir, "main.txt"), []byte("from main\n"), 0o600)
+	git("add", ".")
+	git("commit", "-m", "main commit")
+
+	git("merge", "--no-ff", "feature", "-m", "merge feature")
+
+	tab := newTab(1, dir)
+	updates := make(chan func(), 64)
+	a := &app{tabs: []*repoTab{tab}, dispatch: func(fn func()) { updates <- fn }}
+	defer tab.cancel()
+	a.reload(tab)
+	waitUpdates(t, updates, func() bool { return !tab.loading })
+	a.selectCommit(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+
+	mergeIdx := tab.indexOf(tab.inspecting)
+	if mergeIdx < 0 || len(tab.commits[mergeIdx].parents) != 2 {
+		t.Fatalf("expected merge commit with 2 parents, idx=%d", mergeIdx)
+	}
+	mergeItem := &tab.commits[mergeIdx]
+	p1, p2 := mergeItem.parents[0], mergeItem.parents[1]
+	label1 := tab.refLabel(p1)
+	label2 := tab.refLabel(p2)
+	if label2 != "feature" {
+		t.Fatalf("expected parent 2 label to be feature, got %q", label2)
+	}
+
+	tt := ui.NewTester(a.view, 1200, 720)
+	tt.Frame()
+
+	for _, want := range []string{"对比", label1, label2, "→", shortHash(mergeItem.hash)} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in merge parent bar, texts=%q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("父提交 1") {
+		t.Fatalf("old parent label should not be rendered: %q", tt.Texts())
+	}
+	if tab.inspectParent != 0 || tab.diffFrom != p1 {
+		t.Fatalf("initial inspectParent=%d diffFrom=%x want 0/%x", tab.inspectParent, tab.diffFrom, p1)
+	}
+	if len(tab.compareFiles) != 1 || tab.compareFiles[0].path != "feature.txt" {
+		t.Fatalf("initial files relative to parent 1=%+v", tab.compareFiles)
+	}
+
+	// Open diff for feature.txt and switch to parent 2.
+	a.openInspectFile(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
+	tt.Frame()
+
+	seg2, ok := tt.AccessByRole(ui.RoleRadio, label2)
+	if !ok {
+		t.Fatalf("missing radio segment for %q", label2)
+	}
+	tt.ClickAt(seg2.Bounds.X+seg2.Bounds.W/2, seg2.Bounds.Y+seg2.Bounds.H/2)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	tt.Frame()
+
+	if tab.inspectParent != 1 || tab.diffFrom != p2 {
+		t.Fatalf("after clicking parent 2: inspectParent=%d diffFrom=%x want 1/%x", tab.inspectParent, tab.diffFrom, p2)
+	}
+	if len(tab.compareFiles) != 1 || tab.compareFiles[0].path != "main.txt" {
+		t.Fatalf("files relative to parent 2=%+v", tab.compareFiles)
+	}
+
+	// Switch back to parent 1.
+	seg1, ok := tt.AccessByRole(ui.RoleRadio, label1)
+	if !ok {
+		t.Fatalf("missing radio segment for %q", label1)
+	}
+	tt.ClickAt(seg1.Bounds.X+seg1.Bounds.W/2, seg1.Bounds.Y+seg1.Bounds.H/2)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	tt.Frame()
+
+	if tab.inspectParent != 0 || tab.diffFrom != p1 {
+		t.Fatalf("after switching back to parent 1: inspectParent=%d diffFrom=%x want 0/%x", tab.inspectParent, tab.diffFrom, p1)
+	}
+	if len(tab.compareFiles) != 1 || tab.compareFiles[0].path != "feature.txt" {
+		t.Fatalf("files after switching back to parent 1=%+v", tab.compareFiles)
+	}
+}

@@ -439,10 +439,24 @@ func (a *app) openInspectFile(t *repoTab, idx int) {
 	}
 }
 
+func (a *app) switchInspectParent(t *repoTab, item *commit, parentIdx int) {
+	if t == nil || item == nil || parentIdx < 0 || parentIdx >= len(item.parents) || parentIdx == t.inspectParent {
+		return
+	}
+	if t.diffOpen && t.restoreFile == "" {
+		t.restoreFile = t.currentFileRowKey()
+	}
+	a.startCommitDiff(t, item, parentIdx)
+}
+
 func (a *app) startCommitDiff(t *repoTab, item *commit, parentIdx int) {
 	if item == nil {
 		return
 	}
+	if parentIdx < 0 || parentIdx >= len(item.parents) {
+		parentIdx = 0
+	}
+	t.inspectParent = parentIdx
 	hash := item.hash
 	file := item.file
 	parents := append([][20]byte(nil), item.parents...)
