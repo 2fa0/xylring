@@ -679,4 +679,75 @@ func TestMergeCommitParentSwitch(t *testing.T) {
 	if len(tab.compareFiles) != 1 || tab.compareFiles[0].path != "feature.txt" {
 		t.Fatalf("files after switching back to parent 1=%+v", tab.compareFiles)
 	}
+
+	mergeHash := mergeItem.hash
+	a.openFileHistoryAt(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.loading })
+	historyIdx := tab.indexOf(mergeHash)
+	if tab.query.filePath != "feature.txt" || historyIdx < 0 {
+		t.Fatalf("expected merge in the history of feature.txt, got %q at %d", tab.query.filePath, historyIdx)
+	}
+	a.selectCommit(tab, historyIdx)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	historyItem := &tab.commits[historyIdx]
+	if files := tab.compareFiles; len(files) != 1 || files[0].path != "feature.txt" || files[0].status != "A" {
+		t.Fatalf("file history relative to parent 1 = %+v", files)
+	}
+	a.switchInspectParent(tab, historyItem, 1)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	if tab.diffFrom != p2 || tab.compareErr != "" || len(tab.compareFiles) != 0 {
+		t.Fatalf("parent 2 already contains feature.txt: from=%x files=%+v error=%q", tab.diffFrom, tab.compareFiles, tab.compareErr)
+	}
+	a.switchInspectParent(tab, historyItem, 0)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	if files := tab.compareFiles; tab.diffFrom != p1 || len(files) != 1 || files[0].path != "feature.txt" || files[0].status != "A" {
+		t.Fatalf("file history after switching back to parent 1: from=%x files=%+v", tab.diffFrom, files)
+	}
+}
+
+func TestMergeParentBarWrapsInNarrowInspector(t *testing.T) {
+	dir, git := initTestRepo(t)
+	git("commit", "--allow-empty", "-m", "base")
+	labels := []string{"branch/long-parent-name-alpha", "branch/long-parent-name-beta", "branch/long-parent-name-gamma"}
+	for i, label := range labels {
+		git("checkout", "-b", label, "main")
+		name := fmt.Sprintf("file-%d.txt", i)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(label+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", name)
+		git("commit", "-m", name)
+	}
+	git("checkout", "-b", "integration", labels[0])
+	git("merge", "--no-ff", "-m", "merge branches", labels[1], labels[2])
+
+	tab := newTab(1, dir)
+	updates := make(chan func(), 64)
+	a := &app{tabs: []*repoTab{tab}, dispatch: func(fn func()) { updates <- fn }}
+	defer tab.cancel()
+	a.reload(tab)
+	waitUpdates(t, updates, func() bool { return !tab.loading })
+	a.selectCommit(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+
+	const inspectorWidth = 240
+	tt := ui.NewTester(func(c *ui.Context) { a.mergeParentBar(c, tab) }, inspectorWidth, 160)
+	tt.Frame()
+	for i, label := range labels {
+		option, ok := tt.AccessByRole(ui.RoleRadio, label)
+		bounds := option.Bounds
+		if !ok || bounds.W <= 0 || bounds.H <= 0 || bounds.X < 0 || bounds.X+bounds.W > inspectorWidth {
+			t.Fatalf("parent %q is outside the inspector: %+v", label, bounds)
+		}
+		tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+		waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+		if tab.inspectParent != i || tab.compareErr != "" {
+			t.Fatalf("clicked %q: selected parent %d, error %q", label, tab.inspectParent, tab.compareErr)
+		}
+	}
+	tt.Key(0, ui.KeyLeft)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	if tab.inspectParent != 1 {
+		t.Fatalf("left arrow selected parent %d, want 1", tab.inspectParent)
+	}
 }

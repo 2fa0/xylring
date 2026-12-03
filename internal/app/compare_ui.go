@@ -354,14 +354,14 @@ func (a *app) mergeParentBar(c *ui.Context, t *repoTab) {
 	ui.Row(c.Key(fmt.Sprintf("merge-parent-bar-%d", t.id))).FillWidth().Padding(2, 8, 6, 8).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 		ui.Text(c, tr("对比")).FontSize(11.5).TextColor(theme.TextMuted).Shrink(0)
 		seg := ui.SegmentedBase(c.Key(fmt.Sprintf("merge-parent-seg-%d-%x", t.id, item.hash)), &selected, len(item.parents))
-		seg.Track.Height(24).Shrink(0).AlignItems(ui.Stretch).Padding(2).Gap(2).Radius(8).
+		seg.Track.MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Padding(2).Gap(2).Radius(8).
 			Background(trackBg).Border(1, theme.Border.Alpha(0.55)).Label(tr("对比父提交"))
 		seg.Track.Children(func() {
 			for pi, parent := range item.parents {
 				active := pi == selected
 				label := t.refLabel(parent)
 				s := seg.Segment(pi).Label(label).Tooltip(mergeParentTooltip(t, parent)).
-					Padding(0, 8).Radius(6).Center().MaxWidth(150).
+					Height(20).Padding(0, 8).Radius(6).Center().MaxWidth(150).
 					Cursor(ui.CursorPointer).Transition(colorMotion())
 				if !active && s.Hovered() {
 					s.Background(theme.SurfaceHover.Alpha(0.7))

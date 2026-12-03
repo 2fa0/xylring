@@ -461,19 +461,26 @@ func (a *app) startCommitDiff(t *repoTab, item *commit, parentIdx int) {
 	file := item.file
 	parents := append([][20]byte(nil), item.parents...)
 	var from [20]byte
-	if parentIdx >= 0 && parentIdx < len(parents) {
+	if len(parents) > 0 {
 		from = parents[parentIdx]
-	} else if len(parents) > 0 {
-		from = parents[0]
 	}
 	a.startDiff(t, from, hash, func(ctx context.Context, path string) ([]fileChange, error) {
-		if file != nil {
-			return []fileChange{*file}, nil
+		if parentIdx == 0 {
+			if file != nil {
+				return []fileChange{*file}, nil
+			}
+			return commitFiles(ctx, path, hash, parents)
 		}
-		if parentIdx > 0 && parentIdx < len(parents) {
-			return compareFiles(ctx, path, hashHex(parents[parentIdx]), hashHex(hash))
+		files, err := compareFiles(ctx, path, hashHex(from), hashHex(hash))
+		if err != nil || file == nil {
+			return files, err
 		}
-		return commitFiles(ctx, path, hash, parents)
+		for _, change := range files {
+			if change.path == file.path || (file.status == "D" && change.status == "R" && change.oldPath == file.path) {
+				return []fileChange{change}, nil
+			}
+		}
+		return nil, nil
 	})
 }
 
