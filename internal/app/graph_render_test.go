@@ -306,7 +306,7 @@ func TestFilteredHistoryKeepsGraphWithStubs(t *testing.T) {
 		{hash: hashN(3), parents: [][20]byte{hashN(11)}, subject: "fix-three", author: "A", when: 1700000000},
 	}
 	a := &app{tabs: []*repoTab{tab}}
-	a.applyHistory(tab, repoMeta{}, cs, 0, -1)
+	installHistoryForTest(a, tab, repoMeta{}, cs, -1)
 	tab.head = tab.commits[0].hash
 	if tab.graph.lanes() != 1 {
 		t.Fatalf("过滤历史占了 %d 条泳道", tab.graph.lanes())

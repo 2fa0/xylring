@@ -82,7 +82,7 @@ func TestSessionRestoresUnopenedSidebarRepos(t *testing.T) {
 			tab.cancel()
 		}
 	}()
-	restored.restoreSession()
+	restored.restoreSessionWithRepos(true)
 	deadline := time.After(5 * time.Second)
 	for !restored.sessionReady {
 		select {

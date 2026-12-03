@@ -15,7 +15,11 @@ func TestBuildFileTreeCompact(t *testing.T) {
 		{status: "D", path: "docs/readme.md"},
 		{status: "R", path: "scripts/new.py", oldPath: "scripts/old.py"},
 	}
-	tree := buildFileTree(files)
+	indices := make([]int, len(files))
+	for i := range files {
+		indices[i] = i
+	}
+	tree := buildFilteredFileTree(files, indices, true)
 	wantRoots := []string{"LICENSE", "cmd/xylring-main/", "docs/", "scripts/"}
 	if !reflect.DeepEqual(tree.roots, wantRoots) {
 		t.Fatalf("roots %q", tree.roots)

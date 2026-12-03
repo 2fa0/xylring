@@ -44,17 +44,15 @@ type (
 	gitUnavailableError = gitx.GitUnavailableError
 	gitProbe            = gitx.GitProbe
 	gitLaneKind         = gitx.GitLaneKind
-	gitCallStatus       = gitx.GitCallStatus
 	gitCallOutput       = gitx.GitCallOutput
 	gitCall             = gitx.GitCall
 )
 
 var (
-	skippedRepoDirs = gitx.SkippedRepoDirs
-	gitResolve      = &gitx.GitResolve
-	gitLanes        = &gitx.GitLanes
-	remoteLanes     = &gitx.RemoteLanes
-	gitLog          = gitx.GitLog
+	gitResolve  = &gitx.GitResolve
+	gitLanes    = &gitx.GitLanes
+	remoteLanes = &gitx.RemoteLanes
+	gitLog      = gitx.GitLog
 
 	skipRepoDir       = gitx.SkipRepoDir
 	gitEnv            = gitx.GitEnv
@@ -68,17 +66,13 @@ var (
 	gitPath              = gitx.GitPath
 	resolveGit           = gitx.ResolveGit
 	samePath             = gitx.SamePath
-	gitVersion           = gitx.GitVersion
 	firstLine            = gitx.FirstLine
 	gitBinaryEnv         = gitx.GitBinaryEnv
 	gitExecError         = gitx.GitExecError
 
-	gitLaneHeld              = gitx.GitLaneHeld
 	acquireWorktreeLanes     = gitx.AcquireWorktreeLanes
 	canonicalRepoDir         = gitx.CanonicalRepoDir
 	acquireGitLane           = gitx.AcquireGitLane
-	acquireRemoteLane        = gitx.AcquireRemoteLane
-	releaseGitLane           = gitx.ReleaseGitLane
 	gitCommandLane           = gitx.GitCommandLane
 	gitCommandWrites         = gitx.GitCommandWrites
 	gitCommandUsesRemoteSlot = gitx.GitCommandUsesRemoteSlot
@@ -93,7 +87,6 @@ var (
 	parseWSLUNCPath                  = gitx.ParseWSLUNCPath
 	formatWSLUNCPath                 = gitx.FormatWSLUNCPath
 	wslGitEnv                        = gitx.WSLGitEnv
-	wslPath                          = gitx.WSLPath
 	resolveRepoGitPath               = gitx.ResolveRepoGitPath
 	wslCommandArgs                   = gitx.WSLCommandArgs
 	wslCommand                       = gitx.WSLCommand

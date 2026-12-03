@@ -13,7 +13,6 @@ var (
 	colorMotion              = uikit.ColorMotion
 	paneMotion               = uikit.PaneMotion
 	fadeEnter                = uikit.FadeEnter
-	contentFade              = uikit.ContentFade
 	workspaceMainMotion      = uikit.WorkspaceMainMotion
 	commitGraphMotion        = uikit.CommitGraphMotion
 	configureWindowRendering = uikit.ConfigureWindowRendering
@@ -28,7 +27,6 @@ var (
 	styleActionIcon = uikit.StyleActionIcon
 	copyIconButton  = uikit.CopyIconButton
 	appModal        = uikit.AppModal
-	appModalSized   = uikit.AppModalSized
 	busyRow         = uikit.BusyRow
 	busyBlock       = uikit.BusyBlock
 	emptyHint       = uikit.EmptyHint
@@ -40,11 +38,10 @@ var (
 	displayPath     = uikit.DisplayPath
 	pathBreadcrumb  = uikit.PathBreadcrumb
 
-	iconButton           = uikit.IconButton
-	chromeIconButton     = uikit.ChromeIconButton
-	paneIconButton       = uikit.PaneIconButton
-	paneToggleIconButton = uikit.PaneToggleIconButton
-	closeIconButton      = uikit.CloseIconButton
+	iconButton       = uikit.IconButton
+	chromeIconButton = uikit.ChromeIconButton
+	paneIconButton   = uikit.PaneIconButton
+	closeIconButton  = uikit.CloseIconButton
 )
 
 type (
@@ -58,7 +55,6 @@ var (
 	iconHome         = uikit.IconHome
 	iconDownload     = uikit.IconDownload
 	iconUpload       = uikit.IconUpload
-	iconArrowDown    = uikit.IconArrowDown
 	iconScrollTop    = uikit.IconScrollTop
 	iconChevronDown  = uikit.IconChevronDown
 	iconGitCompare   = uikit.IconGitCompare
@@ -73,7 +69,6 @@ var (
 	iconOpenTab      = uikit.IconOpenTab
 	iconHistory      = uikit.IconHistory
 	iconPanelLeft    = uikit.IconPanelLeft
-	iconPanelBottom  = uikit.IconPanelBottom
 	iconMaximize     = uikit.IconMaximize
 	iconMinimize     = uikit.IconMinimize
 	iconAlertCircle  = uikit.IconAlertCircle
@@ -94,7 +89,6 @@ var (
 	iconArchive      = uikit.IconArchive
 	iconLink         = uikit.IconLink
 	iconMessage      = uikit.IconMessage
-	iconTag          = uikit.IconTag
 	iconBot          = uikit.IconBot
 	iconCircle       = uikit.IconCircle
 	iconCheckCircle2 = uikit.IconCheckCircle2

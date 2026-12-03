@@ -29,11 +29,6 @@ func FadeEnter() ui.ElementTransition {
 	}
 }
 
-func ContentFade() ui.ContentTransition {
-	a := ui.Animation{Duration: MotionColor, Ease: ui.EaseOut}
-	return ui.ContentTransition{Animation: &a}
-}
-
 func WorkspaceMainMotion() ui.ElementTransition {
 	t := PaneMotion()
 	t.Match = workspaceMainMatch{}

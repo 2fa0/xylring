@@ -145,13 +145,13 @@ func TestMissingRepositoryDoesNotUseParent(t *testing.T) {
 	if _, err := runGit(ctx, child, "status", "--porcelain"); err == nil {
 		t.Fatal("command fell back to parent repository")
 	}
-	if err := streamCommits(ctx, child, 0, 10, func(commit) error { return nil }); err == nil {
+	if err := streamAllCommits(ctx, child, 10, func(commit) error { return nil }); err == nil {
 		t.Fatal("history fell back to parent repository")
 	}
 	if _, err := loadMeta(ctx, child); !errors.Is(err, errRepoUnavailable) {
 		t.Fatalf("missing repository metadata: %v", err)
 	}
-	if s := queryRepoSummary(ctx, child); s.branch != "仓库不可用" || s.dirty {
+	if s := queryRepoSummaryWithWorktrees(ctx, child, true); s.branch != "仓库不可用" || s.dirty {
 		t.Fatalf("misleading summary: %+v", s)
 	}
 	// Initial directory discovery still supports selecting a repository subdirectory.

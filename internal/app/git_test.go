@@ -40,7 +40,7 @@ func TestEmptyAndDetachedHistory(t *testing.T) {
 	read := func() []commit {
 		t.Helper()
 		var commits []commit
-		err := streamCommits(context.Background(), dir, 0, pageFirst, func(c commit) error {
+		err := streamAllCommits(context.Background(), dir, pageFirst, func(c commit) error {
 			commits = append(commits, c)
 			return nil
 		})
@@ -159,7 +159,7 @@ func TestFindGitRepos(t *testing.T) {
 	initGitDir(t, nested)
 	initGitDir(t, junk)
 
-	got, err := findGitRepos(context.Background(), root)
+	got, _, err := scanGitRepos(context.Background(), root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestFindGitRepos(t *testing.T) {
 		}
 	}
 
-	got, err = findGitRepos(context.Background(), alpha)
+	got, _, err = scanGitRepos(context.Background(), alpha, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestFindGitRepos(t *testing.T) {
 }
 
 func TestFindGitReposNone(t *testing.T) {
-	_, err := findGitRepos(context.Background(), t.TempDir())
+	_, _, err := scanGitRepos(context.Background(), t.TempDir(), nil)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -500,7 +500,7 @@ func TestCommitFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var commits []commit
-	err = streamCommits(ctx, dir, 0, pageFirst, func(c commit) error {
+	err = streamAllCommits(ctx, dir, pageFirst, func(c commit) error {
 		commits = append(commits, c)
 		return nil
 	})

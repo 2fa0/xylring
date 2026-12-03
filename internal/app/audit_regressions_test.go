@@ -128,7 +128,7 @@ func TestSessionRestoresDraftProvenance(t *testing.T) {
 					tab.cancel()
 				}
 			})
-			restored.restoreSession()
+			restored.restoreSessionWithRepos(true)
 			nextDialogUpdate(t, updates)()
 			if len(restored.tabs) != 1 {
 				t.Fatal("draft repository not restored")

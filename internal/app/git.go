@@ -310,23 +310,6 @@ func isGitWorkTree(dir string) bool {
 	return info.IsDir() || info.Mode().IsRegular()
 }
 
-// findGitRepos 找出 dir 及其子目录里的 Git 工作区。
-// 目录本身不是仓库、下面也没有时，再按当前路径向上找一次。
-func findGitRepos(ctx context.Context, dir string) ([]string, error) {
-	roots, _, err := scanGitRepos(ctx, dir, nil)
-	return roots, err
-}
-
-// streamCommits 按日期顺序读取全部分支、远程和标签，外加当前 HEAD。
-// 已画出的图谱靠 skip 续页，不重排前面的泳道。
-func streamCommits(ctx context.Context, dir string, skip, n int, fn func(commit) error) error {
-	tips, err := historyTips(ctx, dir)
-	if err != nil {
-		return err
-	}
-	return streamHistory(ctx, dir, historyQuery{}, tips, skip, n, fn)
-}
-
 func streamHistory(ctx context.Context, dir string, query historyQuery, tips []string, skip, n int, fn func(commit) error) error {
 	if len(tips) == 0 {
 		return nil
@@ -601,14 +584,6 @@ func gitFailureLogAllowed(key string) bool {
 	return true
 }
 
-func historyTips(ctx context.Context, dir string) ([]string, error) {
-	meta, err := loadMeta(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	return queryTips(ctx, dir, meta, historyQuery{})
-}
-
 func splitByte(sep byte) bufio.SplitFunc {
 	return func(data []byte, atEOF bool) (int, []byte, error) {
 		if i := bytes.IndexByte(data, sep); i >= 0 {
@@ -859,12 +834,6 @@ func listWorktreesWithMain(ctx context.Context, dir string) ([]repoWorktree, str
 		linked = append(linked, wt)
 	}
 	return linked, mainPath, nil
-}
-
-// parseWorktreeList 解析 `git worktree list --porcelain -z`：字段以 \0 分隔，
-// 条目之间多一个空的 \0。路径可以含空格，所以只有第一个空格是字段分隔符。
-func parseWorktreeList(raw []byte) []repoWorktree {
-	return parseWorktreeListForRepo("", raw)
 }
 
 func parseWorktreeListForRepo(repoDir string, raw []byte) []repoWorktree {

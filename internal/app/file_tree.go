@@ -165,14 +165,6 @@ func buildFilteredFileTree(files []fileChange, indices []int, nested bool) fileT
 	return tree
 }
 
-func buildFileTree(files []fileChange) fileTree {
-	indices := make([]int, len(files))
-	for i := range files {
-		indices[i] = i
-	}
-	return buildFilteredFileTree(files, indices, true)
-}
-
 func (t fileTree) children(key string) []string {
 	return t.kids[key]
 }

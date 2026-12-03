@@ -78,59 +78,6 @@ func (a *app) finishOpenFileTab(t *repoTab, gen int, fileKey string) {
 	a.openFileTab(t)
 }
 
-func (a *app) openWorktreeFileTab(t *repoTab, f fileChange) {
-	for i, tab := range t.fileTabs {
-		if tab.file.rowKey() == f.rowKey() && tab.worktree {
-			t.contentTab = i + 1
-			t.revealFileTab = true
-			return
-		}
-	}
-	t.nextFileTabID++
-	newTab := &fileDiffTab{
-		id:               t.nextFileTabID,
-		file:             f,
-		from:             t.head,
-		to:               zeroHash,
-		worktree:         true,
-		ignoreWhitespace: a.diffIgnoreWhitespace,
-		openedAt:         time.Now(),
-		note:             "正在读取改动…",
-	}
-	t.fileTabs = append(t.fileTabs, newTab)
-	t.contentTab = len(t.fileTabs)
-	t.revealFileTab = true
-
-	path, head, ignoreWhitespace := t.path, t.head, a.diffIgnoreWhitespace
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		fromRev := ""
-		if head != zeroHash {
-			fromRev = hashHex(head)
-		}
-		source, err := readFileDiffSource(ctx, path, fromRev, "", f, true)
-		var diff *editor.DiffState
-		var simple *simpleDiff
-		var imgDiff *imageDiff
-		var note string
-		if err == nil {
-			diff, simple, imgDiff, note, err = source.prepare(ctx, f.path, ignoreWhitespace && f.status != "A" && f.status != "D")
-		}
-		if err != nil {
-			note = err.Error()
-		}
-		a.post(func() {
-			if t.closed || newTab.closed {
-				return
-			}
-			newTab.source = source
-			newTab.diff, newTab.simple, newTab.imageDiff, newTab.note = diff, simple, imgDiff, note
-			a.trimInactiveHistory()
-		})
-	}()
-}
-
 func (a *app) openFileTab(t *repoTab) {
 	t.clearPendingFileTab()
 	if t.compareLoading || t.diffLoading || t.fileSel < 0 || t.fileSel >= len(t.compareFiles) {

@@ -151,7 +151,7 @@ func PreviewRuleSnippet(dir, target string, remove bool) (RulePreview, error) {
 	}
 	p.Diff = "--- " + target + "\n+++ " + target + "\n"
 	if len(p.Before) > 0 {
-		for _, line := range strings.Split(strings.TrimSuffix(string(p.beforeOrEmpty()), "\n"), "\n") {
+		for _, line := range strings.Split(strings.TrimSuffix(string(p.Before), "\n"), "\n") {
 			p.Diff += "-" + line + "\n"
 		}
 	}
@@ -161,10 +161,6 @@ func PreviewRuleSnippet(dir, target string, remove bool) (RulePreview, error) {
 		}
 	}
 	return p, nil
-}
-
-func (p RulePreview) beforeOrEmpty() []byte {
-	return p.Before
 }
 
 // SaveRulePreview writes a previously previewed rule file change after re-checking symlinks and staleness.

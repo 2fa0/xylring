@@ -266,9 +266,6 @@ func TestDockerRepoKeyRejectsBrokenData(t *testing.T) {
 	if isDockerRepoPath("/workspace/api") {
 		t.Fatal("plain path detected as container")
 	}
-	if got := repoTargetOf("/tmp/x"); got.kind != targetLocal || got.localDir != "/tmp/x" {
-		t.Fatalf("local target changed: %+v", got)
-	}
 }
 
 func TestDockerExecArgvShape(t *testing.T) {
@@ -347,7 +344,7 @@ func TestDockerRepoRootAndHistoryThroughCommand(t *testing.T) {
 		t.Fatalf("meta = %+v", meta)
 	}
 	var subjects []string
-	if err := streamCommits(ctx, root, 0, 10, func(c commit) error {
+	if err := streamAllCommits(ctx, root, 10, func(c commit) error {
 		subjects = append(subjects, c.subject)
 		return nil
 	}); err != nil {

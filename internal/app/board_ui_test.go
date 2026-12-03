@@ -23,8 +23,8 @@ func TestBoardUIWorkflowAndDrawer(t *testing.T) {
 	tab.graph.add(&tab.commits[0])
 
 	a := &app{
-		tabs:            []*repoTab{tab},
-		dispatch:        func(fn func()) { updates <- fn },
+		tabs:     []*repoTab{tab},
+		dispatch: func(fn func()) { updates <- fn },
 	}
 	tt := ui.NewTester(a.view, 1280, 820)
 	defer retireTester(tt)
@@ -212,9 +212,9 @@ func TestBoardUnifiedChromeDrawerAndPreviews(t *testing.T) {
 
 	for _, dark := range []bool{false, true} {
 		a := &app{
-			tabs:            []*repoTab{tab},
-			showBoard:       true,
-				dispatch:        func(fn func()) { updates <- fn },
+			tabs:      []*repoTab{tab},
+			showBoard: true,
+			dispatch:  func(fn func()) { updates <- fn },
 			board: boardState{
 				commitValid: map[string]bool{
 					boardCommitCacheKey("/tmp/xylring", "1111111111111111111111111111111111111111"): true,
@@ -335,7 +335,7 @@ func TestBoardContextWallFocusTabsAndPinnedOrdering(t *testing.T) {
 	for _, st := range []boardStatus{boardReview, boardDoing, boardTodo} {
 		wall = append(wall, cols[boardStatusIndex(st)]...)
 	}
-	sortBoardWallTasks(wall)
+	sortBoardWallTasksByMode(wall, boardSortDefault)
 	gotOrder := make([]string, len(wall))
 	for i, task := range wall {
 		gotOrder[i] = task.ID
@@ -604,7 +604,7 @@ func TestBoardNoteDraftIsKeptPerTask(t *testing.T) {
 	withTempBoardConfig(t)
 	a := &app{showBoard: true, dispatch: func(func()) {}}
 	a.ensureBoardLoaded()
-	bf, first, err := boardAddTask("第一个任务", "", boardTodo, nil)
+	_, first, err := boardAddTask("第一个任务", "", boardTodo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,7 +666,8 @@ func TestBoardDeleteAsksBeforeRemoving(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.reloadBoardSync()
+	a.board.loaded = false
+	a.ensureBoardLoaded()
 	a.selectBoardTask(created.ID)
 
 	tt := ui.NewTester(a.view, 1280, 820)
@@ -773,9 +774,9 @@ func TestLinkBoardCommitModal(t *testing.T) {
 
 	for _, dark := range []bool{false, true} {
 		a := &app{
-			tabs:            []*repoTab{tab1, tab2},
-			showBoard:       true,
-				dispatch:        func(fn func()) { updates <- fn },
+			tabs:      []*repoTab{tab1, tab2},
+			showBoard: true,
+			dispatch:  func(fn func()) { updates <- fn },
 		}
 		a.ensureBoardLoaded()
 		a.selectBoardTask(created.ID)
@@ -862,8 +863,8 @@ func TestBoardNoteEditDeleteAndReorder(t *testing.T) {
 	oldTimeLabel := oldCreatedAt.Local().Format("01-02 15:04")
 
 	a := &app{
-		showBoard:       true,
-		dispatch:        func(fn func()) { fn() },
+		showBoard: true,
+		dispatch:  func(fn func()) { fn() },
 	}
 	a.ensureBoardLoaded()
 	a.selectBoardTask(created.ID)
@@ -1402,7 +1403,8 @@ func TestBoardUIPriorityAndDueDatePickers(t *testing.T) {
 	if _, _, err := boardUpdateTask(bf.Tasks[0].ID, boardTaskPatch{DueDate: &yesterday}); err != nil {
 		t.Fatal(err)
 	}
-	a.reloadBoardSync()
+	a.board.loaded = false
+	a.ensureBoardLoaded()
 	tt.Frame()
 	if !tt.HasText("已逾期") {
 		t.Fatalf("expected overdue indicator for yesterday due date: %q", tt.Texts())
@@ -1828,9 +1830,9 @@ func TestBoardCraftWallShowcasePreviews(t *testing.T) {
 
 	for _, dark := range []bool{false, true} {
 		a := &app{
-			tabs:            []*repoTab{tab1, tab2},
-			showBoard:       true,
-				dispatch:        func(fn func()) { updates <- fn },
+			tabs:      []*repoTab{tab1, tab2},
+			showBoard: true,
+			dispatch:  func(fn func()) { updates <- fn },
 			board: boardState{
 				recentUpdated: map[string]time.Time{
 					tReview.ID: time.Now(),
@@ -2026,7 +2028,7 @@ func TestBoardWallSortAndSessionDefault(t *testing.T) {
 		order = append(order, task.ID)
 	}
 	wall := append([]boardTask(nil), loaded.Tasks...)
-	sortBoardWallTasks(wall)
+	sortBoardWallTasksByMode(wall, boardSortDefault)
 	var wallOrder []string
 	for _, task := range wall {
 		wallOrder = append(wallOrder, task.ID)

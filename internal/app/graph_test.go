@@ -281,10 +281,7 @@ func filteredFixRepo(t *testing.T) string {
 func TestFilteredQueryKeepsGraphFlat(t *testing.T) {
 	dir := filteredFixRepo(t)
 	ctx := context.Background()
-	tips, err := historyTips(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tips := historyTipsForTest(t, ctx, dir)
 	q := historyQuery{term: "fix"}
 	p := newHistoryPager(ctx, dir, q, tips, 0)
 	defer stopPager(t, p)

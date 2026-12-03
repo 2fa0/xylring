@@ -162,10 +162,6 @@ func (l *GitLane) take(write bool) {
 	l.Readers++
 }
 
-func ReleaseGitLane(key string, write bool) {
-	GitLanes.release(key, write)
-}
-
 func (t *GitLaneTable) release(key string, write bool) {
 	t.Lock()
 	defer t.Unlock()

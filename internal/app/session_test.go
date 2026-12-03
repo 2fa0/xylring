@@ -490,7 +490,7 @@ func TestRestoreLoadsOnlySavedActiveRepository(t *testing.T) {
 			tab.cancel()
 		}
 	})
-	a.restoreSession()
+	a.restoreSessionWithRepos(true)
 	if len(a.tabs) != len(saved.Repos) || a.activeTab().path != saved.Active {
 		t.Fatal("saved tabs or active tab were not restored before background validation")
 	}

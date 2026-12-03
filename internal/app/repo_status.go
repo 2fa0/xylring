@@ -32,10 +32,6 @@ func repoSummaryEqual(a, b repoSummary) bool {
 		slices.Equal(a.worktrees, b.worktrees)
 }
 
-func queryRepoSummary(ctx context.Context, dir string) repoSummary {
-	return queryRepoSummaryWithWorktrees(ctx, dir, true)
-}
-
 func queryRepoSummaryWithWorktrees(ctx context.Context, dir string, includeWorktrees bool) repoSummary {
 	var s repoSummary
 	s.checked = time.Now()

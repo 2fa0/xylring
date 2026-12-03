@@ -26,33 +26,28 @@ type commitComparison struct {
 
 func parseCompareRange(from, to string) (string, string, bool, error) {
 	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
-	if i := strings.Index(to, "..."); i >= 0 {
-		left, right := strings.TrimSpace(to[:i]), strings.TrimSpace(to[i+3:])
-		if left == "" || right == "" || strings.HasPrefix(right, ".") {
-			return "", "", false, errors.New("请输入两个 ref，例如 main...feature")
-		}
-		return left, right, true, nil
+	input := to
+	if to == "" {
+		input = from
 	}
-	if i := strings.Index(to, ".."); i >= 0 {
-		left, right := strings.TrimSpace(to[:i]), strings.TrimSpace(to[i+2:])
-		if left == "" || right == "" {
+	i := strings.Index(input, "...")
+	three := i >= 0
+	if !three {
+		i = strings.Index(input, "..")
+	}
+	if i >= 0 {
+		size := 2
+		if three {
+			size = 3
+		}
+		left, right := strings.TrimSpace(input[:i]), strings.TrimSpace(input[i+size:])
+		if left == "" || right == "" || three && strings.HasPrefix(right, ".") {
+			if three {
+				return "", "", false, errors.New("请输入两个 ref，例如 main...feature")
+			}
 			return "", "", false, errors.New("请输入两个 ref，例如 main..feature")
 		}
-		return left, right, false, nil
-	}
-	if i := strings.Index(from, "..."); i >= 0 && to == "" {
-		left, right := strings.TrimSpace(from[:i]), strings.TrimSpace(from[i+3:])
-		if left == "" || right == "" || strings.HasPrefix(right, ".") {
-			return "", "", false, errors.New("请输入两个 ref，例如 main...feature")
-		}
-		return left, right, true, nil
-	}
-	if i := strings.Index(from, ".."); i >= 0 && to == "" {
-		left, right := strings.TrimSpace(from[:i]), strings.TrimSpace(from[i+2:])
-		if left == "" || right == "" {
-			return "", "", false, errors.New("请输入两个 ref，例如 main..feature")
-		}
-		return left, right, false, nil
+		return left, right, three, nil
 	}
 	if from == "" || to == "" {
 		return "", "", false, errors.New("请输入起点和终点，分支、标签或哈希都可以")

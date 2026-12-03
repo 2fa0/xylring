@@ -75,7 +75,7 @@ func TestParseWorktreeList(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := worktreeDump(parseWorktreeList([]byte(tc.raw))); got != tc.want {
+			if got := worktreeDump(parseWorktreeListForRepo("", []byte(tc.raw))); got != tc.want {
 				t.Fatalf("parseWorktreeList:\n got %q\nwant %q", got, tc.want)
 			}
 		})
@@ -678,7 +678,7 @@ func TestInstallHistoryIgnoresNilWorktreesFromFailedQuery(t *testing.T) {
 	defer tab.cancel()
 
 	// Simulated failed worktree query leaves meta.worktrees == nil.
-	a.applyHistory(tab, repoMeta{branch: "main", worktrees: nil}, nil, 0, -1)
+	installHistoryForTest(a, tab, repoMeta{branch: "main", worktrees: nil}, nil, -1)
 
 	if len(tab.worktrees) != 1 || tab.worktrees[0].path != wtPath {
 		t.Fatalf("nil meta.worktrees cleared existing worktree list: %+v", tab.worktrees)
@@ -978,7 +978,7 @@ func TestSessionRestoreCleansExternallyRemovedWorktree(t *testing.T) {
 		}
 	}()
 
-	a.restoreSession()
+	a.restoreSessionWithRepos(true)
 	waitUpdates(t, updates, func() bool {
 		return a.sessionReady && a.tabByPath(wtCleanRoot) == nil && a.tabByPath(wtDraftRoot) == nil
 	})
@@ -1029,7 +1029,7 @@ func TestSiblingWorktreeRemovalScrubsSiblingCache(t *testing.T) {
 		tab2.cancel()
 	}()
 
-	a.applyParentWorktreeList(mainPath, []repoWorktree{{path: wt1, branch: "feat/1"}})
+	a.applyParentWorktreeListAt(mainPath, []repoWorktree{{path: wt1, branch: "feat/1"}}, time.Now())
 
 	if len(tab1.worktrees) != 0 {
 		t.Fatalf("sibling tab1 retained removed worktree: %+v", tab1.worktrees)
@@ -1694,7 +1694,7 @@ func TestRestoreWorktreeDraftAfterPathChange(t *testing.T) {
 			}
 
 			a, updates := worktreeTestApp(t)
-			a.restoreSession()
+			a.restoreSessionWithRepos(true)
 			waitUpdates(t, updates, func() bool {
 				tab := a.activeTab()
 				return a.sessionReady && tab != nil && tab.loaded && !tab.loading

@@ -422,7 +422,7 @@ func TestSettingsRestoreDisabledKeepsStartupEmpty(t *testing.T) {
 	a := newApp()
 	updates := make(chan func(), 64)
 	a.dispatch = func(fn func()) { updates <- fn }
-	a.restoreSession()
+	a.restoreSessionWithRepos(true)
 	waitUpdates(t, updates, func() bool { return a.sessionReady })
 	if len(a.tabs) != 0 || len(a.found) != 0 {
 		t.Fatal("disabled startup restored repositories")

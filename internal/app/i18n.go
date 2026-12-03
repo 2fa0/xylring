@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo"
 )
 
-var englishText = i18n.EnglishText
 var englishUI = &i18n.EnglishUI
 
 func tr(text string) string {

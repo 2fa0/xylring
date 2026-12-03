@@ -107,13 +107,13 @@ type repoTab struct {
 	nextRepoCheck          time.Time
 	repoCheckDelay         time.Duration
 
-	branch       string
-	head         [20]byte
-	refs         map[[20]byte][]refInfo
-	ahead        int
-	behind       int
-	incoming     map[[20]byte]bool // 远端独有；行渲染只做查表。
-	outgoing     map[[20]byte]bool // 本地独有；行渲染只做查表。
+	branch            string
+	head              [20]byte
+	refs              map[[20]byte][]refInfo
+	ahead             int
+	behind            int
+	incoming          map[[20]byte]bool // 远端独有；行渲染只做查表。
+	outgoing          map[[20]byte]bool // 本地独有；行渲染只做查表。
 	upstream          string
 	hasUpstream       bool
 	worktrees         []repoWorktree // 挂在仓库行下面的子行，主工作树不在里面。
@@ -123,18 +123,18 @@ type repoTab struct {
 	worktreeAdminID   string
 	wtParentChecking  bool
 	wtParentCheckedAt time.Time
-	pullBusy     bool
-	pushBusy     bool
-	commitMsg    string
-	commitAmend  bool
-	amendGen     int
-	commitBusy   bool
-	commitErr    string
-	commitPinned bool
-	commits      []commit
-	graph        graph
-	hasMore      bool
-	authors      map[string]string
+	pullBusy          bool
+	pushBusy          bool
+	commitMsg         string
+	commitAmend       bool
+	amendGen          int
+	commitBusy        bool
+	commitErr         string
+	commitPinned      bool
+	commits           []commit
+	graph             graph
+	hasMore           bool
+	authors           map[string]string
 
 	list      ui.ListState
 	selection ui.Selection[any]
@@ -738,12 +738,4 @@ func loadRecent() []string {
 		return nil
 	}
 	return paths
-}
-
-func saveRecent(paths []string) error {
-	path, err := configFile("recent.json")
-	if err != nil {
-		return err
-	}
-	return writeJSON(path, paths)
 }

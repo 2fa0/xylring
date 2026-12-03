@@ -210,11 +210,9 @@ func (a *app) renderImageCard(c *ui.Context, key string, title string, badge str
 				ui.Text(c, sizeStr).FontSize(11).TextColor(theme.TextMuted).SingleLine()
 				if compareInfo != nil && compareInfo.size != info.size {
 					diffStr, decreased := formatSizeDiff(compareInfo.size, info.size)
-					col := theme.TextMuted
+					col := theme.Accent
 					if decreased {
 						col = theme.Success
-					} else {
-						col = theme.Accent
 					}
 					ui.Text(c, fmt.Sprintf("(%s)", diffStr)).FontSize(11).TextColor(col).SingleLine()
 				}

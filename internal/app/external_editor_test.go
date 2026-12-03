@@ -22,6 +22,11 @@ func (f fakeFileInfo) ModTime() time.Time { return time.Time{} }
 func (f fakeFileInfo) IsDir() bool        { return f.dir }
 func (f fakeFileInfo) Sys() any           { return nil }
 
+// editorArgs 把启动计划摊成断言用的命令与参数。
+func editorArgs(plan editorLaunchPlan, err error) (string, []string, error) {
+	return plan.bin, plan.args, err
+}
+
 func TestResolveEditorCommand(t *testing.T) {
 	noStat := func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
 	noPath := func(string) (string, error) { return "", errors.New("not found") }
@@ -44,49 +49,49 @@ func TestResolveEditorCommand(t *testing.T) {
 	}
 
 	// Preset resolves macOS .app bundle first, then CLI fallback.
-	bin, args, err := resolveEditorCommand("darwin", "/Users/u", "cursor", "/work/repo/main.go",
+	bin, args, err := editorArgs(resolveEditorLaunch("darwin", "/Users/u", "cursor", "/work/repo/main.go",
 		func(p string) (os.FileInfo, error) {
 			if p == "/Users/u/Applications/Cursor.app" {
 				return fakeFileInfo{dir: true}, nil
 			}
 			return nil, os.ErrNotExist
-		}, noPath)
+		}, noPath))
 	if err != nil || bin != "open" || !slices.Equal(args, []string{"-a", "/Users/u/Applications/Cursor.app", "/work/repo/main.go"}) {
 		t.Fatalf("darwin app bundle: got (%q, %v, %v)", bin, args, err)
 	}
 
-	bin, args, err = resolveEditorCommand("linux", "/home/u", "vscode", "/work/repo", noStat, func(name string) (string, error) {
+	bin, args, err = editorArgs(resolveEditorLaunch("linux", "/home/u", "vscode", "/work/repo", noStat, func(name string) (string, error) {
 		if name == "code" {
 			return "/usr/bin/code", nil
 		}
 		return "", errors.New("missing")
-	})
+	}))
 	if err != nil || bin != "/usr/bin/code" || !slices.Equal(args, []string{"/work/repo"}) {
 		t.Fatalf("linux preset cli: got (%q, %v, %v)", bin, args, err)
 	}
 
-	if _, _, err := resolveEditorCommand("darwin", "/Users/u", "zed", "/work/repo", noStat, noPath); err == nil || !strings.Contains(err.Error(), "Zed") {
+	if _, _, err := editorArgs(resolveEditorLaunch("darwin", "/Users/u", "zed", "/work/repo", noStat, noPath)); err == nil || !strings.Contains(err.Error(), "Zed") {
 		t.Fatalf("expected missing preset error, got %v", err)
 	}
 
 	// Custom .app and custom command.
-	bin, args, err = resolveEditorCommand("darwin", "/Users/u", "/Applications/Nova.app", "/work/repo",
+	bin, args, err = editorArgs(resolveEditorLaunch("darwin", "/Users/u", "/Applications/Nova.app", "/work/repo",
 		func(p string) (os.FileInfo, error) {
 			if p == "/Applications/Nova.app" {
 				return fakeFileInfo{dir: true}, nil
 			}
 			return nil, os.ErrNotExist
-		}, noPath)
+		}, noPath))
 	if err != nil || bin != "open" || !slices.Equal(args, []string{"-a", "/Applications/Nova.app", "/work/repo"}) {
 		t.Fatalf("custom mac app: got (%q, %v, %v)", bin, args, err)
 	}
 
-	bin, args, err = resolveEditorCommand("linux", "/home/u", "hx", "/work/file.go", noStat, func(name string) (string, error) {
+	bin, args, err = editorArgs(resolveEditorLaunch("linux", "/home/u", "hx", "/work/file.go", noStat, func(name string) (string, error) {
 		if name == "hx" {
 			return "/usr/local/bin/hx", nil
 		}
 		return "", errors.New("missing")
-	})
+	}))
 	if err != nil || bin != "/usr/local/bin/hx" || !slices.Equal(args, []string{"/work/file.go"}) {
 		t.Fatalf("custom command: got (%q, %v, %v)", bin, args, err)
 	}

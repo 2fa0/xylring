@@ -94,11 +94,6 @@ func PaneIconButton(c *ui.Context, key, name string, icon *ui.SVG) ui.Element {
 	return StyleActionIcon(c, b, icon, 24, 14, c.Theme().TextMuted, false)
 }
 
-func PaneToggleIconButton(c *ui.Context, key, name, tip string, icon *ui.SVG, active bool) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Label(i18n.Tr(name)).Tooltip(i18n.Tr(tip))
-	return StyleActionIcon(c, b, icon, 24, 14, c.Theme().TextMuted, active)
-}
-
 func CloseIconButton(c *ui.Context, key, name string) ui.Element {
 	return PaneIconButton(c, key, name, IconClose)
 }

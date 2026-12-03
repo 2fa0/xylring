@@ -262,10 +262,6 @@ func writeSessionQueue(ch <-chan savedSession, results chan error, write func(sa
 	}
 }
 
-func (a *app) restoreSession() {
-	a.restoreSessionWithRepos(true)
-}
-
 func (a *app) applySharedSessionState(s savedSession) {
 	a.ringSkipNotice = s.RingSkipNotice
 	if len(a.recentProvenance) == 0 {

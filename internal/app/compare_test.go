@@ -329,7 +329,7 @@ func TestInspectAndLocateCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var commits []commit
-	if err := streamCommits(ctx, dir, 0, pageFirst, func(c commit) error {
+	if err := streamAllCommits(ctx, dir, pageFirst, func(c commit) error {
 		commits = append(commits, c)
 		return nil
 	}); err != nil {
@@ -341,7 +341,7 @@ func TestInspectAndLocateCommit(t *testing.T) {
 		tabs:     []*repoTab{tab},
 		dispatch: func(fn func()) { updates <- fn },
 	}
-	a.applyHistory(tab, meta, commits, 0, pageFirst)
+	installHistoryForTest(a, tab, meta, commits, pageFirst)
 	tab.loaded = true
 	defer tab.cancel()
 

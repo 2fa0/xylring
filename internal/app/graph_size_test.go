@@ -27,7 +27,7 @@ func TestDeferredHistoryStatsFollowTheFirstPage(t *testing.T) {
 		t.Fatalf("first page did not defer stats: %+v, %v", rows, err)
 	}
 	hash := rows[0].hash
-	if got := readHistoryStats(context.Background(), dir, [][20]byte{hash}); got[hash] != 2 {
+	if got := scanHistoryStats(context.Background(), dir, [][20]byte{hash}); got[hash] != 2 {
 		t.Fatalf("line counts for the visible page: %v", got)
 	}
 }
@@ -103,7 +103,7 @@ func TestHistoryReadsShortstat(t *testing.T) {
 	git("commit", "-m", "big")
 
 	bySubject := map[string]commit{}
-	err := streamCommits(context.Background(), dir, 0, pageFirst, func(c commit) error {
+	err := streamAllCommits(context.Background(), dir, pageFirst, func(c commit) error {
 		bySubject[c.subject] = c
 		return nil
 	})
@@ -250,7 +250,7 @@ func TestHistoryMergeCommitHasNoStats(t *testing.T) {
 	git("merge", "--no-ff", "-m", "merge side", "side")
 
 	var merge commit
-	err := streamCommits(context.Background(), dir, 0, pageFirst, func(c commit) error {
+	err := streamAllCommits(context.Background(), dir, pageFirst, func(c commit) error {
 		if c.subject == "merge side" {
 			merge = c
 		}

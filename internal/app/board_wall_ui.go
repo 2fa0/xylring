@@ -121,10 +121,6 @@ func cmpBoardTimeDesc(a, b time.Time) int {
 	}
 }
 
-func sortBoardWallTasks(tasks []boardTask) {
-	sortBoardWallTasksByMode(tasks, boardSortDefault)
-}
-
 func sortBoardWallTasksByMode(tasks []boardTask, mode boardSortMode) {
 	slices.SortStableFunc(tasks, func(a, b boardTask) int {
 		if a.Pinned != b.Pinned {

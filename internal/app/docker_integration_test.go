@@ -434,15 +434,13 @@ for n in $(seq 1 200); do printf 'one\ntwo' > "new$n.txt"; done`)
 
 	// 停止 / 启动：错误原因必须不同。
 	dockerTestCLI(t, "stop", name)
-	if err := checkDockerTarget(ctx, target); err == nil || !strings.Contains(err.Error(), "未运行") {
-		t.Fatalf("stopped container = %v", err)
-	}
 	// 容器不可读时年轮状态要给出真实原因，而不是「未开启」。
 	if status := ringHookStatus(ctx, root100); !strings.Contains(status, "未运行") && !strings.Contains(status, "无法读取") {
 		t.Fatalf("offline hook status = %q", status)
 	}
-	if _, err := runGit(ctx, root100, "status"); err == nil {
-		t.Fatal("git succeeded against a stopped container")
+	// 容器停了，Git 必须报「未运行」，不能被当成空仓库。
+	if _, err := runGit(ctx, root100, "status"); err == nil || !strings.Contains(err.Error(), "未运行") {
+		t.Fatalf("stopped container = %v", err)
 	}
 	dockerTestCLI(t, "start", name)
 	waitCtx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Second)
@@ -456,7 +454,7 @@ for n in $(seq 1 200); do printf 'one\ntwo' > "new$n.txt"; done`)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if err := checkDockerTarget(ctx, target); err != nil {
+	if _, err := runGit(ctx, root100, "status"); err != nil {
 		t.Fatalf("restarted container: %v", err)
 	}
 

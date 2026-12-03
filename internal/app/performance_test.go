@@ -74,7 +74,7 @@ func TestAuthorCacheFollowsCurrentHistory(t *testing.T) {
 	}
 	a := &app{}
 	for i := 0; i < 20; i++ {
-		a.applyHistory(tab, repoMeta{}, []commit{{hash: perfHash(i), author: fmt.Sprint(i)}}, 0, -1)
+		installHistoryForTest(a, tab, repoMeta{}, []commit{{hash: perfHash(i), author: fmt.Sprint(i)}}, -1)
 	}
 	if len(tab.authors) != 1 || tab.indexOf(perfHash(0)) != -1 || tab.indexOf(perfHash(19)) != 0 {
 		t.Fatal("obsolete authors or commit indices survived replacement")
@@ -84,10 +84,7 @@ func TestAuthorCacheFollowsCurrentHistory(t *testing.T) {
 func TestHistoryPagerKeepsOnePinnedGitStream(t *testing.T) {
 	dir := fastHistoryRepo(t, 900)
 	ctx := context.Background()
-	tips, err := historyTips(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tips := historyTipsForTest(t, ctx, dir)
 	want := readQuery(t, dir, historyQuery{}, 0, 900)
 	trace := filepath.Join(t.TempDir(), "trace.json")
 	t.Setenv("GIT_TRACE2_EVENT", trace)
@@ -144,10 +141,7 @@ func TestHistoryPagerPreservesRenameAcrossPages(t *testing.T) {
 
 func TestPausedHistoryReleasesGitSlots(t *testing.T) {
 	dir := fastHistoryRepo(t, 50)
-	tips, err := historyTips(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tips := historyTipsForTest(t, context.Background(), dir)
 	p := newHistoryPager(context.Background(), dir, historyQuery{}, tips, 0)
 	defer stopPager(t, p)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -382,7 +376,7 @@ func TestInactiveHistoryEvictionRestoresReadingPosition(t *testing.T) {
 	tab, active := newTab(1, dir), newTab(2, "/unused")
 	updates := make(chan func(), 64)
 	a := &app{tabs: []*repoTab{tab, active}, active: 0, dispatch: func(fn func()) { updates <- fn }}
-	a.applyHistory(tab, repoMeta{}, cs, 0, -1)
+	installHistoryForTest(a, tab, repoMeta{}, cs, -1)
 	tab.loaded, active.loaded = true, true
 	want := cs[650].hash
 	tab.inspecting, tab.selected = want, 650

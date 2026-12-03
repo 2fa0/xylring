@@ -79,7 +79,7 @@ func TestQueryRepoSummary(t *testing.T) {
 	git("commit", "--allow-empty", "-m", "initial")
 
 	// Initially clean
-	s := queryRepoSummary(context.Background(), root)
+	s := queryRepoSummaryWithWorktrees(context.Background(), root, true)
 	if s.branch != "main" {
 		t.Fatalf("expected branch main, got %q", s.branch)
 	}
@@ -92,21 +92,21 @@ func TestQueryRepoSummary(t *testing.T) {
 	if err := os.WriteFile(untracked, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s = queryRepoSummary(context.Background(), root)
+	s = queryRepoSummaryWithWorktrees(context.Background(), root, true)
 	if !s.dirty {
 		t.Fatalf("expected dirty repo with untracked file, got clean")
 	}
 
 	// Stage the file
 	git("add", "untracked.txt")
-	s = queryRepoSummary(context.Background(), root)
+	s = queryRepoSummaryWithWorktrees(context.Background(), root, true)
 	if !s.dirty {
 		t.Fatalf("expected dirty repo with staged file, got clean")
 	}
 
 	// Commit the file -> clean again
 	git("commit", "-m", "add untracked.txt")
-	s = queryRepoSummary(context.Background(), root)
+	s = queryRepoSummaryWithWorktrees(context.Background(), root, true)
 	if s.dirty {
 		t.Fatalf("expected clean repo after commit, got dirty")
 	}
@@ -115,7 +115,7 @@ func TestQueryRepoSummary(t *testing.T) {
 	if err := os.WriteFile(untracked, []byte("world"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s = queryRepoSummary(context.Background(), root)
+	s = queryRepoSummaryWithWorktrees(context.Background(), root, true)
 	if !s.dirty {
 		t.Fatalf("expected dirty repo with modified file, got clean")
 	}
@@ -305,7 +305,7 @@ func TestSidebarWorktreeClickOpensDiffTab(t *testing.T) {
 		t.Fatalf("单击未提交文件后应选中该文件: worktree=%v sel=%d", tab.worktree, tab.fileSel)
 	}
 
-	a.openWorktreeFileTab(tab, tab.worktreeFiles[1])
+	a.openFileTabAt(tab, tab.fileSel)
 	waitUpdates(t, updates, func() bool {
 		return len(tab.fileTabs) == 1 && tab.contentTab == 1
 	})
@@ -413,7 +413,7 @@ func TestSidebarWorktreeTreeToggle(t *testing.T) {
 		t.Fatalf("点击后应激活工作区视图")
 	}
 
-	a.openWorktreeFileTab(tab, tab.worktreeFiles[0])
+	a.openFileTabAt(tab, tab.fileSel)
 	waitUpdates(t, updates, func() bool {
 		return len(tab.fileTabs) == 1 && tab.contentTab == 1
 	})

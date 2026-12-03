@@ -966,15 +966,6 @@ func (t *repoTab) canLoadHistory() bool {
 	return t.historyBytes < t.historyBudget
 }
 
-// Also used by small synchronous model tests; production prepares on the worker.
-func (a *app) applyHistory(t *repoTab, meta repoMeta, commits []commit, _, page int) {
-	prepared, _ := prepareHistory(context.Background(), commits, graph{}, nil, t.query.filePath == "", t.query.filtered())
-	if page >= 0 {
-		t.hasMore = len(commits) == page
-	}
-	a.installHistory(t, meta, prepared)
-}
-
 func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 	t.branch, t.head, t.refs = meta.branch, meta.head, meta.refs
 	t.operation = meta.operation

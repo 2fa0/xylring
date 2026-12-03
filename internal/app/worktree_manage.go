@@ -750,10 +750,6 @@ func scrubRemovedSetFromWorktrees(list []repoWorktree, removed *worktreeMembersh
 	return out, true
 }
 
-func (a *app) applyParentWorktreeList(parentRepo string, linked []repoWorktree) bool {
-	return a.applyParentWorktreeListAt(parentRepo, linked, time.Now())
-}
-
 func (a *app) applyParentWorktreeListAt(parentRepo string, linked []repoWorktree, checkedAt time.Time) bool {
 	if parentRepo == "" {
 		return false

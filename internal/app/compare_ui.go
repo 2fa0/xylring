@@ -201,10 +201,6 @@ func filesEmptyHint(t *repoTab) string {
 	}
 }
 
-func (a *app) sidebarActiveInspect(c *ui.Context, t *repoTab) {
-	a.inspectFilesPane(c, t)
-}
-
 func (a *app) fileDiffPane(c *ui.Context, t *repoTab) {
 	theme := c.Theme()
 	ui.Column(c.Key(fmt.Sprintf("inspect-diff-pane-%d", t.id))).Grow(1).MinWidth(0).MinHeight(0).Transition(diffPaneMotion()).Children(func() {
@@ -297,7 +293,7 @@ func (a *app) commitSummaryCard(c *ui.Context, t *repoTab) {
 					taskCopy := bt
 					stCol := boardStatusColor(c, taskCopy.Status)
 					tBtn := ui.ButtonBase(c.Key("commit-board-task-"+taskCopy.ID)).
-						Label(taskCopy.ID).Tooltip(taskCopy.ID + " · " + taskCopy.Title).
+						Label(taskCopy.ID).Tooltip(taskCopy.ID+" · "+taskCopy.Title).
 						Padding(1, 6).Gap(4).Radius(9).AlignItems(ui.Center).Shrink(0).
 						Cursor(ui.CursorPointer).Transition(colorMotion())
 					bg := stCol.Alpha(0.12)

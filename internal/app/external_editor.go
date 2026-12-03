@@ -162,18 +162,6 @@ func resolveEditorLaunch(
 	return editorLaunchPlan{}, fmt.Errorf("未找到编辑器命令：%s", editor)
 }
 
-func resolveEditorCommand(
-	goos, home, editor, targetPath string,
-	statFn func(string) (os.FileInfo, error),
-	lookPathFn func(string) (string, error),
-) (string, []string, error) {
-	plan, err := resolveEditorLaunch(goos, home, editor, targetPath, statFn, lookPathFn)
-	if err != nil {
-		return "", nil, err
-	}
-	return plan.bin, plan.args, nil
-}
-
 const (
 	editorEarlyExitWindow = 2 * time.Second
 	editorStderrWaitDelay = 250 * time.Millisecond
@@ -221,10 +209,6 @@ func openWithConfiguredEditor(targetPath, editor string, onAsyncErr func(error))
 	}
 	cmd := exec.Command(plan.bin, plan.args...)
 	return startAndReapEditor(cmd, plan.isLauncher, onAsyncErr)
-}
-
-func openWithDefaultEditor(path string) error {
-	return openWithConfiguredEditor(path, "", nil)
 }
 
 func (a *app) openInEditor(targetPath string) error {
@@ -340,8 +324,4 @@ func (a *app) editorSettingsRows(c *ui.Context) []func() {
 		})
 	}
 	return rows
-}
-
-func (a *app) editorSettings(c *ui.Context) {
-	settingsSection(c, "settings-editor", "外部编辑器", a.editorSettingsRows(c)...)
 }

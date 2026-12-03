@@ -100,14 +100,6 @@ func (a *app) loadVisibleHistoryStats(t *repoTab) {
 	}()
 }
 
-func readHistoryStats(ctx context.Context, dir string, hashes [][20]byte) map[[20]byte]int32 {
-	// Partial clones can require a network fetch just to calculate a diff.
-	if !canReadHistoryStats(ctx, dir) {
-		return nil
-	}
-	return scanHistoryStats(ctx, dir, hashes)
-}
-
 func scanHistoryStats(ctx context.Context, dir string, hashes [][20]byte) map[[20]byte]int32 {
 	var input strings.Builder
 	for _, hash := range hashes {

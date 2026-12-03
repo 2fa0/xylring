@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"runtime"
@@ -204,25 +203,6 @@ func (a *app) markExternalBoardUpdates(prev, next []boardTask) {
 			a.board.recentUpdated[t.ID] = now
 		}
 	}
-}
-
-func (a *app) reloadBoardSync() {
-	a.refreshBoardStorageInfo()
-	bf, err := loadBoardFile()
-	if err != nil {
-		a.board.loadErr = err.Error()
-		a.board.loaded = true
-		return
-	}
-	a.board.loadErr = ""
-	if p, pErr := boardConfigPath(); pErr == nil {
-		if info, sErr := os.Stat(p); sErr == nil {
-			a.board.lastMod = info.ModTime()
-			a.board.lastSize = info.Size()
-		}
-	}
-	a.applyBoardFile(bf, nil)
-	a.board.loaded = true
 }
 
 func (a *app) applyBoardFile(bf boardFile, c *ui.Context) {
@@ -550,8 +530,8 @@ func (a *app) openBoardCommit(link boardCommitLink) {
 		a.setBanner(tr("容器仓库暂不支持从看板打开"), link.Repo)
 		return
 	}
-	h, ok := parseBoardHash20(link.Hash)
-	if !ok {
+	h, hashErr := parseHash(link.Hash)
+	if hashErr != nil {
 		a.setBanner(fmt.Sprintf("无法解析哈希 %q", link.Hash), link.Repo)
 		return
 	}
@@ -588,20 +568,6 @@ func (a *app) openBoardCommit(link boardCommitLink) {
 			}
 		})
 	}()
-}
-
-func parseBoardHash20(raw string) ([20]byte, bool) {
-	var h [20]byte
-	raw = strings.TrimSpace(raw)
-	if len(raw) != 40 {
-		return h, false
-	}
-	b, err := hex.DecodeString(raw)
-	if err != nil || len(b) != 20 {
-		return h, false
-	}
-	copy(h[:], b)
-	return h, true
 }
 
 func (a *app) boardActiveCount() int {

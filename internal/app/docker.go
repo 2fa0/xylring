@@ -35,7 +35,6 @@ const (
 // 但身份、路径规则和文件访问方式完全不同。
 type repoTarget struct {
 	kind      repoTargetKind
-	localDir  string
 	context   string
 	endpoint  string
 	container string // 完整容器 ID；容器名只用于展示
@@ -49,8 +48,6 @@ const (
 	targetLocal repoTargetKind = iota
 	targetDocker
 )
-
-func (t repoTarget) isDocker() bool { return t.kind == targetDocker }
 
 // dockerRepoRef 是容器键的载荷。字段名很短，但解码后必须逐项校验：
 // 损坏的键不能被当成一个本机路径继续往下走。
@@ -126,14 +123,6 @@ func parseDockerRepoKey(s string) (repoTarget, bool) {
 func isDockerRepoPath(s string) bool {
 	_, ok := parseDockerRepoKey(s)
 	return ok
-}
-
-// repoTargetOf 把界面里流转的路径字符串还原成执行目标。
-func repoTargetOf(s string) repoTarget {
-	if t, ok := parseDockerRepoKey(s); ok {
-		return t
-	}
-	return repoTarget{kind: targetLocal, localDir: s}
 }
 
 func isCleanContainerAbsPath(p string) bool {
@@ -633,37 +622,6 @@ func dockerInspectContainer(ctx context.Context, dc dockerContext, id string) (d
 	}
 	rememberDockerContainer(info.ID, info.Name)
 	return info, nil
-}
-
-// checkDockerTarget 确认容器还在、是 Linux、能跑 Git。停止和暂停分别给出原因。
-func checkDockerTarget(ctx context.Context, t repoTarget) error {
-	if err := verifyDockerEndpoint(ctx, t); err != nil {
-		return err
-	}
-	dc := dockerContext{Name: t.context, Endpoint: t.endpoint}
-	info, err := dockerInspectContainer(ctx, dc, t.container)
-	if err != nil {
-		return err
-	}
-	if info.ID != t.container {
-		return errors.New("容器已变化，请重新选择容器")
-	}
-	if info.Platform != "" && info.Platform != "linux" {
-		return fmt.Errorf("只支持 Linux 容器（%s）", info.Platform)
-	}
-	if info.Paused || strings.EqualFold(info.Status, "paused") {
-		return errors.New("容器已暂停，请恢复后重试")
-	}
-	if !info.Running && !strings.EqualFold(info.Status, "running") {
-		return errors.New("容器未运行，请启动后重试")
-	}
-	if _, err := dockerRun(ctx, t, t.path, nil, 1<<20, "", "git", "--version"); err != nil {
-		if isDockerUnavailable(err) {
-			return err
-		}
-		return fmt.Errorf("容器内 Git 不可用：%w", err)
-	}
-	return nil
 }
 
 // ---- 命令构造 ----
