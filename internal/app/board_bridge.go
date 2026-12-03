@@ -74,6 +74,7 @@ var (
 	findBoardTaskIndex       = board.FindBoardTaskIndex
 	readBoardFileAt          = board.ReadBoardFileAt
 	loadBoardFile            = board.LoadBoardFile
+	takeBoardWarnings        = board.TakeBoardWarnings
 	writeBoardFileAtomic     = board.WriteBoardFileAtomic
 	renderBoardFile          = board.RenderBoardFile
 	mutateBoardFile          = board.MutateBoardFile

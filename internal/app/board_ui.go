@@ -149,6 +149,10 @@ func (a *app) ensureBoardLoaded() {
 		}
 		a.board.lastMod, a.board.lastSize = mod, size
 		a.applyBoardFile(bf, nil)
+		// 旧数据被归到一边这类提示只有加载时才知道，不提示会让用户以为任务丢了。
+		if warnings := takeBoardWarnings(); len(warnings) > 0 {
+			a.setBanner(warnings[0], "")
+		}
 	})
 }
 

@@ -1044,24 +1044,79 @@ func TestBoardSwitchRejectsUnreadableSource(t *testing.T) {
 	}
 }
 
-func TestBoardLegacyInvalidFileStopsWrites(t *testing.T) {
-	withTempBoardConfig(t)
-	path, err := configFile("board.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestBoardCorruptLegacyBoardIsBackedUpAndUnblocked(t *testing.T) {
+	cfgDir := withTempBoardConfig(t)
+	TakeBoardWarnings()
+	path := filepath.Join(cfgDir, "Xylring", "board.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := BoardAddTask("task", "", BoardTodo, nil); err == nil {
-		t.Fatal("invalid legacy board must stop writes")
+	bf, task, err := BoardAddTask("still usable", "", BoardTodo, nil)
+	if err != nil {
+		t.Fatalf("corrupt legacy board blocked the board: %v", err)
 	}
-	b, err := os.ReadFile(path)
-	if err != nil || string(b) != "{" {
-		t.Fatalf("legacy data changed: %q %v", b, err)
+	if len(bf.Tasks) != 1 || task.ID != "T-1" {
+		t.Fatalf("unexpected board after migration: %+v", bf)
+	}
+	matches, err := filepath.Glob(path + ".corrupt-*.bak")
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("corrupt legacy file was not kept aside: %v %v", matches, err)
+	}
+	if b, err := os.ReadFile(matches[0]); err != nil || string(b) != "{" {
+		t.Fatalf("backup content changed: %q %v", b, err)
+	}
+	warnings := TakeBoardWarnings()
+	if len(warnings) != 1 || !strings.Contains(warnings[0], ".corrupt-") {
+		t.Fatalf("missing warning about the backup: %v", warnings)
+	}
+}
+
+func TestBoardCorruptLocationConfigCanBeRepairedBySwitching(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := BoardAddTask("source", "", BoardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	loc, err := boardLocationFilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(loc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loc, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 位置丢了就不知道当前看板在哪，普通写入必须停下。
+	if _, _, err := BoardAddTask("blocked", "", BoardTodo, nil); err == nil {
+		t.Fatal("broken location config must stop writes")
+	}
+	// 也不能把空看板写进空目录：那会把「找不到」变成「看起来丢了」。
+	if _, err := BoardSwitchStorageDir(t.TempDir(), BoardSwitchAuto); err == nil || !strings.Contains(err.Error(), "location.json") {
+		t.Fatalf("empty target accepted while the location was unknown: %v", err)
+	}
+
+	// 指向一个已有看板的目录，能借这次切换把位置配置写回去。
+	target := t.TempDir()
+	targetBoard := BoardFile{Version: 1, NextSeq: 2, Tasks: []BoardTask{{ID: "T-1", Title: "target", Status: BoardTodo}}}
+	if err := WriteBoardFileAtomic(filepath.Join(target, "board.json"), targetBoard); err != nil {
+		t.Fatal(err)
+	}
+	got, err := BoardSwitchStorageDir(target, BoardSwitchMergeTarget)
+	if err != nil {
+		t.Fatalf("repair switch: %v", err)
+	}
+	if len(got.Tasks) != 1 || got.Tasks[0].Title != "target" {
+		t.Fatalf("repair lost target data: %+v", got)
+	}
+	if _, err := os.Stat(loc); err != nil {
+		t.Fatalf("location config was not repaired: %v", err)
+	}
+	if _, _, err := BoardAddTask("after repair", "", BoardTodo, nil); err != nil {
+		t.Fatalf("board still blocked after repair: %v", err)
 	}
 }
 

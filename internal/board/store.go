@@ -269,7 +269,7 @@ func readBoardLocationConfig() (boardLocationConfig, error) {
 	}
 	var cfg boardLocationConfig
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return boardLocationConfig{}, err
+		return boardLocationConfig{}, &BoardLocationConfigError{Path: p, Err: err}
 	}
 	cfg.Dir = strings.TrimSpace(cfg.Dir)
 	if cfg.Dir != "" {
@@ -344,6 +344,59 @@ func BoardLocationInfo() (BoardStorageInfo, error) {
 	}, nil
 }
 
+// BoardLocationConfigError 表示 location.json 存在但解析不了。它只说明
+// 「当前看板在哪个目录」这个指针丢了，看板数据文件本身还在原处。
+type BoardLocationConfigError struct {
+	Path string
+	Err  error
+}
+
+func (e *BoardLocationConfigError) Error() string {
+	return fmt.Sprintf("看板位置配置无法解析（%s）：%v", e.Path, e.Err)
+}
+
+func (e *BoardLocationConfigError) Unwrap() error { return e.Err }
+
+func isBoardLocationConfigError(err error) bool {
+	var target *BoardLocationConfigError
+	return errors.As(err, &target)
+}
+
+var boardWarnings struct {
+	mu    sync.Mutex
+	items []string
+}
+
+// noteBoardWarning 记下一条需要在界面上说清楚的启动提示。
+func noteBoardWarning(message string) {
+	boardWarnings.mu.Lock()
+	defer boardWarnings.mu.Unlock()
+	boardWarnings.items = append(boardWarnings.items, message)
+}
+
+// TakeBoardWarnings 取走尚未展示的启动提示，调用方负责显示。
+func TakeBoardWarnings() []string {
+	boardWarnings.mu.Lock()
+	defer boardWarnings.mu.Unlock()
+	out := boardWarnings.items
+	boardWarnings.items = nil
+	return out
+}
+
+func corruptBoardBackupPath(path string) string {
+	stamp := time.Now().Format("20060102-150405")
+	for seq := 0; seq < 100; seq++ {
+		name := path + ".corrupt-" + stamp + ".bak"
+		if seq > 0 {
+			name = fmt.Sprintf("%s.corrupt-%s-%d.bak", path, stamp, seq)
+		}
+		if _, err := os.Stat(name); os.IsNotExist(err) {
+			return name
+		}
+	}
+	return path + ".corrupt-" + stamp + ".bak"
+}
+
 func migrateLegacyBoardIfNeeded(targetPath string) error {
 	if _, err := os.Stat(targetPath); err == nil {
 		return nil
@@ -380,7 +433,14 @@ func migrateLegacyBoardIfNeeded(targetPath string) error {
 		}
 		bf, err := ReadBoardFileAt(legacyPath)
 		if err != nil {
-			return err
+			// 解析不了就一直挡住默认目录，比丢数据更难恢复：把原文件挪到旁边
+			// 留作凭据，看板照常可用，界面会提示备份位置。
+			bak := corruptBoardBackupPath(legacyPath)
+			if renameErr := os.Rename(legacyPath, bak); renameErr != nil {
+				return err
+			}
+			noteBoardWarning(fmt.Sprintf("旧的看板数据无法解析，已备份为 %s", bak))
+			return nil
 		}
 		if err := WriteBoardFileAtomic(targetPath, bf); err != nil {
 			return err
@@ -1955,26 +2015,54 @@ func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy) (Boar
 	if err := os.MkdirAll(clean, 0o755); err != nil {
 		return BoardFile{}, err
 	}
-	info, err := BoardLocationInfo()
-	if err != nil {
-		return BoardFile{}, err
+	info, infoErr := BoardLocationInfo()
+	brokenLocation := false
+	if infoErr != nil {
+		if !isBoardLocationConfigError(infoErr) {
+			return BoardFile{}, infoErr
+		}
+		// 位置配置坏了只是丢了「当前看板在哪个目录」，数据文件还在原处。
+		// 这时允许指向一个已有看板的目录，借这次切换把位置配置写回去。
+		brokenLocation = true
+		defDir, defErr := boardDefaultDir()
+		if defErr != nil {
+			return BoardFile{}, infoErr
+		}
+		defDir = filepath.Clean(defDir)
+		info = BoardStorageInfo{
+			ActiveDir:  defDir,
+			DefaultDir: defDir,
+			BoardPath:  filepath.Join(defDir, "board.json"),
+			BackupsDir: filepath.Join(defDir, "backups"),
+		}
 	}
-	if filepath.Clean(info.ActiveDir) == clean {
+	if !brokenLocation && filepath.Clean(info.ActiveDir) == clean {
 		return LoadBoardFile()
-	}
-
-	cur, curErr := LoadBoardFile()
-	if curErr != nil && strategy != BoardSwitchUseTarget {
-		return BoardFile{}, curErr
 	}
 
 	targetPath := filepath.Join(clean, "board.json")
 	hasTarget, _, probeErr := BoardProbeDir(clean)
-	if curErr != nil && !hasTarget {
-		return BoardFile{}, curErr
-	}
-	if probeErr != nil && strategy != BoardSwitchOverwriteTarget {
-		return BoardFile{}, probeErr
+	var cur BoardFile
+	if brokenLocation {
+		// 只接受已有看板的目录：把空看板写进空目录会把「找不到旧看板」变成
+		// 「看起来像丢了数据」。没有可接管的看板时，只能让用户去修那个文件。
+		if !hasTarget || probeErr != nil {
+			cfgPath, _ := boardLocationFilePath()
+			return BoardFile{}, fmt.Errorf("看板位置配置无法解析，目标目录也没有可用的看板数据；请修复或删除 %s", cfgPath)
+		}
+		strategy = BoardSwitchUseTarget
+	} else {
+		var curErr error
+		cur, curErr = LoadBoardFile()
+		if curErr != nil && strategy != BoardSwitchUseTarget {
+			return BoardFile{}, curErr
+		}
+		if curErr != nil && !hasTarget {
+			return BoardFile{}, curErr
+		}
+		if probeErr != nil && strategy != BoardSwitchOverwriteTarget {
+			return BoardFile{}, probeErr
+		}
 	}
 
 	var result BoardFile
