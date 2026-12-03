@@ -525,7 +525,7 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 				if wt.prunable != "" {
 					a.openWorktreeRemoveModal(rows[a.repoSel].parentRepo, *wt)
 				} else {
-					a.openRepo(wt.path)
+					a.openWorktreeRepo(rows[a.repoSel].parentRepo, *wt)
 				}
 			} else {
 				a.openRoot(visibleItems[rows[a.repoSel].repo])

@@ -136,6 +136,7 @@ type app struct {
 	discard            discardDialog
 	showWorktreeRemove bool
 	wtRemove           worktreeDialog
+	wtProbing          map[string]bool
 	showPush           bool
 	push               pushDialog
 	showBoard          bool

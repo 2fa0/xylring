@@ -613,29 +613,244 @@ func (a *app) worktreeCommitDraft(wtPath string) string {
 	return ""
 }
 
-func (a *app) finishWorktreeCleanup(parentRepo, removedPath, toastMsg string) {
-	if removedPath != "" {
-		if idx := a.tabIndex(removedPath); idx >= 0 {
-			a.closeTab(idx)
+func findWorktreeInList(list []repoWorktree, wtPath string) (repoWorktree, bool) {
+	for _, wt := range list {
+		if sameWorktreePath(wt.path, wtPath) {
+			return wt, true
 		}
-		a.preservedRepos = slices.DeleteFunc(a.preservedRepos, func(r savedRepo) bool {
-			return sameWorktreePath(r.Path, removedPath)
-		})
-		if slices.Contains(a.recent, removedPath) {
-			a.setRecent(slices.DeleteFunc(slices.Clone(a.recent), func(p string) bool { return p == removedPath }))
+	}
+	return repoWorktree{}, false
+}
+
+func (a *app) tabByPathMatching(path string) *repoTab {
+	if path == "" {
+		return nil
+	}
+	if tab := a.tabByPath(path); tab != nil {
+		return tab
+	}
+	for _, t := range a.tabs {
+		if t != nil && !t.closed && sameWorktreePath(t.path, path) {
+			return t
 		}
-		a.found = slices.DeleteFunc(a.found, func(p string) bool { return p == removedPath })
-		if a.bannerPath == removedPath {
-			a.setBanner("", "")
+	}
+	return nil
+}
+
+func (a *app) findWorktreeParent(wtPath string) string {
+	if wtPath == "" || isDockerRepoPath(wtPath) {
+		return ""
+	}
+	if tab := a.tabByPathMatching(wtPath); tab != nil && tab.worktreeParent != "" && !sameWorktreePath(tab.worktreeParent, wtPath) {
+		return tab.worktreeParent
+	}
+	for _, tab := range a.tabs {
+		if tab == nil || tab.closed || sameWorktreePath(tab.path, wtPath) {
+			continue
 		}
+		if _, ok := findWorktreeInList(tab.worktrees, wtPath); ok {
+			return tab.path
+		}
+	}
+	ordered := a.repoItems()
+	a.summaryMu.Lock()
+	defer a.summaryMu.Unlock()
+	for _, path := range ordered {
+		if sameWorktreePath(path, wtPath) {
+			continue
+		}
+		if s, ok := a.repoSummaries[path]; ok {
+			if _, found := findWorktreeInList(s.worktrees, wtPath); found {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
+func (a *app) applyParentWorktreeList(parentRepo string, linked []repoWorktree) {
+	if parentRepo == "" {
+		return
+	}
+	var prevWorktrees []repoWorktree
+	hasPrev := false
+	if tab := a.tabByPathMatching(parentRepo); tab != nil && tab.loaded {
+		prevWorktrees = tab.worktrees
+		hasPrev = true
+		tab.worktrees = linked
 	}
 	a.summaryMu.Lock()
-	delete(a.repoSummaries, parentRepo)
-	if removedPath != "" {
-		delete(a.repoSummaries, removedPath)
+	if a.repoSummaries == nil {
+		a.repoSummaries = make(map[string]repoSummary)
+	}
+	if old, ok := a.repoSummaries[parentRepo]; ok {
+		if !hasPrev {
+			prevWorktrees = old.worktrees
+		}
+		old.worktrees = linked
+		old.worktreesChecked = time.Now()
+		a.repoSummaries[parentRepo] = old
 	}
 	a.summaryMu.Unlock()
-	if tab := a.tabByPath(parentRepo); tab != nil {
+	a.reconcileRemovedWorktrees(parentRepo, prevWorktrees, linked)
+}
+
+func (a *app) reconcileRemovedWorktrees(parentRepo string, prev, next []repoWorktree) {
+	if parentRepo == "" {
+		return
+	}
+	var removed []string
+	appendUnique := func(path string) {
+		if path == "" || isDockerRepoPath(path) || isGitWorkTree(path) {
+			return
+		}
+		for _, existing := range removed {
+			if sameWorktreePath(existing, path) {
+				return
+			}
+		}
+		removed = append(removed, path)
+	}
+	for _, wt := range prev {
+		if _, ok := findWorktreeInList(next, wt.path); !ok {
+			appendUnique(wt.path)
+		}
+	}
+	for _, tab := range a.tabs {
+		if tab == nil || tab.closed || tab.worktreeParent == "" || !sameWorktreePath(tab.worktreeParent, parentRepo) {
+			continue
+		}
+		if _, ok := findWorktreeInList(next, tab.path); !ok {
+			appendUnique(tab.path)
+		}
+	}
+	for _, path := range removed {
+		a.cleanupRemovedWorktreeState(parentRepo, path)
+	}
+}
+
+func (a *app) probeParentWorktreeRemoval(parentRepo, wtPath string, keepRunning func() bool, onDone func()) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		linked, err := listWorktrees(ctx, parentRepo)
+		a.post(func() {
+			if onDone != nil {
+				onDone()
+			}
+			if a.closed || (keepRunning != nil && !keepRunning()) || err != nil {
+				return
+			}
+			a.applyParentWorktreeList(parentRepo, linked)
+			if _, ok := findWorktreeInList(linked, wtPath); !ok && !isGitWorkTree(wtPath) {
+				a.cleanupRemovedWorktreeState(parentRepo, wtPath)
+			}
+		})
+	}()
+}
+
+func (a *app) probeRemovedWorktreeForTab(t *repoTab) {
+	if a.closed || t == nil || t.closed || t.wtParentChecking || isDockerRepoPath(t.path) {
+		return
+	}
+	if !t.wtParentCheckedAt.IsZero() && time.Since(t.wtParentCheckedAt) < 10*time.Second {
+		return
+	}
+	parentRepo := a.findWorktreeParent(t.path)
+	if parentRepo == "" {
+		return
+	}
+	t.wtParentChecking = true
+	t.wtParentCheckedAt = time.Now()
+	tabPath, gen := t.path, t.generation
+	a.probeParentWorktreeRemoval(parentRepo, tabPath, func() bool {
+		return !t.closed && t.generation == gen
+	}, func() {
+		t.wtParentChecking = false
+	})
+}
+
+func (a *app) probeRemovedWorktreePath(parentRepo, wtPath string) {
+	if a.closed || parentRepo == "" || wtPath == "" || isDockerRepoPath(wtPath) {
+		return
+	}
+	wtKey := evalPathPrefix(wtPath)
+	if a.wtProbing[wtKey] {
+		return
+	}
+	if a.wtProbing == nil {
+		a.wtProbing = make(map[string]bool)
+	}
+	a.wtProbing[wtKey] = true
+	a.probeParentWorktreeRemoval(parentRepo, wtPath, nil, func() {
+		delete(a.wtProbing, wtKey)
+	})
+}
+
+func (a *app) cleanupRemovedWorktreeState(parentRepo, removedPath string) {
+	if removedPath == "" {
+		return
+	}
+	activePath := ""
+	if active := a.activeTab(); active != nil {
+		activePath = active.path
+	}
+	wasActive := activePath != "" && sameWorktreePath(activePath, removedPath)
+
+	if wasActive && parentRepo != "" {
+		for i, tab := range a.tabs {
+			if sameWorktreePath(tab.path, parentRepo) && !sameWorktreePath(tab.path, removedPath) {
+				a.activate(i)
+				break
+			}
+		}
+	}
+	for i := len(a.tabs) - 1; i >= 0; i-- {
+		if sameWorktreePath(a.tabs[i].path, removedPath) {
+			a.closeTab(i)
+		}
+	}
+	a.preservedRepos = slices.DeleteFunc(a.preservedRepos, func(r savedRepo) bool {
+		return sameWorktreePath(r.Path, removedPath)
+	})
+	if slices.ContainsFunc(a.recent, func(p string) bool { return sameWorktreePath(p, removedPath) }) {
+		a.setRecent(slices.DeleteFunc(slices.Clone(a.recent), func(p string) bool {
+			return sameWorktreePath(p, removedPath)
+		}))
+	}
+	a.found = slices.DeleteFunc(a.found, func(p string) bool {
+		return sameWorktreePath(p, removedPath)
+	})
+	if a.foundFrom != "" && sameWorktreePath(a.foundFrom, removedPath) {
+		if len(a.found) == 0 {
+			a.foundFrom = ""
+		} else if parentRepo != "" {
+			a.foundFrom = parentRepo
+		}
+	}
+	if a.bannerPath != "" && sameWorktreePath(a.bannerPath, removedPath) {
+		a.setBanner("", "")
+	}
+	a.summaryMu.Lock()
+	for k := range a.repoSummaries {
+		if sameWorktreePath(k, removedPath) {
+			delete(a.repoSummaries, k)
+		}
+	}
+	a.summaryMu.Unlock()
+
+	if wasActive && parentRepo != "" && a.tabByPathMatching(parentRepo) == nil &&
+		slices.ContainsFunc(a.found, func(p string) bool { return sameWorktreePath(p, parentRepo) }) {
+		a.openRoot(parentRepo)
+	}
+}
+
+func (a *app) finishWorktreeCleanup(parentRepo, removedPath, toastMsg string) {
+	a.cleanupRemovedWorktreeState(parentRepo, removedPath)
+	a.summaryMu.Lock()
+	delete(a.repoSummaries, parentRepo)
+	a.summaryMu.Unlock()
+	if tab := a.tabByPathMatching(parentRepo); tab != nil {
 		a.reload(tab)
 	} else {
 		a.refreshRepoSummary(parentRepo)

@@ -284,15 +284,25 @@ func (a *app) installRepoSummary(path string, result repoSummary) {
 		a.repoSummaries = make(map[string]repoSummary)
 	}
 	old, ok := a.repoSummaries[path]
+	prevWorktrees := old.worktrees
 	tabChanged := false
 	if result.worktreesChecked.IsZero() {
 		result.worktrees, result.worktreesChecked = old.worktrees, old.worktreesChecked
 	} else if tab := a.tabByPath(path); tab != nil && tab.loaded && !slices.Equal(tab.worktrees, result.worktrees) {
+		prevWorktrees = tab.worktrees
 		tab.worktrees = result.worktrees
 		tabChanged = true
 	}
 	a.repoSummaries[path] = result
 	a.summaryMu.Unlock()
+	if !result.worktreesChecked.IsZero() {
+		a.reconcileRemovedWorktrees(path, prevWorktrees, result.worktrees)
+	}
+	if result.branch == "仓库不可用" && (!ok || old.branch != "仓库不可用") {
+		if parentRepo := a.findWorktreeParent(path); parentRepo != "" {
+			a.probeRemovedWorktreePath(parentRepo, path)
+		}
+	}
 	if (tabChanged || !ok || !repoSummaryEqual(old, result)) && a.win != nil {
 		a.win.Invalidate()
 	}

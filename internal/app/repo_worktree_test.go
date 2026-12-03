@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -362,5 +363,304 @@ func TestWorktreeWSLPathAndCheckErrorDisablesConfirm(t *testing.T) {
 		if a.wtRemove.busy {
 			t.Fatal("expected confirm button to be disabled when check.err is set")
 		}
+	}
+}
+
+func TestOpenWorktreeRepoDoesNotPolluteFound(t *testing.T) {
+	workspace := t.TempDir()
+	mainDir := filepath.Join(workspace, "main-repo")
+	otherDir := filepath.Join(workspace, "other-repo")
+	initGitDir(t, mainDir)
+	initGitDir(t, otherDir)
+	ctx := context.Background()
+	for _, d := range []string{mainDir, otherDir} {
+		if _, err := runGit(ctx, d, "config", "user.name", "Tester"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runGit(ctx, d, "config", "user.email", "tester@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runGit(ctx, d, "config", "commit.gpgsign", "false"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runGit(ctx, d, "commit", "--allow-empty", "-m", "init"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wtDir := filepath.Join(workspace, "main-repo-feat")
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "feat", wtDir); err != nil {
+		t.Fatal(err)
+	}
+	mainRoot, err := repoRoot(ctx, mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRoot, err := repoRoot(ctx, otherDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtRoot, err := repoRoot(ctx, wtDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsRoot, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updates := make(chan func(), 64)
+	a := &app{
+		found:     []string{mainRoot, otherRoot},
+		foundFrom: wsRoot,
+		dispatch:  func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	a.openWorktreeRepo(mainRoot, repoWorktree{path: wtRoot, branch: "feat"})
+	waitUpdates(t, updates, func() bool { return a.tabByPath(wtRoot) != nil })
+
+	if a.foundFrom != wsRoot {
+		t.Fatalf("foundFrom overwritten: got %q, want %q", a.foundFrom, wsRoot)
+	}
+	if slices.Contains(a.found, wtRoot) {
+		t.Fatalf("worktree path leaked into found: %v", a.found)
+	}
+	if tab := a.tabByPath(wtRoot); tab == nil || tab.worktreeParent != mainRoot {
+		t.Fatalf("expected worktreeParent %q, got %+v", mainRoot, tab)
+	}
+}
+
+func TestExternalWorktreeRemovalCleansUpTabAndFound(t *testing.T) {
+	for _, activeSide := range []string{"parent", "worktree"} {
+		t.Run(activeSide, func(t *testing.T) {
+			workspace := t.TempDir()
+			mainDir := filepath.Join(workspace, "demo-repo")
+			otherDir := filepath.Join(workspace, "other-repo")
+			initGitDir(t, mainDir)
+			initGitDir(t, otherDir)
+			ctx := context.Background()
+			for _, d := range []string{mainDir, otherDir} {
+				if _, err := runGit(ctx, d, "config", "user.name", "Tester"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runGit(ctx, d, "config", "user.email", "tester@example.com"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runGit(ctx, d, "config", "commit.gpgsign", "false"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runGit(ctx, d, "commit", "--allow-empty", "-m", "init"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wtDir := filepath.Join(workspace, "demo-repo-wt")
+			if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "feat/demo", wtDir); err != nil {
+				t.Fatal(err)
+			}
+
+			mainRoot, err := repoRoot(ctx, mainDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			otherRoot, err := repoRoot(ctx, otherDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wtRoot, err := repoRoot(ctx, wtDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			updates := make(chan func(), 128)
+			a := &app{
+				found:     []string{mainRoot, otherRoot, wtRoot},
+				foundFrom: workspace,
+				recent:    []string{wtRoot, mainRoot},
+				dispatch:  func(fn func()) { updates <- fn },
+			}
+			defer func() {
+				a.closed = true
+				for _, tab := range a.tabs {
+					tab.closed = true
+					tab.cancel()
+				}
+			}()
+
+			a.openRoot(mainRoot)
+			waitUpdates(t, updates, func() bool {
+				p := a.tabByPath(mainRoot)
+				return p != nil && p.loaded && !p.loading
+			})
+			a.openRoot(otherRoot)
+			waitUpdates(t, updates, func() bool {
+				o := a.tabByPath(otherRoot)
+				return o != nil && o.loaded && !o.loading
+			})
+			a.openWorktreeRepo(mainRoot, repoWorktree{path: wtRoot, branch: "feat/demo"})
+			waitUpdates(t, updates, func() bool {
+				w := a.tabByPath(wtRoot)
+				return w != nil && w.loaded && !w.loading
+			})
+
+			if activeSide == "parent" {
+				a.activate(a.tabIndex(mainRoot))
+			} else {
+				a.activate(a.tabIndex(wtRoot))
+			}
+
+			// Simulate merging and externally deleting the worktree.
+			if _, err := runGit(ctx, mainRoot, "worktree", "remove", wtRoot); err != nil {
+				t.Fatal(err)
+			}
+
+			if activeSide == "parent" {
+				p := a.tabByPath(mainRoot)
+				p.refsChecked = time.Time{}
+				a.checkActiveRepo()
+			} else {
+				a.checkActiveRepo()
+			}
+
+			waitUpdates(t, updates, func() bool {
+				return a.tabByPath(wtRoot) == nil && !slices.Contains(a.found, wtRoot)
+			})
+
+			if slices.Contains(a.recent, wtRoot) {
+				t.Fatalf("removed worktree remained in recent: %v", a.recent)
+			}
+			for _, row := range a.sidebarRows(a.repoItems()) {
+				if sameWorktreePath(row.path, wtRoot) {
+					t.Fatalf("removed worktree still in sidebar rows: %+v", row)
+				}
+			}
+			if activeSide == "worktree" {
+				if cur := a.activeTab(); cur == nil || cur.path != mainRoot {
+					t.Fatalf("expected active tab to return to parent %q, got %+v", mainRoot, cur)
+				}
+			}
+		})
+	}
+}
+
+func TestFinishWorktreeCleanupMatchesSymlinkedPaths(t *testing.T) {
+	base := t.TempDir()
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkBase := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(realBase, linkBase); err != nil {
+		t.Fatal(err)
+	}
+
+	parentReal := filepath.Join(realBase, "main")
+	wtReal := filepath.Join(realBase, "wt")
+	wtLink := filepath.Join(linkBase, "wt")
+	otherReal := filepath.Join(realBase, "other")
+
+	updates := make(chan func(), 64)
+	a := &app{
+		tabs: []*repoTab{
+			{id: 1, path: parentReal, loaded: true},
+			{id: 2, path: otherReal, loaded: true},
+			{id: 3, path: wtLink, loaded: true},
+		},
+		active:   2,
+		found:    []string{parentReal, otherReal, wtLink},
+		recent:   []string{wtLink, parentReal},
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	a.finishWorktreeCleanup(parentReal, wtReal, "已移除工作树")
+
+	if a.tabByPathMatching(wtReal) != nil {
+		t.Fatalf("expected symlinked worktree tab closed, tabs=%+v", a.tabs)
+	}
+	if slices.ContainsFunc(a.found, func(p string) bool { return sameWorktreePath(p, wtReal) }) {
+		t.Fatalf("expected symlinked worktree removed from found: %v", a.found)
+	}
+	if slices.ContainsFunc(a.recent, func(p string) bool { return sameWorktreePath(p, wtReal) }) {
+		t.Fatalf("expected symlinked worktree removed from recent: %v", a.recent)
+	}
+	if cur := a.activeTab(); cur == nil || cur.path != parentReal {
+		t.Fatalf("expected active tab switched to parent %q, got %+v", parentReal, cur)
+	}
+}
+
+func TestWorktreeOpenedDirectlyDiscoversParentAndCleansUp(t *testing.T) {
+	workspace := t.TempDir()
+	mainDir := filepath.Join(workspace, "main-repo")
+	initGitDir(t, mainDir)
+	ctx := context.Background()
+	if _, err := runGit(ctx, mainDir, "config", "user.name", "Tester"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "user.email", "tester@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "config", "commit.gpgsign", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, mainDir, "commit", "--allow-empty", "-m", "init"); err != nil {
+		t.Fatal(err)
+	}
+	wtDir := filepath.Join(workspace, "main-repo-side")
+	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "side", wtDir); err != nil {
+		t.Fatal(err)
+	}
+	mainRoot, err := repoRoot(ctx, mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtRoot, err := repoRoot(ctx, wtDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updates := make(chan func(), 64)
+	a := &app{
+		found:    []string{mainRoot, wtRoot},
+		dispatch: func(fn func()) { updates <- fn },
+	}
+	defer func() {
+		a.closed = true
+		for _, tab := range a.tabs {
+			tab.closed = true
+			tab.cancel()
+		}
+	}()
+
+	// Open worktree directly without openWorktreeRepo (e.g. session restore or direct path).
+	a.openRoot(wtRoot)
+	waitUpdates(t, updates, func() bool {
+		w := a.tabByPath(wtRoot)
+		return w != nil && w.loaded && !w.loading
+	})
+	if got := a.tabByPath(wtRoot).worktreeParent; got != mainRoot {
+		t.Fatalf("expected loadMeta to discover worktreeParent %q, got %q", mainRoot, got)
+	}
+
+	if _, err := runGit(ctx, mainRoot, "worktree", "remove", wtRoot); err != nil {
+		t.Fatal(err)
+	}
+	a.checkActiveRepo()
+	waitUpdates(t, updates, func() bool {
+		return a.tabByPath(wtRoot) == nil && !slices.Contains(a.found, wtRoot)
+	})
+	if cur := a.activeTab(); cur == nil || cur.path != mainRoot {
+		t.Fatalf("expected active tab to fall back to parent %q, got %+v", mainRoot, cur)
 	}
 }

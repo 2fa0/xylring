@@ -20,6 +20,7 @@ type savedRepo struct {
 	Commit           string
 	File             string
 	DockerName       string          `json:"docker_name,omitempty"`
+	WorktreeParent   string          `json:"worktree_parent,omitempty"`
 	Provenance       savedProvenance `json:"provenance,omitempty"`
 	ProvenanceEdited bool            `json:"provenance_edited,omitempty"`
 }
@@ -321,6 +322,9 @@ func mergeSavedRepoIntoTab(tab *repoTab, saved savedRepo) {
 		}
 		tab.commitProvEdited = saved.ProvenanceEdited
 	}
+	if tab.worktreeParent == "" && saved.WorktreeParent != "" {
+		tab.worktreeParent = saved.WorktreeParent
+	}
 	if tab.pendingSession == nil && tab.inspecting == zeroHash && tab.restore == nil && (saved.Commit != "" || saved.File != "") {
 		savedCopy := saved
 		tab.pendingSession = &savedCopy
@@ -369,6 +373,7 @@ func sessionRepoFields(t *repoTab) (savedRepo, [20]byte) {
 	}
 	return savedRepo{
 		Path: t.path, Draft: t.commitMsg, Amend: t.commitAmend, Commit: commit, File: f, DockerName: name,
+		WorktreeParent:   t.worktreeParent,
 		Provenance:       savedProvenance{Agent: t.commitProv.Agent, Model: t.commitProv.Model, Attribution: t.commitProv.Attribution},
 		ProvenanceEdited: t.commitProvEdited,
 	}, hash

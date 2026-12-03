@@ -197,6 +197,14 @@ func (a *app) pickWSLRepo() {
 }
 
 func (a *app) openRepo(path string) {
+	a.openRepoWithOptions(path, "", true)
+}
+
+func (a *app) openWorktreeRepo(parentRepo string, wt repoWorktree) {
+	a.openRepoWithOptions(wt.path, parentRepo, false)
+}
+
+func (a *app) openRepoWithOptions(path, worktreeParent string, scan bool) {
 	if isDockerRepoPath(path) {
 		go func() {
 			// 容器仓库的恢复要多花几条 docker 命令：容器检查、端点核对、Git 探测。
@@ -210,6 +218,11 @@ func (a *app) openRepo(path string) {
 					return
 				}
 				a.openRoot(root)
+				if worktreeParent != "" {
+					if t := a.tabByPath(root); t != nil {
+						t.worktreeParent = worktreeParent
+					}
+				}
 			})
 		}()
 		return
@@ -221,16 +234,43 @@ func (a *app) openRepo(path string) {
 		if _, statErr := os.Stat(path); statErr == nil && !isGitWorkTree(path) {
 			err = errRepoUnavailable
 		}
+		var parentWorktrees []repoWorktree
+		var parentChecked bool
+		if err != nil && worktreeParent != "" && (isRepoUnavailable(err) || errors.Is(err, errRepoMissing)) {
+			if linked, werr := listWorktrees(ctx, worktreeParent); werr == nil {
+				parentWorktrees = linked
+				parentChecked = true
+			}
+		}
 		a.post(func() {
 			if err != nil {
+				if parentChecked {
+					a.applyParentWorktreeList(worktreeParent, parentWorktrees)
+					if freshWt, ok := findWorktreeInList(parentWorktrees, path); ok {
+						if freshWt.prunable != "" {
+							a.openWorktreeRemoveModal(worktreeParent, freshWt)
+							return
+						}
+					} else if !isGitWorkTree(path) {
+						a.cleanupRemovedWorktreeState(worktreeParent, path)
+						return
+					}
+				}
 				log.Printf("openRepo failed path=%q err=%q", path, err)
 				a.setBanner(trimMsg(err.Error()), path)
 				return
 			}
 			a.openRoot(root)
-			// 导入目录会扫描它下面的仓库；最近仓库只留了一个路径，打开后补扫一次，
-			// 仓库里嵌套的仓库照旧列在左侧。
-			a.scanRepos(root, false)
+			if worktreeParent != "" {
+				if t := a.tabByPath(root); t != nil {
+					t.worktreeParent = worktreeParent
+				}
+			}
+			if scan {
+				// 导入目录会扫描它下面的仓库；最近仓库只留了一个路径，打开后补扫一次，
+				// 仓库里嵌套的仓库照旧列在左侧。
+				a.scanRepos(root, false)
+			}
 		})
 	}()
 }
@@ -640,6 +680,7 @@ func (a *app) reload(t *repoTab) {
 	firstLoad := !t.loaded && t.restore == nil
 	t.worktreeCache = nil
 	t.nextRepoCheck, t.repoCheckDelay = time.Time{}, 0
+	t.wtParentCheckedAt = time.Time{}
 	t.loading = true
 	t.historyStarted = time.Now()
 	t.err, t.locateErr, t.notice = "", "", ""
@@ -873,13 +914,21 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 	}
 	t.ahead, t.behind, t.upstream, t.hasUpstream = meta.ahead, meta.behind, meta.upstream, meta.hasUpstream
 	// 分页重建的 meta 不带工作树（nil），只有整仓加载才覆盖列表。
+	var prevWorktrees []repoWorktree
 	if meta.worktrees != nil {
+		prevWorktrees = t.worktrees
 		t.worktrees = meta.worktrees
+	}
+	if meta.worktreeParent != "" {
+		t.worktreeParent = meta.worktreeParent
 	}
 	t.incoming, t.outgoing = hashSet(meta.incoming), hashSet(meta.outgoing)
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
 		summary := a.repoSummaries[t.path]
+		if meta.worktrees != nil && len(prevWorktrees) == 0 {
+			prevWorktrees = summary.worktrees
+		}
 		summary.branch, summary.dirty, summary.checked = t.branch, t.worktreeCount > 0, time.Now()
 		summary.ahead, summary.behind = t.ahead, t.behind
 		summary.upstream, summary.hasUpstream = t.upstream, t.hasUpstream
@@ -889,6 +938,9 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 		a.repoSummaries[t.path] = summary
 	}
 	a.summaryMu.Unlock()
+	if meta.worktrees != nil {
+		a.reconcileRemovedWorktrees(t.path, prevWorktrees, meta.worktrees)
+	}
 	a.installHistoryPage(t, p)
 }
 

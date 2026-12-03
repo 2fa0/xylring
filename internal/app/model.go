@@ -112,9 +112,12 @@ type repoTab struct {
 	behind       int
 	incoming     map[[20]byte]bool // 远端独有；行渲染只做查表。
 	outgoing     map[[20]byte]bool // 本地独有；行渲染只做查表。
-	upstream     string
-	hasUpstream  bool
-	worktrees    []repoWorktree // 挂在仓库行下面的子行，主工作树不在里面。
+	upstream          string
+	hasUpstream       bool
+	worktrees         []repoWorktree // 挂在仓库行下面的子行，主工作树不在里面。
+	worktreeParent    string
+	wtParentChecking  bool
+	wtParentCheckedAt time.Time
 	pullBusy     bool
 	pushBusy     bool
 	commitMsg    string

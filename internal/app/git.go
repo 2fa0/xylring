@@ -755,9 +755,10 @@ type repoMeta struct {
 	behind      int
 	incoming    [][20]byte
 	outgoing    [][20]byte
-	upstream    string
-	hasUpstream bool
-	worktrees   []repoWorktree // nil 表示「不知道」，分页重建的 meta 用它保留已有列表。
+	upstream       string
+	hasUpstream    bool
+	worktrees      []repoWorktree // nil 表示「不知道」，分页重建的 meta 用它保留已有列表。
+	worktreeParent string
 }
 
 var errRepoUnavailable = errors.New("仓库不可用：.git 已被删除或无法访问。恢复 .git 或重新初始化后将自动重新加载；git init 不会恢复原提交历史。")
@@ -806,8 +807,11 @@ func loadMeta(ctx context.Context, dir string) (repoMeta, error) {
 	m.worktrees = []repoWorktree{}
 	// 第一版不打开 linked worktree，也不把容器内的工作树路径映射成本机路径。
 	if !isDockerRepoPath(dir) {
-		if linked, werr := listWorktrees(ctx, dir); werr == nil {
+		if linked, mainWt, werr := listWorktreesWithMain(ctx, dir); werr == nil {
 			m.worktrees = linked
+			if mainWt != "" && !sameWorktreePath(mainWt, dir) {
+				m.worktreeParent = mainWt
+			}
 		}
 	}
 	m.operation, err = operationState(ctx, dir)
@@ -820,11 +824,20 @@ func loadMeta(ctx context.Context, dir string) (repoMeta, error) {
 // listWorktrees 读这个仓库的 linked worktree。主工作树不在结果里：它就是侧栏里
 // 的仓库行本身，重复成子行没有意义。
 func listWorktrees(ctx context.Context, dir string) ([]repoWorktree, error) {
+	linked, _, err := listWorktreesWithMain(ctx, dir)
+	return linked, err
+}
+
+func listWorktreesWithMain(ctx context.Context, dir string) ([]repoWorktree, string, error) {
 	raw, err := runGit(ctx, dir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	all := parseWorktreeListForRepo(dir, raw)
+	var mainPath string
+	if len(all) > 0 && !all[0].bare {
+		mainPath = all[0].path
+	}
 	self := canonicalRepoDir(dir)
 	linked := make([]repoWorktree, 0, len(all))
 	for i, wt := range all {
@@ -835,7 +848,7 @@ func listWorktrees(ctx context.Context, dir string) ([]repoWorktree, error) {
 		}
 		linked = append(linked, wt)
 	}
-	return linked, nil
+	return linked, mainPath, nil
 }
 
 // parseWorktreeList 解析 `git worktree list --porcelain -z`：字段以 \0 分隔，

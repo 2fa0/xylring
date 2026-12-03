@@ -159,7 +159,20 @@ func (a *app) checkActiveRepo() {
 				return
 			}
 			if full && !slices.Equal(t.worktrees, meta.worktrees) {
+				prevWorktrees := t.worktrees
 				t.worktrees = meta.worktrees
+				a.summaryMu.Lock()
+				if a.repoSummaries != nil {
+					if summary, ok := a.repoSummaries[t.path]; ok {
+						if len(prevWorktrees) == 0 {
+							prevWorktrees = summary.worktrees
+						}
+						summary.worktrees, summary.worktreesChecked = meta.worktrees, time.Now()
+						a.repoSummaries[t.path] = summary
+					}
+				}
+				a.summaryMu.Unlock()
+				a.reconcileRemovedWorktrees(t.path, prevWorktrees, meta.worktrees)
 				changed = true
 			}
 			if dirtyChanged {
@@ -213,6 +226,7 @@ func (a *app) resetRepoHistory(t *repoTab) {
 	t.fetchFailCount = 0
 	t.nextAutoFetch = time.Time{}
 	t.unavailable = false
+	t.wtParentCheckedAt = time.Time{}
 }
 
 func (a *app) markRepoUnavailable(t *repoTab) {
@@ -222,4 +236,5 @@ func (a *app) markRepoUnavailable(t *repoTab) {
 	t.loaded, t.unavailable = true, true
 	t.branch = "仓库不可用"
 	t.err = errRepoUnavailable.Error()
+	a.probeRemovedWorktreeForTab(t)
 }
