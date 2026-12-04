@@ -948,3 +948,105 @@ func TestBoardShelvesResizableAndSideBySide(t *testing.T) {
 		t.Fatalf("expected done column to the right of hold column, got hold.X=%v done.X=%v", holdBtnBoth.X, doneBtnBoth.X)
 	}
 }
+
+func TestBoardShelvesResizableInNarrowWindowWithSidebar(t *testing.T) {
+	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
+	var tasks []boardTask
+	for i := range 24 {
+		tasks = append(tasks,
+			boardTask{ID: fmt.Sprintf("T-%d", i+1), Title: fmt.Sprintf("Active task %02d", i+1), Status: boardTodo},
+			boardTask{ID: fmt.Sprintf("T-%d", i+101), Title: fmt.Sprintf("Hold task %02d", i+1), Status: boardHold},
+			boardTask{ID: fmt.Sprintf("T-%d", i+201), Title: fmt.Sprintf("Done task %02d", i+1), Status: boardDone},
+		)
+	}
+	a := &app{
+		showBoard: true,
+		tabs:      []*repoTab{tab},
+		repoSplit: 320,
+		board:     boardState{loaded: true, file: boardFile{Tasks: tasks}},
+	}
+	tt := ui.NewTester(a.view, 1024, 760)
+	defer retireTester(tt)
+	tt.Frame()
+	if !a.board.wall.stacked {
+		t.Fatal("expected the sidebar to leave a narrow board")
+	}
+
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	bounds := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok || r.W <= 0 || r.H <= 0 {
+			t.Fatalf("%q is not visible: %+v", label, r)
+		}
+		return r
+	}
+	splitter := func() (ui.Rect, bool) {
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleSplitter && node.Bounds.W > node.Bounds.H {
+				return node.Bounds, true
+			}
+		}
+		return ui.Rect{}, false
+	}
+
+	if _, ok := splitter(); ok {
+		t.Fatal("collapsed shelves should not have a horizontal divider")
+	}
+	click("已完成")
+	div, ok := splitter()
+	if !a.board.doneExpanded || !ok {
+		t.Fatal("expanding done in a narrow board should show the horizontal divider")
+	}
+	if a.board.shelvesPercent != boardShelvesDefaultPercent {
+		t.Fatalf("initial shelf share = %v, want %v", a.board.shelvesPercent, boardShelvesDefaultPercent)
+	}
+	if card, done := bounds("Active task 01"), bounds("已完成"); card.Y >= div.Y || done.Y <= div.Y {
+		t.Fatalf("expected active cards above the divider and done below it: card=%+v divider=%+v done=%+v", card, div, done)
+	}
+
+	x, y := div.X+div.W/2, div.Y+div.H/2
+	tt.Press(x, y)
+	tt.Move(x, y-100)
+	tt.Release(x, y-100)
+	tt.Frame()
+	moved, ok := splitter()
+	if !ok || moved.Y >= div.Y || a.board.shelvesPercent <= boardShelvesDefaultPercent {
+		t.Fatalf("drag did not increase shelf height: before=%+v after=%+v share=%v", div, moved, a.board.shelvesPercent)
+	}
+	y = moved.Y + moved.H/2
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Frame()
+	reset, ok := splitter()
+	if !ok || a.board.shelvesPercent != boardShelvesDefaultPercent || reset.Y != div.Y {
+		t.Fatalf("double click did not restore the divider: initial=%+v reset=%+v share=%v", div, reset, a.board.shelvesPercent)
+	}
+
+	click("挂起")
+	hold, done := bounds("挂起"), bounds("已完成")
+	if !a.board.holdExpanded || !a.board.doneExpanded || hold.X != done.X || hold.Y >= done.Y {
+		t.Fatalf("expected the expanded shelves to stack: hold=%+v done=%+v", hold, done)
+	}
+	firstHold, firstDone := bounds("Hold task 01"), bounds("Done task 01")
+	tt.Scroll(firstHold.X+4, firstHold.Y+4, 0, 90)
+	tt.Frame()
+	if got := bounds("Hold task 04"); got.Y >= done.Y {
+		t.Fatalf("hold task should scroll within its shelf: row=%+v done=%+v", got, done)
+	}
+	if bounds("挂起") != hold || bounds("已完成") != done || bounds("Done task 01") != firstDone {
+		t.Fatal("scrolling hold should keep both headers and the done list in place")
+	}
+	click("挂起")
+	click("已完成")
+	if _, ok := splitter(); ok {
+		t.Fatal("closing both shelves should remove the horizontal divider")
+	}
+}

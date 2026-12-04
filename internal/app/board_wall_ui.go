@@ -590,40 +590,39 @@ func (a *app) boardContextWall(c *ui.Context) {
 
 	allEmpty := layout.total == 0 && len(holdTasks) == 0 && len(doneTasks) == 0
 
-	if layout.stacked {
-		scrollTop := a.board.wallScroll.Y
-		viewportH := float32(600)
-		if b := a.board.wallScroll.Handle.Bounds(c); b.H > 0 {
-			viewportH = b.H
-		}
-		ui.Scroll(c.Key("board-wall-scroll")).Fill().MinWidth(0).MinHeight(0).
-			TrackScroll(&a.board.wallScroll).Children(func() {
-			ui.Column(c.Key("board-wall-content")).FillWidth().Padding(8, 16, 20, 16).Gap(12).Children(func() {
-				if allEmpty && filtering {
-					a.boardWallEmpty(c, tr("没有匹配的任务"), true)
-				}
-				var laneOffset float32 = 8
-				for li := range layout.lanes {
-					lane := &layout.lanes[li]
-					a.boardSwimlane(c, li, lane, true, filtering, scrollTop-laneOffset-40, viewportH)
-					laneOffset += lane.totalH + 64
-				}
-				a.boardHoldSection(c, holdTasks, holdExpanded, false, false)
-				a.boardDoneSection(c, doneTasks, doneExpanded, false, false)
-			})
-		})
-		return
-	}
-
 	renderSwimlanes := func(inSplit bool) {
-		row := ui.Row(c.Key("board-swimlanes")).MinWidth(0).MinHeight(0).
-			Padding(8, 16, 10, 16).Gap(boardLaneGap).AlignItems(ui.Stretch)
-		if inSplit {
-			row.Fill()
+		var lanes ui.Element
+		if layout.stacked {
+			lanes = ui.Scroll(c.Key("board-wall-scroll")).TrackScroll(&a.board.wallScroll)
 		} else {
-			row.FillWidth().Grow(1)
+			lanes = ui.Row(c.Key("board-swimlanes")).
+				Padding(8, 16, 10, 16).Gap(boardLaneGap).AlignItems(ui.Stretch)
 		}
-		row.Children(func() {
+		lanes.MinWidth(0).MinHeight(0)
+		if inSplit {
+			lanes.Fill()
+		} else {
+			lanes.FillWidth().Grow(1)
+		}
+		if layout.stacked {
+			scrollTop := a.board.wallScroll.Y
+			viewportH := float32(600)
+			if b := a.board.wallScroll.Handle.Bounds(c); b.H > 0 {
+				viewportH = b.H
+			}
+			lanes.Children(func() {
+				ui.Column(c.Key("board-wall-content")).FillWidth().Padding(8, 16, 20, 16).Gap(12).Children(func() {
+					var laneOffset float32 = 8
+					for li := range layout.lanes {
+						lane := &layout.lanes[li]
+						a.boardSwimlane(c, li, lane, true, filtering, scrollTop-laneOffset-40, viewportH)
+						laneOffset += lane.totalH + 64
+					}
+				})
+			})
+			return
+		}
+		lanes.Children(func() {
 			for li := range layout.lanes {
 				lane := &layout.lanes[li]
 				scrollTop := a.board.laneScrolls[li].Y
@@ -659,7 +658,7 @@ func (a *app) boardContextWall(c *ui.Context) {
 		}, func() {
 			ui.Column(c.Key("board-shelves")).Fill().MinWidth(0).MinHeight(0).
 				Padding(6, 16, 10, 16).Gap(4).Children(func() {
-				if holdExpanded && doneExpanded {
+				if !layout.stacked && holdExpanded && doneExpanded {
 					ui.Row(c.Key("board-shelves-columns")).Fill().MinWidth(0).MinHeight(0).
 						Gap(12).AlignItems(ui.Stretch).Children(func() {
 						a.boardHoldSection(c, holdTasks, true, true, true)
