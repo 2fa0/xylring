@@ -631,37 +631,39 @@ func (a *app) sidebarColorFilterBar(c *ui.Context, usedColors []repoColorTag, ha
 				}
 			}
 		})
-		groupBtn := ui.ButtonBase(c.Key("group-repos-by-color")).
-			Role(ui.RoleToggleButton).
-			Label(tr("按颜色分组")).
-			Tooltip(tr("按颜色分组")).
-			Checked(a.repoGroupByColor).
-			Height(22).
-			Padding(0, 8).
-			Radius(11).
-			Center().
-			Shrink(0).
-			Cursor(ui.CursorPointer).
-			Transition(colorMotion())
-		groupCol := t.TextMuted
-		switch {
-		case groupBtn.Pressed():
-			groupBtn.Background(t.SurfacePressed)
-		case a.repoGroupByColor:
-			groupBtn.Background(t.Accent.Alpha(0.12))
-			groupCol = t.Accent
-		case groupBtn.Hovered():
-			groupBtn.Background(t.SurfaceHover.Alpha(0.6))
-		}
-		groupBtn.Children(func() {
-			lbl := ui.Text(c, tr("分组")).FontSize(11).TextColor(groupCol).SingleLine()
-			if a.repoGroupByColor {
-				lbl.FontWeight(500)
+		if a.repoColorFilter == "" {
+			groupBtn := ui.ButtonBase(c.Key("group-repos-by-color")).
+				Role(ui.RoleToggleButton).
+				Label(tr("按颜色分组")).
+				Tooltip(tr("按颜色分组")).
+				Checked(a.repoGroupByColor).
+				Height(22).
+				Padding(0, 8).
+				Radius(11).
+				Center().
+				Shrink(0).
+				Cursor(ui.CursorPointer).
+				Transition(colorMotion())
+			groupCol := t.TextMuted
+			switch {
+			case groupBtn.Pressed():
+				groupBtn.Background(t.SurfacePressed)
+			case a.repoGroupByColor:
+				groupBtn.Background(t.Accent.Alpha(0.12))
+				groupCol = t.Accent
+			case groupBtn.Hovered():
+				groupBtn.Background(t.SurfaceHover.Alpha(0.6))
 			}
-		})
-		if groupBtn.Clicked() {
-			a.repoGroupByColor = !a.repoGroupByColor
-			a.queueSession()
+			groupBtn.Children(func() {
+				lbl := ui.Text(c, tr("分组")).FontSize(11).TextColor(groupCol).SingleLine()
+				if a.repoGroupByColor {
+					lbl.FontWeight(500)
+				}
+			})
+			if groupBtn.Clicked() {
+				a.repoGroupByColor = !a.repoGroupByColor
+				a.queueSession()
+			}
 		}
 	})
 }
