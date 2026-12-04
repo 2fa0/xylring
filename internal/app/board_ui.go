@@ -40,6 +40,7 @@ type boardState struct {
 	sortMode           boardSortMode
 	holdExpanded       bool
 	doneExpanded       bool
+	shelvesPercent     float32
 	search             string
 	searchInput        ui.Handle
 	quickTitle         string

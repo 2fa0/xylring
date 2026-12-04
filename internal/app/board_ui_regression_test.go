@@ -859,3 +859,92 @@ func TestBoardDragPreservesArchiveOnSameLaneReorderAndFailedMove(t *testing.T) {
 		}
 	})
 }
+
+func TestBoardShelvesResizableAndSideBySide(t *testing.T) {
+	tasks := []boardTask{
+		{ID: "T-1", Title: "Active todo task", Status: boardTodo},
+	}
+	for i := 0; i < 8; i++ {
+		tasks = append(tasks, boardTask{
+			ID:     fmt.Sprintf("T-%d", 10+i),
+			Title:  fmt.Sprintf("Hold task %d", i+1),
+			Status: boardHold,
+		})
+	}
+	for i := 0; i < 16; i++ {
+		tasks = append(tasks, boardTask{
+			ID:     fmt.Sprintf("T-%d", 30+i),
+			Title:  fmt.Sprintf("Done task %d", i+1),
+			Status: boardDone,
+		})
+	}
+
+	a := &app{
+		showBoard: true,
+		dispatch:  func(fn func()) { fn() },
+		board:     boardState{loaded: true, file: boardFile{Tasks: tasks}},
+	}
+	tt := ui.NewTester(a.view, 1280, 960)
+	defer retireTester(tt)
+	tt.Frame()
+
+	// Collapsed by default: both headers stay compact near the bottom of the window.
+	holdBtnCollapsed, ok := tt.Find("挂起")
+	if !ok {
+		t.Fatal("missing hold toggle")
+	}
+	if holdBtnCollapsed.Y < 840 {
+		t.Fatalf("collapsed shelves should stay compact at the bottom, got hold Y=%v", holdBtnCollapsed.Y)
+	}
+
+	// Expand done section: takes proportional default height (> old 280px cap on 960px window).
+	if err := tt.Click("已完成"); err != nil {
+		t.Fatalf("click done toggle: %v", err)
+	}
+	tt.Frame()
+	if !a.board.doneExpanded {
+		t.Fatal("expected doneExpanded to be true")
+	}
+	if a.board.shelvesPercent != boardShelvesDefaultPercent {
+		t.Fatalf("expected default shelvesPercent=%v, got %v", boardShelvesDefaultPercent, a.board.shelvesPercent)
+	}
+	holdBtnExpanded, ok := tt.Find("挂起")
+	if !ok {
+		t.Fatal("missing hold toggle when done is expanded")
+	}
+	shelfHeight := 960 - holdBtnExpanded.Y
+	if shelfHeight <= 300 {
+		t.Fatalf("expanded shelf should have generous default height (>300), got %v (hold Y=%v)", shelfHeight, holdBtnExpanded.Y)
+	}
+
+	// Drag the vertical split divider upward to give the shelves even more room.
+	dividerX := float32(640)
+	dividerY := holdBtnExpanded.Y - 9
+	tt.Press(dividerX, dividerY)
+	tt.Move(dividerX, dividerY-140)
+	tt.Release(dividerX, dividerY-140)
+	tt.Frame()
+	if a.board.shelvesPercent <= boardShelvesDefaultPercent {
+		t.Fatalf("dragging divider upward should increase shelvesPercent, got %v (default %v)", a.board.shelvesPercent, boardShelvesDefaultPercent)
+	}
+
+	// Expand hold section as well: in wide layout both sections sit side by side.
+	if err := tt.Click("挂起"); err != nil {
+		t.Fatalf("click hold toggle: %v", err)
+	}
+	tt.Frame()
+	if !a.board.holdExpanded || !a.board.doneExpanded {
+		t.Fatalf("expected both expanded, hold=%v done=%v", a.board.holdExpanded, a.board.doneExpanded)
+	}
+	holdBtnBoth, ok1 := tt.Find("挂起")
+	doneBtnBoth, ok2 := tt.Find("已完成")
+	if !ok1 || !ok2 {
+		t.Fatalf("missing toggles when both expanded: hold=%v done=%v", ok1, ok2)
+	}
+	if dy := holdBtnBoth.Y - doneBtnBoth.Y; dy < -4 || dy > 4 {
+		t.Fatalf("expected hold and done side by side at same Y, got hold=%+v done=%+v", holdBtnBoth, doneBtnBoth)
+	}
+	if doneBtnBoth.X <= holdBtnBoth.X+300 {
+		t.Fatalf("expected done column to the right of hold column, got hold.X=%v done.X=%v", holdBtnBoth.X, doneBtnBoth.X)
+	}
+}

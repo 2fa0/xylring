@@ -274,9 +274,10 @@ type boardWallLayout struct {
 }
 
 const (
-	boardLaneGap         = float32(12)
-	boardLaneCardGap     = float32(10)
-	boardLaneStackCutoff = float32(720)
+	boardLaneGap               = float32(12)
+	boardLaneCardGap           = float32(10)
+	boardLaneStackCutoff       = float32(720)
+	boardShelvesDefaultPercent = float32(42)
 )
 
 // boardCardSignature changes when anything that sizes the card changes, so a
@@ -607,19 +608,22 @@ func (a *app) boardContextWall(c *ui.Context) {
 					a.boardSwimlane(c, li, lane, true, filtering, scrollTop-laneOffset-40, viewportH)
 					laneOffset += lane.totalH + 64
 				}
-				a.boardHoldSection(c, holdTasks, holdExpanded)
-				a.boardDoneSection(c, doneTasks, doneExpanded)
+				a.boardHoldSection(c, holdTasks, holdExpanded, false, false)
+				a.boardDoneSection(c, doneTasks, doneExpanded, false, false)
 			})
 		})
 		return
 	}
 
-	ui.Column(c.Key("board-swimlanes-root")).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		if allEmpty && filtering {
-			a.boardWallEmpty(c, tr("没有匹配的任务"), true)
+	renderSwimlanes := func(inSplit bool) {
+		row := ui.Row(c.Key("board-swimlanes")).MinWidth(0).MinHeight(0).
+			Padding(8, 16, 10, 16).Gap(boardLaneGap).AlignItems(ui.Stretch)
+		if inSplit {
+			row.Fill()
+		} else {
+			row.FillWidth().Grow(1)
 		}
-		ui.Row(c.Key("board-swimlanes")).FillWidth().Grow(1).MinWidth(0).MinHeight(0).
-			Padding(8, 16, 10, 16).Gap(boardLaneGap).AlignItems(ui.Stretch).Children(func() {
+		row.Children(func() {
 			for li := range layout.lanes {
 				lane := &layout.lanes[li]
 				scrollTop := a.board.laneScrolls[li].Y
@@ -630,26 +634,48 @@ func (a *app) boardContextWall(c *ui.Context) {
 				a.boardSwimlane(c, li, lane, false, filtering, scrollTop, viewportH)
 			}
 		})
+	}
 
-		shelves := ui.Column(c.Key("board-shelves")).FillWidth().Shrink(0).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.55)).
-			Padding(6, 16, 10, 16).Gap(4)
-		if holdExpanded || doneExpanded {
-			shelves.MaxHeight(280)
+	ui.Column(c.Key("board-swimlanes-root")).Fill().MinWidth(0).MinHeight(0).Children(func() {
+		if allEmpty && filtering {
+			a.boardWallEmpty(c, tr("没有匹配的任务"), true)
 		}
-		shelves.Children(func() {
-			if holdExpanded || doneExpanded {
-				ui.Scroll(c.Key("board-shelves-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c.Key("board-shelves-inner")).FillWidth().Gap(6).Children(func() {
-						a.boardHoldSection(c, holdTasks, holdExpanded)
-						a.boardDoneSection(c, doneTasks, doneExpanded)
+		if !holdExpanded && !doneExpanded {
+			renderSwimlanes(false)
+			ui.Column(c.Key("board-shelves")).FillWidth().Shrink(0).
+				BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.55)).
+				Padding(6, 16, 10, 16).Gap(4).Children(func() {
+				a.boardHoldSection(c, holdTasks, false, false, false)
+				a.boardDoneSection(c, doneTasks, false, false, false)
+			})
+			return
+		}
+
+		if a.board.shelvesPercent <= 0 {
+			a.board.shelvesPercent = boardShelvesDefaultPercent
+		}
+		ui.SplitVerticalPercent(c.Key("board-shelves-split"), &a.board.shelvesPercent, func() {
+			renderSwimlanes(true)
+		}, func() {
+			ui.Column(c.Key("board-shelves")).Fill().MinWidth(0).MinHeight(0).
+				Padding(6, 16, 10, 16).Gap(4).Children(func() {
+				if holdExpanded && doneExpanded {
+					ui.Row(c.Key("board-shelves-columns")).Fill().MinWidth(0).MinHeight(0).
+						Gap(12).AlignItems(ui.Stretch).Children(func() {
+						a.boardHoldSection(c, holdTasks, true, true, true)
+						ui.Box(c.Key("board-shelves-divider")).Width(1).FillHeight().
+							Background(t.Border.Alpha(0.45)).Shrink(0)
+						a.boardDoneSection(c, doneTasks, true, true, true)
 					})
-				})
-				return
-			}
-			a.boardHoldSection(c, holdTasks, false)
-			a.boardDoneSection(c, doneTasks, false)
-		})
+					return
+				}
+				a.boardHoldSection(c, holdTasks, holdExpanded, holdExpanded, false)
+				a.boardDoneSection(c, doneTasks, doneExpanded, doneExpanded, false)
+			})
+		}).SplitSecond().
+			SplitLimits(ui.SplitLimits{FirstMin: 180, SecondMin: 140}).
+			SplitReset(boardShelvesDefaultPercent).
+			FillWidth().Grow(1).MinWidth(0).MinHeight(0)
 	})
 }
 
@@ -756,10 +782,18 @@ func (a *app) boardSwimlane(c *ui.Context, laneIdx int, lane *boardLaneLayout, s
 	}
 }
 
-func (a *app) boardHoldSection(c *ui.Context, holdTasks []boardTask, expanded bool) {
+func (a *app) boardHoldSection(c *ui.Context, holdTasks []boardTask, expanded, scrollable, sideBySide bool) {
 	t := c.Theme()
 	holdCol := boardStatusColor(c, boardHold)
-	sec := ui.Column(c.Key("board-hold-section")).FillWidth().Gap(6).Radius(8).Padding(2).Transition(colorMotion())
+	sec := ui.Column(c.Key("board-hold-section")).Gap(6).Radius(8).Padding(2).Transition(colorMotion())
+	switch {
+	case sideBySide:
+		sec.Grow(1).MinWidth(0).FillHeight().MinHeight(0)
+	case scrollable:
+		sec.FillWidth().Grow(1).MinWidth(0).MinHeight(0)
+	default:
+		sec.FillWidth().Shrink(0)
+	}
 	if dragged, over := ui.DragOver[boardTaskDrag](sec); over && dragged.status != boardHold {
 		sec.Background(holdCol.Alpha(0.14)).Border(1, holdCol.Alpha(0.6))
 	} else {
@@ -771,7 +805,7 @@ func (a *app) boardHoldSection(c *ui.Context, holdTasks []boardTask, expanded bo
 	}
 	sec.Children(func() {
 		header := ui.Row(c.Key("board-hold-header")).FillWidth().Gap(8).Padding(2, 4).
-			AlignItems(ui.Center)
+			AlignItems(ui.Center).Shrink(0)
 		header.Children(func() {
 			chev := iconChevronRight
 			if expanded {
@@ -809,19 +843,34 @@ func (a *app) boardHoldSection(c *ui.Context, holdTasks []boardTask, expanded bo
 			ui.Text(c, tr("暂无挂起任务")).FontSize(12.5).TextColor(t.TextMuted.Alpha(0.8)).Padding(4, 10)
 			return
 		}
-		ui.Column(c.Key("board-hold-list")).FillWidth().Gap(4).Children(func() {
-			for _, task := range holdTasks {
-				a.boardShelfRow(c, task, false)
-			}
-		})
+		renderList := func() {
+			ui.Column(c.Key("board-hold-list")).FillWidth().Gap(4).Children(func() {
+				for _, task := range holdTasks {
+					a.boardShelfRow(c, task, false)
+				}
+			})
+		}
+		if scrollable {
+			ui.Scroll(c.Key("board-hold-scroll")).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Children(renderList)
+			return
+		}
+		renderList()
 	})
 }
 
 // boardDoneSection shows the completed tasks. expanded is how the list shows
 // this frame, which search makes true without changing the user's preference.
-func (a *app) boardDoneSection(c *ui.Context, doneTasks []boardTask, expanded bool) {
+func (a *app) boardDoneSection(c *ui.Context, doneTasks []boardTask, expanded, scrollable, sideBySide bool) {
 	t := c.Theme()
-	doneSec := ui.Column(c.Key("board-done-section")).FillWidth().Gap(6).Radius(8).Padding(2).Transition(colorMotion())
+	doneSec := ui.Column(c.Key("board-done-section")).Gap(6).Radius(8).Padding(2).Transition(colorMotion())
+	switch {
+	case sideBySide:
+		doneSec.Grow(1).MinWidth(0).FillHeight().MinHeight(0)
+	case scrollable:
+		doneSec.FillWidth().Grow(1).MinWidth(0).MinHeight(0)
+	default:
+		doneSec.FillWidth().Shrink(0)
+	}
 	if dragged, over := ui.DragOver[boardTaskDrag](doneSec); over && dragged.status != boardDone {
 		doneSec.Background(t.Success.Alpha(0.12)).Border(1, t.Success.Alpha(0.55))
 	} else {
@@ -833,7 +882,7 @@ func (a *app) boardDoneSection(c *ui.Context, doneTasks []boardTask, expanded bo
 	}
 	doneSec.Children(func() {
 		doneHeader := ui.Row(c.Key("board-done-header")).FillWidth().Gap(8).Padding(2, 4).
-			AlignItems(ui.Center)
+			AlignItems(ui.Center).Shrink(0)
 		doneHeader.Children(func() {
 			chev := iconChevronRight
 			if expanded {
@@ -910,11 +959,18 @@ func (a *app) boardDoneSection(c *ui.Context, doneTasks []boardTask, expanded bo
 			ui.Text(c, tr("暂无已完成任务")).FontSize(12.5).TextColor(t.TextMuted.Alpha(0.8)).Padding(4, 10)
 			return
 		}
-		ui.Column(c.Key("board-done-list")).FillWidth().Gap(4).Children(func() {
-			for _, task := range doneTasks {
-				a.boardShelfRow(c, task, true)
-			}
-		})
+		renderList := func() {
+			ui.Column(c.Key("board-done-list")).FillWidth().Gap(4).Children(func() {
+				for _, task := range doneTasks {
+					a.boardShelfRow(c, task, true)
+				}
+			})
+		}
+		if scrollable {
+			ui.Scroll(c.Key("board-done-scroll")).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Children(renderList)
+			return
+		}
+		renderList()
 	})
 }
 
