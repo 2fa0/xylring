@@ -1,3 +1,19 @@
+## 0.12.1 - 2026-12-04
+
+### 更新内容
+
+- 看板按状态排列任务，新增挂起状态。挂起区和已完成区展开后可拖动调整高度，双击分隔线恢复默认高度。宽窗口中两区并排，窄窗口中上下排列，各区可独立滚动。
+- 修复看板切换和恢复时可能写入错误数据的问题。看板位置配置损坏时，可在应用内修复。
+- 完善仓库颜色分组与筛选，加强关联工作树的身份校验、清理和会话恢复。
+- 修复单文件历史窄栏布局以及切换父提交时的差异对比。
+
+### Changes
+
+- Group board tasks by status and add an On Hold status. Drag the divider to resize the expanded On Hold and Done sections, or double-click it to reset their height. The sections scroll independently and appear side by side in wide windows or stacked in narrow windows.
+- Prevent unintended writes when switching or restoring boards. Repair damaged board location settings from within the app.
+- Improve repository color grouping and filtering, and strengthen linked worktree identity checks, cleanup, and session restore.
+- Fix the narrow layout in file history and diff comparisons when switching parents.
+
 ## 0.12.0 - 2026-12-03
 
 ### 更新内容
