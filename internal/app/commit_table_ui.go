@@ -12,23 +12,7 @@ import (
 func (a *app) graphScreen(c *ui.Context) {
 	tab := a.activeTab()
 	hasDiff := a.hasInspectDiff(tab)
-
-	if tab != nil && tab.contentTab == 0 && hasDiff && tab.diffMaximized {
-		ui.Column(c.Key("workspace-main")).Grow(1).MinWidth(0).MinHeight(0).Transition(workspaceMainMotion()).Children(func() {
-			a.fileTabBar(c, tab)
-			a.globalAlertBanner(c, tab)
-			if !tab.unavailable {
-				a.dockerWriteGuardBanner(c, tab)
-				a.operationBanner(c, tab)
-			}
-			if tab.comparison != nil {
-				a.comparisonBanner(c, tab)
-			}
-			a.inspectBottomPane(c, tab)
-		})
-		a.maybeInspectOrCompare(tab)
-		return
-	}
+	winW, _ := c.Size()
 
 	main := func() {
 		ui.Column(c.Key("workspace-main")).Grow(1).MinWidth(0).MinHeight(0).Transition(workspaceMainMotion()).Children(func() {
@@ -60,7 +44,7 @@ func (a *app) graphScreen(c *ui.Context) {
 			})
 		})
 	}
-	if !a.showRepoSidebar() {
+	if !a.repoSidebarVisible(winW, tab) {
 		main()
 		return
 	}

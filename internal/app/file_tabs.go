@@ -464,7 +464,7 @@ func (a *app) fileTabPane(c *ui.Context, t *repoTab, tab *fileDiffTab) {
 	}
 	ui.Column(c.Key(fmt.Sprintf("file-tab-%d-%d", t.id, tab.id))).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if iconButton(c, "back-to-history", tr("返回提交历史"), iconBack).Shrink(0).Clicked() {
+			if paneIconButton(c, "back-to-history", tr("返回提交历史"), iconBack).Clicked() {
 				t.contentTab = 0
 				t.revealFileTab = true
 			}
@@ -619,7 +619,7 @@ func (a *app) fullFileTabPane(c *ui.Context, t *repoTab, tab *fileDiffTab) {
 	theme := c.Theme()
 	ui.Column(c.Key(fmt.Sprintf("full-file-tab-%d-%d", t.id, tab.id))).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if iconButton(c, "back-to-history-full", tr("返回提交历史"), iconBack).Shrink(0).Clicked() {
+			if paneIconButton(c, "back-to-history-full", tr("返回提交历史"), iconBack).Clicked() {
 				t.contentTab = 0
 				t.revealFileTab = true
 			}

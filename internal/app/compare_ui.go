@@ -126,12 +126,7 @@ func (a *app) inspectFilesPane(c *ui.Context, t *repoTab) {
 		alpha = 0.095
 	}
 	inDiff := a.hasInspectDiff(t)
-	col := ui.Column(c.Key(fmt.Sprintf("inspect-files-pane-%d", t.id))).Grow(1).MinWidth(0).MinHeight(0).BorderColor(theme.Border).Transition(inspectFilesMotion(inDiff))
-	if inDiff {
-		col.BorderWidth(0, 1, 0, 0)
-	} else {
-		col.BorderWidth(0, 0, 0, 1)
-	}
+	col := ui.Column(c.Key(fmt.Sprintf("inspect-files-pane-%d", t.id))).Grow(1).MinWidth(0).MinHeight(0).BorderColor(theme.Border).BorderWidth(0, 0, 0, 1).Transition(inspectFilesMotion(inDiff))
 	col.Children(func() {
 		ui.Column(c.Key("inspect-files-header-band")).FillWidth().Shrink(0).
 			LinearGradient(ui.LinearGradient{From: tint.Alpha(alpha), To: ui.Transparent, Angle: 180, Oklab: true}).
@@ -430,7 +425,7 @@ func (a *app) fileListHeader(c *ui.Context, t *repoTab) {
 			})
 		}
 		if t.comparison != nil {
-			if iconButton(c, "compare-close", tr("返回"), iconBack).Shrink(0).Clicked() {
+			if paneIconButton(c, "compare-close", tr("返回"), iconBack).Clicked() {
 				a.endComparison(t)
 			}
 		}
@@ -509,7 +504,7 @@ func (a *app) fileDiffHeader(c *ui.Context, t *repoTab) {
 	ui.Row(c).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Shrink(0).
 		Background(theme.Surface.Alpha(0.35)).
 		BorderWidth(0, 0, 1, 0).BorderColor(theme.Border.Alpha(0.55)).Children(func() {
-		if iconButton(c, "back-to-graph-from-diff", tr("返回图谱"), iconBack).Shrink(0).Clicked() {
+		if paneIconButton(c, "back-to-graph-from-diff", tr("返回图谱"), iconBack).Clicked() {
 			a.exitInspectDiff(t)
 		}
 		if t.comparison != nil {
@@ -559,7 +554,7 @@ func (a *app) fileDiffHeader(c *ui.Context, t *repoTab) {
 			t.diffMaximized = !t.diffMaximized
 		}
 		if closeIconButton(c, "close-bottom-pane", tr("关闭详情")).Shrink(0).Clicked() {
-			a.closeBottomPane(t)
+			a.exitInspectDiff(t)
 		}
 	})
 }

@@ -132,6 +132,14 @@ func TestWorkflowOptimizations(t *testing.T) {
 	tt.Frame()
 
 	// 1. 放大阅读 / 还原布局 & 关闭详情
+	maxBtnBefore, ok := tt.AccessByRole(ui.RoleButton, "放大阅读")
+	if !ok {
+		t.Fatal("missing 放大阅读 button")
+	}
+	filterBefore, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
+	if !ok {
+		t.Fatal("missing 过滤文件 field before maximize")
+	}
 	if err := tt.Click("放大阅读"); err != nil {
 		t.Fatal(err)
 	}
@@ -139,12 +147,43 @@ func TestWorkflowOptimizations(t *testing.T) {
 	if !tab.diffMaximized || !tt.HasText("还原布局") {
 		t.Fatal("diffMaximized not enabled")
 	}
+	restoreBtn, ok := tt.AccessByRole(ui.RoleButton, "还原布局")
+	if !ok {
+		t.Fatal("missing 还原布局 button")
+	}
+	if restoreBtn.Bounds.X <= maxBtnBefore.Bounds.X+200 {
+		t.Fatalf("diff pane did not widen on maximize: before.X=%v after.X=%v", maxBtnBefore.Bounds.X, restoreBtn.Bounds.X)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件"); ok {
+		t.Fatal("right file pane should be hidden while diff is maximized")
+	}
 	if err := tt.Click("还原布局"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if tab.diffMaximized {
 		t.Fatal("diffMaximized not restored")
+	}
+	maxBtnAfter, ok := tt.AccessByRole(ui.RoleButton, "放大阅读")
+	if !ok {
+		t.Fatal("missing 放大阅读 button after restore")
+	}
+	filterAfter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
+	if !ok {
+		t.Fatal("missing 过滤文件 field after restore")
+	}
+	if diff := maxBtnAfter.Bounds.X - maxBtnBefore.Bounds.X; diff < -1 || diff > 1 {
+		t.Fatalf("diff pane width not restored: before.X=%v after.X=%v", maxBtnBefore.Bounds.X, maxBtnAfter.Bounds.X)
+	}
+	if diff := filterAfter.Bounds.W - filterBefore.Bounds.W; diff < -1 || diff > 1 {
+		t.Fatalf("right file pane width not restored: before.W=%v after.W=%v", filterBefore.Bounds.W, filterAfter.Bounds.W)
+	}
+	if err := tt.Click("关闭详情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tab.diffOpen || tab.inspecting == zeroHash {
+		t.Fatalf("first close in diff should return to inspector, got diffOpen=%v inspecting=%v", tab.diffOpen, tab.inspecting)
 	}
 	if err := tt.Click("关闭详情"); err != nil {
 		t.Fatal(err)

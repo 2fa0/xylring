@@ -106,10 +106,10 @@ func TestDiffHunkNavKeyReachesTheDiff(t *testing.T) {
 	defer retireTester(tt)
 	tt.Frame()
 	hunks := tab.diff.Hunks()
-	// The new side's text, the last text field of the diff.
+	// The new side's text, the rightmost diff text field (excluding the right-hand file filter input).
 	var newSide ui.AccessInfo
 	for _, n := range tt.AccessAll() {
-		if n.Role == ui.RoleTextField && n.Bounds.W > 100 && n.Bounds.X > newSide.Bounds.X {
+		if n.Role == ui.RoleTextField && n.Name != "过滤文件" && n.Name != "搜索提交、代码、分支、作者或路径" && n.Bounds.W > 100 && n.Bounds.X > newSide.Bounds.X {
 			newSide = n
 		}
 	}

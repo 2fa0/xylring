@@ -338,7 +338,7 @@ func TestRightInspectorToDiffReviewFlow(t *testing.T) {
 	}
 }
 
-func TestInspectFilesSplitDefaultMatchesSidebar(t *testing.T) {
+func TestInspectFilesPaneStaysRightAnchoredInDiff(t *testing.T) {
 	tab := newTab(1, "/tmp/test-repo")
 	tab.loaded = true
 	tab.branch = "main"
@@ -348,38 +348,190 @@ func TestInspectFilesSplitDefaultMatchesSidebar(t *testing.T) {
 	tab.graph.add(&tab.commits[0])
 	tab.inspecting = hashN(1)
 	tab.worktree = true
-	tab.diffOpen = true
+	tab.diffOpen = false
 	tab.compareFiles = []fileChange{
 		{status: "M", path: "main.go"},
+		{status: "M", path: "other.go"},
 	}
-	tab.fileSel = 0
 	tab.diffNote = "测试差异内容"
 	a := newApp()
 	a.tabs = []*repoTab{tab}
 	a.dispatch = func(func()) {}
 
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1400, 800)
+	defer retireTester(tt)
 	tt.Frame()
 
-	// Verify tab.fileSplit starts at the sidebar boundary.
-	if tab.fileSplit != a.defaultFileSplit() {
-		t.Fatalf("expected tab.fileSplit to default to the sidebar width %v, got %v", a.defaultFileSplit(), tab.fileSplit)
+	listFilter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
+	if !ok {
+		t.Fatal("missing file filter in right inspector")
 	}
 
-	// Verify that if a customized repoSplit is provided on a new tab, it follows repoSplit
-	a.repoSplit = 280
-	tab2 := newTab(2, "/tmp/test-repo-2")
-	tab2.loaded = true
-	tab2.inspecting = hashN(1)
-	tab2.worktree = true
-	tab2.diffOpen = true
-	tab2.compareFiles = []fileChange{{status: "M", path: "other.go"}}
-	a.tabs = append(a.tabs, tab2)
-	a.active = 1
+	// Entering Diff keeps the file tree anchored on the right at the same position and width
+	// once the workspace-main sidebar collapse transition settles.
+	if err := tt.Click(tab.compareFiles[0].label()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if !tab.diffOpen {
+		t.Fatal("clicking file did not open diff")
+	}
+
+	diffFilter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
+	if !ok {
+		t.Fatal("missing file filter in diff mode")
+	}
+	backBtn, ok := tt.AccessByRole(ui.RoleButton, "返回图谱")
+	if !ok {
+		t.Fatal("missing back-to-graph button in diff mode")
+	}
+	if diffFilter.Bounds.X <= backBtn.Bounds.X {
+		t.Fatalf("expected file tree to stay on the right of diff: diffX=%v fileTreeX=%v", backBtn.Bounds.X, diffFilter.Bounds.X)
+	}
+	if dx, dw := diffFilter.Bounds.X-listFilter.Bounds.X, diffFilter.Bounds.W-listFilter.Bounds.W; dx < -2 || dx > 2 || dw < -2 || dw > 2 {
+		t.Fatalf("file tree shifted when entering diff: before=(x=%v w=%v) after=(x=%v w=%v)",
+			listFilter.Bounds.X, listFilter.Bounds.W, diffFilter.Bounds.X, diffFilter.Bounds.W)
+	}
+}
+
+func TestDiffBracketShortcutsAndEscapeReturn(t *testing.T) {
+	for _, view := range []struct {
+		name     string
+		fileView int
+	}{
+		{"list", 0},
+		{"tree", 1},
+	} {
+		t.Run(view.name, func(t *testing.T) {
+			tab := diffWrapTestTab()
+			tab.diff = preparedDiff(&app{})
+			tab.compareFiles = []fileChange{
+				{status: "M", path: "a.go"},
+				{status: "M", path: "b.go"},
+				{status: "M", path: "c.go"},
+			}
+			tab.fileSel = 0
+			a := &app{tabs: []*repoTab{tab}, fileView: view.fileView, dispatch: func(func()) {}}
+			defer tab.cancel()
+
+			tt := ui.NewTester(a.view, 1280, 720)
+			defer retireTester(tt)
+			tt.Frame()
+
+			// Click into the diff editor so focus is no longer on the file list.
+			var diffField ui.AccessInfo
+			for _, n := range tt.AccessAll() {
+				if n.Role == ui.RoleTextField && n.Name != "过滤文件" && n.Name != "搜索提交、代码、分支、作者或路径" && n.Bounds.W > 100 {
+					diffField = n
+					break
+				}
+			}
+			if diffField.Bounds.W == 0 {
+				t.Fatal("missing diff editor field")
+			}
+			tt.ClickAt(diffField.Bounds.X+diffField.Bounds.W/2, diffField.Bounds.Y+8)
+			tt.Frame()
+
+			// ] steps forward, [ steps backward even while focus is inside the diff editor.
+			tt.Key(0, ui.KeyBracketRight)
+			tt.Frame()
+			if tab.fileSel != 1 {
+				t.Fatalf("] should advance to file 1, got %d", tab.fileSel)
+			}
+			tt.Key(0, ui.KeyBracketRight)
+			tt.Frame()
+			if tab.fileSel != 2 {
+				t.Fatalf("second ] should advance to file 2, got %d", tab.fileSel)
+			}
+			tt.Key(0, ui.KeyBracketLeft)
+			tt.Frame()
+			if tab.fileSel != 1 {
+				t.Fatalf("[ should move back to file 1, got %d", tab.fileSel)
+			}
+
+			// Focusing a text input (过滤文件) should NOT trigger [ / ] file stepping.
+			if err := tt.Click("过滤文件"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			tt.Key(0, ui.KeyBracketRight)
+			tt.Frame()
+			if tab.fileSel != 1 {
+				t.Fatalf("] should not switch files while typing in filter input, got %d", tab.fileSel)
+			}
+
+			// Escape returns to the commit graph.
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+			if tab.diffOpen || tab.fileSel != -1 {
+				t.Fatalf("Esc did not return to commit graph: diffOpen=%v fileSel=%d", tab.diffOpen, tab.fileSel)
+			}
+		})
+	}
+}
+
+func TestNarrowDiffAutoCollapsesAndRestoresRepoSidebar(t *testing.T) {
+	tab := graphTabForWrite()
+	tab.inspecting = tab.head
+	tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
+	tab.fileSel = -1
+	tab.diffOpen = false
+	tab.diffNote = "测试内容"
+	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
+
+	tt := ui.NewTester(a.view, 1000, 720)
+	defer retireTester(tt)
 	tt.Frame()
 
-	if tab2.fileSplit != a.repoSplit {
-		t.Fatalf("expected tab2.fileSplit to follow customized repoSplit %v, got %v", a.repoSplit, tab2.fileSplit)
+	// In graph mode, repo sidebar is visible.
+	if !a.repoSidebarVisible(1000, tab) {
+		t.Fatal("expected repo sidebar visible in graph mode")
+	}
+
+	// Entering Diff on a narrow window auto-collapses the repo sidebar.
+	if err := tt.Click(tab.compareFiles[0].label()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tab.diffOpen {
+		t.Fatal("expected diff to open")
+	}
+	if a.repoSidebarVisible(1000, tab) {
+		t.Fatal("expected repo sidebar auto-collapsed in narrow diff mode")
+	}
+
+	// Entering Diff on a wide window also auto-collapses the repo sidebar.
+	if a.repoSidebarVisible(1400, tab) {
+		t.Fatal("expected repo sidebar auto-collapsed in wide diff mode")
+	}
+
+	// One click on toggle-sidebar (or Cmd+B) expands it immediately.
+	a.toggleSidebar()
+	tt.Frame()
+	if !a.repoSidebarVisible(1000, tab) {
+		t.Fatal("expected one-click toggleSidebar to expand sidebar in narrow diff mode")
+	}
+
+	// Clicking toggle-sidebar again collapses it without hiding sidebar globally.
+	a.toggleSidebar()
+	tt.Frame()
+	if a.repoSidebarVisible(1000, tab) {
+		t.Fatal("expected second toggleSidebar to collapse sidebar in narrow diff mode")
+	}
+	if a.sidebarHidden {
+		t.Fatal("narrow diff sidebar toggle should not permanently set sidebarHidden")
+	}
+
+	// Exiting Diff automatically restores the repo sidebar.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tab.diffOpen {
+		t.Fatal("expected Esc to exit diff")
+	}
+	if !a.repoSidebarVisible(1000, tab) {
+		t.Fatal("expected repo sidebar restored after exiting narrow diff")
 	}
 }
 

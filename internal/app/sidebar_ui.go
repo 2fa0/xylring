@@ -290,7 +290,35 @@ func matchRecentRepo(path, query string) bool {
 }
 
 func (a *app) toggleSidebar() {
+	tab := a.activeTab()
+	if !a.showBoard && !a.showHome && tab != nil && tab.contentTab == 0 && a.hasInspectDiff(tab) {
+		if tab.diffMaximized {
+			tab.diffMaximized = false
+			a.sidebarHidden = false
+			tab.diffSidebarPinned = true
+			return
+		}
+		if a.sidebarHidden {
+			a.sidebarHidden = false
+			tab.diffSidebarPinned = true
+		} else {
+			tab.diffSidebarPinned = !tab.diffSidebarPinned
+		}
+		return
+	}
 	a.sidebarHidden = !a.sidebarHidden
+}
+
+func (a *app) repoSidebarVisible(winW float32, tab *repoTab) bool {
+	if !a.showRepoSidebar() {
+		return false
+	}
+	if !a.showBoard && tab != nil && tab.contentTab == 0 && a.hasInspectDiff(tab) {
+		if tab.diffMaximized || !tab.diffSidebarPinned {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *app) hasInspectBottom(tab *repoTab) bool {
@@ -305,8 +333,8 @@ func (a *app) hasRightInspector(tab *repoTab) bool {
 	return a.hasInspectBottom(tab) && !a.hasInspectDiff(tab)
 }
 
-func (a *app) rightInspectorWidth(tab *repoTab, mainW float32) float32 {
-	if !a.hasRightInspector(tab) {
+func (a *app) inspectFilesPaneWidth(tab *repoTab, mainW float32) float32 {
+	if tab == nil {
 		return 0
 	}
 	w := tab.inspectSplit
@@ -318,6 +346,13 @@ func (a *app) rightInspectorWidth(tab *repoTab, mainW float32) float32 {
 		w = max(float32(240), min(w, maxW))
 	}
 	return w
+}
+
+func (a *app) rightInspectorWidth(tab *repoTab, mainW float32) float32 {
+	if !a.hasRightInspector(tab) {
+		return 0
+	}
+	return a.inspectFilesPaneWidth(tab, mainW)
 }
 
 func (a *app) showRepoSidebar() bool {

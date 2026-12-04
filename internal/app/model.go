@@ -142,10 +142,11 @@ type repoTab struct {
 
 	inspecting    [20]byte
 	inspectParent int
-	inspectSplit  float32
-	diffOpen      bool
-	diffMaximized bool
-	diffFrom      [20]byte
+	inspectSplit      float32
+	diffOpen          bool
+	diffMaximized     bool
+	diffSidebarPinned bool
+	diffFrom          [20]byte
 	diffTo        [20]byte
 
 	focusFileList           bool

@@ -751,3 +751,29 @@ func TestMergeParentBarWrapsInNarrowInspector(t *testing.T) {
 		t.Fatalf("left arrow selected parent %d, want 1", tab.inspectParent)
 	}
 }
+
+func TestSwitchFromWorktreeToCommitInspectsSeamlessly(t *testing.T) {
+	tab := newTab(1, "/tmp/test-repo")
+	tab.loaded = true
+	tab.branch = "main"
+	tab.worktree = true
+	tab.worktreeCount = 1
+	c1 := commit{hash: hashN(1), author: "Ada", subject: "第一个提交", when: 1700000000}
+	tab.commits = []commit{c1}
+	tab.graph.add(&tab.commits[0])
+	tab.selection.Clear()
+	tab.selection.Add(c1.hash)
+	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
+	defer tab.cancel()
+
+	a.maybeInspectOrCompare(tab)
+	if tab.worktree {
+		t.Fatal("expected worktree mode to exit when selecting a commit")
+	}
+	if tab.inspecting != c1.hash {
+		t.Fatalf("expected inspecting %x, got %x", c1.hash, tab.inspecting)
+	}
+	if !tab.selection.Has(c1.hash) {
+		t.Fatal("expected commit selection to stay intact")
+	}
+}

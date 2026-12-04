@@ -186,6 +186,7 @@ func (a *app) showWorktree(t *repoTab) {
 	}
 	t.diffOpen = false
 	t.diffMaximized = false
+	t.diffSidebarPinned = false
 	a.clearDetails(t)
 	t.compareLoading = true
 	a.loadWorktreeStatus(t, true)
@@ -237,6 +238,7 @@ func (a *app) closeWorktree(t *repoTab) {
 	}
 	t.diffOpen = false
 	t.diffMaximized = false
+	t.diffSidebarPinned = false
 	t.selected = -1
 	t.selection.Clear()
 	a.clearDiff(t)

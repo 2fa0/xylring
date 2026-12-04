@@ -156,7 +156,7 @@ func (a *app) fileHistoryToolbar(c *ui.Context, t *repoTab) {
 		if ui.Button(c.Key("file-history-locate"), tr("在图谱中定位")).Disabled(t.inspecting == zeroHash).Clicked() {
 			a.locateFileCommit(t)
 		}
-		if iconButton(c, "file-history-back", tr("返回"), iconBack).Clicked() {
+		if paneIconButton(c, "file-history-back", tr("返回"), iconBack).Clicked() {
 			a.leaveFileHistory(t)
 		}
 	})

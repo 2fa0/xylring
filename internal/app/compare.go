@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -375,6 +376,7 @@ func (a *app) showInspection(t *repoTab, item *commit) {
 	t.inspectParent = 0
 	t.diffOpen = false
 	t.diffMaximized = false
+	t.diffSidebarPinned = false
 	a.ensureDetails(t)
 	a.startCommitDiff(t, item, 0)
 }
@@ -392,6 +394,7 @@ func (a *app) exitInspectDiff(t *repoTab) {
 	}
 	t.diffOpen = false
 	t.diffMaximized = false
+	t.diffSidebarPinned = false
 	t.fileSel = -1
 }
 
@@ -432,6 +435,74 @@ func (a *app) openInspectFile(t *repoTab, idx int) {
 	if needLoad {
 		a.loadFileDiff(t, idx)
 	}
+}
+
+func (a *app) visibleFileOrder(t *repoTab) []int {
+	if t == nil || len(t.compareFiles) == 0 {
+		return nil
+	}
+	if a.fileView == 1 {
+		tree := t.prepareFileTree()
+		order := make([]int, 0, len(t.compareFiles))
+		var walk func(keys []string)
+		walk = func(keys []string) {
+			for _, key := range keys {
+				n := tree.nodes[key]
+				if !n.dir && n.section == sideNone && n.file >= 0 && n.file < len(t.compareFiles) {
+					order = append(order, n.file)
+				}
+				if kids := tree.children(key); len(kids) > 0 && t.fileOutline.Open.Has(key) {
+					walk(kids)
+				}
+			}
+		}
+		walk(tree.roots)
+		return order
+	}
+	rows := t.flatFileRows()
+	order := make([]int, 0, len(rows))
+	for _, row := range rows {
+		if row.file >= 0 && row.file < len(t.compareFiles) {
+			order = append(order, row.file)
+		}
+	}
+	return order
+}
+
+func (a *app) stepInspectFile(t *repoTab, delta int) bool {
+	if t == nil || delta == 0 {
+		return false
+	}
+	order := a.visibleFileOrder(t)
+	if len(order) == 0 {
+		return false
+	}
+	pos := slices.Index(order, t.fileSel)
+	var next int
+	if pos < 0 {
+		if delta > 0 {
+			next = 0
+		} else {
+			next = len(order) - 1
+		}
+	} else {
+		next = pos + delta
+		if next < 0 {
+			next = 0
+		} else if next >= len(order) {
+			next = len(order) - 1
+		}
+		if next == pos {
+			return false
+		}
+	}
+	a.openInspectFile(t, order[next])
+	if a.fileView != 1 {
+		if row := t.fileRowIndex(order[next]); row >= 0 {
+			t.fileList.ScrollIntoView(row)
+		}
+	}
+	return true
 }
 
 func (a *app) switchInspectParent(t *repoTab, item *commit, parentIdx int) {
@@ -497,6 +568,7 @@ func (a *app) closeBottomPane(t *repoTab) {
 	}
 	t.diffOpen = false
 	t.diffMaximized = false
+	t.diffSidebarPinned = false
 	if t.comparison != nil {
 		a.endComparison(t)
 		return
@@ -631,6 +703,7 @@ func (a *app) closeInspection(t *repoTab) {
 	}
 	t.diffOpen = false
 	t.diffMaximized = false
+	t.diffSidebarPinned = false
 	a.clearDiff(t)
 }
 
@@ -883,10 +956,10 @@ func (a *app) maybeInspectOrCompare(t *repoTab) {
 		}
 		return
 	}
+	a.maybeInspectSelection(t)
 	if t.worktree {
 		a.closeWorktree(t)
 	}
-	a.maybeInspectSelection(t)
 }
 
 func (a *app) maybeInspectSelection(t *repoTab) {

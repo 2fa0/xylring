@@ -97,6 +97,7 @@ type app struct {
 	repoGroupByColor   bool
 	repoSplit          float32
 	sidebarHidden      bool
+	lastWinWidth       float32
 	showHome           bool
 	summaryMu          sync.Mutex
 	repoSummaries      map[string]repoSummary
@@ -220,6 +221,7 @@ func newApp() *app {
 }
 
 func (a *app) view(c *ui.Context) {
+	a.lastWinWidth, _ = c.Size()
 	switch a.themeMode {
 	case "light":
 		c.SetTheme(ui.LightTheme())
@@ -436,6 +438,18 @@ func (a *app) handleShortcuts(c *ui.Context) {
 			return
 		}
 	}
+	if !empty && tab != nil && tab.contentTab == 0 && !a.showCompare && !a.showWrite && !a.showFetch &&
+		!a.showOperation && !a.showDiscard && !a.showWorktreeRemove && !a.showPush && !tab.ring.open &&
+		a.hasInspectDiff(tab) && !c.FocusTakesText() {
+		if c.Shortcut(0, ui.KeyBracketLeft) {
+			a.stepInspectFile(tab, -1)
+			return
+		}
+		if c.Shortcut(0, ui.KeyBracketRight) {
+			a.stepInspectFile(tab, 1)
+			return
+		}
+	}
 	if !empty && tab != nil && tab.contentTab > 0 {
 		return
 	}
@@ -468,13 +482,16 @@ func (a *app) handleShortcuts(c *ui.Context) {
 		tab.detailsOpen = false
 		return
 	}
+	if tab.noteEdit != nil {
+		tab.noteEdit = nil
+		return
+	}
 	if tab.diffMaximized {
 		tab.diffMaximized = false
 		return
 	}
 	if tab.diffOpen && tab.comparison == nil {
-		tab.diffOpen = false
-		tab.fileSel = -1
+		a.exitInspectDiff(tab)
 		return
 	}
 	if tab.comparison != nil {
@@ -506,12 +523,13 @@ func (a *app) chromeMetrics(c *ui.Context) (h, padL, padR float32, empty, sideba
 	if padR < chromePad {
 		padR = chromePad
 	}
+	winW, _ := c.Size()
 	tab := a.activeTab()
 	empty = !a.showBoard && (a.showHome || (tab == nil && len(a.found) <= 1))
 	if !empty && a.showRepoSidebar() && a.repoSplit <= 0 {
 		a.repoSplit = defaultSidebarWidth
 	}
-	sidebarOpen = !empty && a.showRepoSidebar() && a.repoSplit > 0 && (a.showBoard || tab == nil || !(tab.diffMaximized && a.hasInspectDiff(tab)))
+	sidebarOpen = !empty && a.repoSidebarVisible(winW, tab) && a.repoSplit > 0
 	rightPadL = padL
 	if sidebarOpen {
 		rightPadL = max(padL, a.repoSplit+10)
@@ -520,7 +538,6 @@ func (a *app) chromeMetrics(c *ui.Context) (h, padL, padR float32, empty, sideba
 	} else {
 		rightPadL = padL + 64
 	}
-	winW, _ := c.Size()
 	rightW = winW - rightPadL - padR
 	return h, padL, padR, empty, sidebarOpen, rightPadL, rightW
 }
@@ -629,7 +646,7 @@ func (a *app) chrome(c *ui.Context) {
 					Absolute().Left(padL).Top(btnY).Width(sidebarW).Height(26).
 					Gap(4).AlignItems(ui.Center).Children(func() {
 					if chromeIconButton(c, "toggle-sidebar", "切换侧边栏", iconPanelLeft).
-						Tooltip(sidebarToggleTip(a.showRepoSidebar())).
+						Tooltip(sidebarToggleTip(sidebarOpen)).
 						Clicked() {
 						a.toggleSidebar()
 					}
@@ -672,7 +689,7 @@ func (a *app) chrome(c *ui.Context) {
 		} else if !empty && (len(a.found) > 0 || len(a.tabs) > 0) {
 			btn := chromeIconButton(c, "toggle-sidebar", "切换侧边栏", iconPanelLeft).
 				Absolute().Left(padL).Top(btnY).
-				Tooltip(sidebarToggleTip(a.showRepoSidebar()))
+				Tooltip(sidebarToggleTip(sidebarOpen))
 			if btn.Clicked() {
 				a.toggleSidebar()
 			}
@@ -860,7 +877,7 @@ func (a *app) recoveredDraftBanner(c *ui.Context) {
 	})
 }
 
-// defaultSidebarWidth 是仓库侧栏的初始宽度，也是审阅态文件列表的默认分栏位置。
+// defaultSidebarWidth 是仓库侧栏的初始宽度，defaultInspectorWidth 是右侧改动文件栏的默认宽度。
 const (
 	defaultSidebarWidth   float32 = 320
 	defaultInspectorWidth float32 = 340
@@ -878,14 +895,34 @@ func (a *app) inspectBottomPane(c *ui.Context, tab *repoTab) {
 		return
 	}
 	ui.Column(c.Key("inspect-bottom")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-		if tab.fileSplit <= 100 {
-			tab.fileSplit = a.defaultFileSplit()
-		}
-		ui.Split(c.Key(fmt.Sprintf("inspect-h-split-%d", tab.id)), &tab.fileSplit, func() {
-			a.inspectFilesPane(c, tab)
-		}, func() {
+		if tab.diffMaximized {
 			a.fileDiffPane(c, tab)
-		}).SplitReset(a.defaultFileSplit()).Grow(1).MinHeight(0)
+			return
+		}
+		winW, _ := c.Size()
+		mainW := winW
+		if a.repoSidebarVisible(winW, tab) {
+			split := a.repoSplit
+			if split <= 0 {
+				split = defaultSidebarWidth
+			}
+			mainW -= split
+		}
+		rightW := a.inspectFilesPaneWidth(tab, mainW)
+		leftW := float32(600)
+		if mainW > 0 {
+			leftW = max(float32(280), mainW-rightW)
+		}
+		expectedLeft := leftW
+		ui.Split(c.Key(fmt.Sprintf("inspect-h-split-%d", tab.id)), &leftW, func() {
+			a.fileDiffPane(c, tab)
+		}, func() {
+			a.inspectFilesPane(c, tab)
+		}).SplitReset(max(float32(280), mainW-defaultInspectorWidth)).Grow(1).MinHeight(0)
+		if mainW > 0 && leftW != expectedLeft {
+			maxRight := max(float32(240), mainW-280)
+			tab.inspectSplit = max(float32(240), min(mainW-leftW, maxRight))
+		}
 	})
 }
 

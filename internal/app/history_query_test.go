@@ -145,8 +145,19 @@ func hoverSelectedFile(t *testing.T, tt *ui.Tester, tab *repoTab) {
 		t.Fatal("没有选中的文件")
 	}
 	name := filepath.Base(tab.compareFiles[tab.fileSel].path)
-	r, ok := tt.Find(name)
-	if !ok || r.W <= 0 || r.H <= 0 {
+	var r ui.Rect
+	found := false
+	// Diff 头部和右侧文件列表都会显示文件名；文件列表在右侧，取最右匹配。
+	for _, n := range tt.AccessAll() {
+		if n.Name == name && n.Bounds.W > 0 && n.Bounds.H > 0 && (!found || n.Bounds.X > r.X) {
+			r = n.Bounds
+			found = true
+		}
+	}
+	if !found {
+		r, found = tt.Find(name)
+	}
+	if !found || r.W <= 0 || r.H <= 0 {
 		t.Fatalf("选中的文件不在画面上: %q", name)
 	}
 	tt.Move(r.X+r.W/2, r.Y+r.H/2)

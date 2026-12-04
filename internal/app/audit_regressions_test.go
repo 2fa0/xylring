@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -646,4 +647,126 @@ func TestRightInspectorDoubleClickEdgeCases(t *testing.T) {
 			t.Fatalf("slow platform double-click (700ms) was dropped: tabs=%d pending=%q", len(tab.fileTabs), tab.pendingFileTabKey)
 		}
 	})
+}
+
+func TestDiffMaximizeWidensDiffAndRestoresCustomRightWidth(t *testing.T) {
+	tab := graphTabForWrite()
+	tab.inspecting = tab.head
+	tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
+	tab.fileSel = 0
+	tab.diffOpen = true
+	tab.diffNote = "内容"
+	tab.inspectSplit = 410
+	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
+	tt := ui.NewTester(a.view, 1200, 720)
+	defer retireTester(tt)
+	tt.Frame()
+
+	maxBtnBefore, ok := tt.AccessByRole(ui.RoleButton, "放大阅读")
+	if !ok {
+		t.Fatal("missing 放大阅读 button")
+	}
+	filterBefore, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
+	if !ok {
+		t.Fatal("missing 过滤文件 field before maximize")
+	}
+
+	if err := tt.Click("放大阅读"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	restoreBtn, ok := tt.AccessByRole(ui.RoleButton, "还原布局")
+	if !ok {
+		t.Fatal("missing 还原布局 button")
+	}
+	if restoreBtn.Bounds.X <= maxBtnBefore.Bounds.X+300 {
+		t.Fatalf("expected diff header to widen by ~410px, before.X=%v after.X=%v", maxBtnBefore.Bounds.X, restoreBtn.Bounds.X)
+	}
+
+	if err := tt.Click("还原布局"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	filterAfter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
+	if !ok {
+		t.Fatal("missing 过滤文件 field after restore")
+	}
+	if tab.inspectSplit != 410 {
+		t.Fatalf("expected custom inspectSplit=410 preserved, got %v", tab.inspectSplit)
+	}
+	if diff := filterAfter.Bounds.W - filterBefore.Bounds.W; diff < -1 || diff > 1 {
+		t.Fatalf("right pane width changed after restore: before=%v after=%v", filterBefore.Bounds.W, filterAfter.Bounds.W)
+	}
+}
+
+func TestStepInspectFileSkipsCollapsedDirs(t *testing.T) {
+	tab := graphTabForWrite()
+	tab.inspecting = tab.head
+	tab.compareFiles = []fileChange{
+		{status: "M", path: "a.go"},
+		{status: "M", path: "sub/hidden.go"},
+		{status: "M", path: "z.go"},
+	}
+	tab.fileSel = 0
+	tab.diffOpen = true
+	tab.diffNote = "内容"
+	a := &app{tabs: []*repoTab{tab}, fileView: 1, dispatch: func(func()) {}}
+	tt := ui.NewTester(a.view, 1200, 720)
+	defer retireTester(tt)
+	tt.Frame()
+
+	tree := tab.prepareFileTree()
+	if !tab.fileOutline.Open.Has("sub/") {
+		t.Fatal("expected sub/ to start expanded")
+	}
+	tab.fileOutline.Open.Remove("sub/")
+	tt.Frame()
+
+	if !a.stepInspectFile(tab, 1) {
+		t.Fatal("expected stepInspectFile to advance to z.go")
+	}
+	if tab.fileSel != 2 {
+		t.Fatalf("expected fileSel=2 (z.go) skipping collapsed sub/, got %d (%s)", tab.fileSel, tab.compareFiles[tab.fileSel].path)
+	}
+	row := tree.rowOf(tab.compareFiles[tab.fileSel].treeKey(tab.groupedFileSides()), &tab.fileOutline.Open)
+	if row < 0 {
+		t.Fatalf("expected selected file to be visible in tree, got row=%d", row)
+	}
+}
+
+func TestStepInspectFileListModeScrollsIntoView(t *testing.T) {
+	tab := graphTabForWrite()
+	tab.inspecting = tab.head
+	files := make([]fileChange, 35)
+	for i := range files {
+		files[i] = fileChange{status: "M", path: fmt.Sprintf("file_%02d.go", i)}
+	}
+	tab.compareFiles = files
+	tab.fileSel = 0
+	tab.diffOpen = true
+	tab.diffNote = "内容"
+	a := &app{tabs: []*repoTab{tab}, fileView: 0, dispatch: func(func()) {}}
+	tt := ui.NewTester(a.view, 1200, 500)
+	defer retireTester(tt)
+	tt.Frame()
+
+	first0, last0 := tab.fileList.Visible()
+	if first0 != 0 || last0 >= 25 {
+		t.Fatalf("expected initial visible range starting at 0 before row 25, got [%d, %d]", first0, last0)
+	}
+	for i := 0; i < 25; i++ {
+		if !a.stepInspectFile(tab, 1) {
+			t.Fatalf("stepInspectFile failed at step %d", i)
+		}
+	}
+	tt.Frame()
+	if tab.fileSel != 25 {
+		t.Fatalf("expected fileSel=25, got %d", tab.fileSel)
+	}
+	first, last := tab.fileList.Visible()
+	if first == 0 || 25 < first || 25 > last {
+		t.Fatalf("expected fileList to scroll row 25 into view, got visible [%d, %d]", first, last)
+	}
 }
