@@ -136,9 +136,11 @@ type repoTab struct {
 	hasMore           bool
 	authors           map[string]string
 
-	list      ui.ListState
-	selection ui.Selection[any]
-	selected  int
+	list               ui.ListState
+	commitTableMainW   float32
+	commitTableColMask uint8
+	selection          ui.Selection[any]
+	selected           int
 
 	inspecting    [20]byte
 	inspectParent int

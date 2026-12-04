@@ -26,16 +26,7 @@ func parsePalette(s string) ([]ui.Color, error) {
 }
 
 func (a *app) commitColumns(c *ui.Context, tab *repoTab) []ui.TableColumn {
-	winW, _ := c.Size()
-	mainW := winW
-	if a.showRepoSidebar() {
-		split := a.repoSplit
-		if split <= 0 {
-			split = 320
-		}
-		mainW -= split
-	}
-	mainW -= a.rightInspectorWidth(tab, mainW)
+	mainW := a.commitTableWidth(c, tab)
 	narrow := mainW > 0 && mainW < 700
 	hideHash := mainW > 0 && mainW < 560
 	hideAuthor := mainW > 0 && mainW < 480

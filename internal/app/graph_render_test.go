@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -351,5 +352,111 @@ func TestFilteredHistoryKeepsGraphWithStubs(t *testing.T) {
 		if !dashed && gap > 0 {
 			t.Fatalf("行 %q 与下一行的父链断了：墨 %d 像素，空隙 %d 像素", subject, ink, gap)
 		}
+	}
+}
+
+func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
+	tab := newTab(1, "/tmp/graph-column-reflow")
+	tab.loaded, tab.branch = true, "main"
+	tab.commits = []commit{
+		{hash: hashN(1), subject: "feat: keep subject flexible", author: "alice", when: 1700000000},
+		{hash: hashN(2), parents: [][20]byte{hashN(1)}, subject: "modify document", author: "alice", when: 1700000000},
+	}
+	p := tab.provenance.Intern(provenance{Agent: "Codex", Model: "gpt-5-codex"})
+	tab.commits[0].prov = p
+	tab.commits[1].prov = p
+	for i := range tab.commits {
+		tab.graph.add(&tab.commits[i])
+	}
+	tab.head = tab.commits[0].hash
+
+	a := &app{tabs: []*repoTab{tab}, sidebarHidden: true, refsInline: true}
+	tt := ui.NewTester(a.view, 1440, 900)
+	defer retireTester(tt)
+	tt.Frame()
+
+	initialHashHdr, ok := tt.Find("哈希")
+	if !ok {
+		t.Fatal("未找到哈希列头")
+	}
+
+	if err := tt.Click("modify document"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+
+	// 拖动年轮列右边缘改宽，会连带把前方的 subject 写入 Columns.Widths。
+	dateHdr, ok := tt.Find("日期")
+	if !ok {
+		t.Fatal("未找到日期列头")
+	}
+	dragX, dragY := dateHdr.X-12, dateHdr.Y+dateHdr.H/2
+	tt.Press(dragX, dragY)
+	tt.Move(dragX-46, dragY)
+	tt.Release(dragX-46, dragY)
+	tt.Frame()
+
+	provW, ok := tab.list.Columns.Widths["provenance"]
+	if !ok || provW >= 220 {
+		t.Fatalf("拖动后年轮列宽未生效: widths=%v", tab.list.Columns.Widths)
+	}
+
+	if err := tt.Click("关闭详情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+
+	if _, frozen := tab.list.Columns.Widths["subject"]; frozen {
+		t.Fatalf("关闭右侧详情栏后 subject 仍被定宽锁死: widths=%v", tab.list.Columns.Widths)
+	}
+	if got := tab.list.Columns.Widths["provenance"]; got != provW {
+		t.Fatalf("用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
+	}
+	closedHashHdr, ok := tt.Find("哈希")
+	if !ok {
+		t.Fatal("关闭详情后未找到哈希列头")
+	}
+	if closedHashHdr.X < initialHashHdr.X-2 || closedHashHdr.X > initialHashHdr.X+2 {
+		t.Fatalf("关闭右侧详情栏后表格右侧仍留白: closedHashHdr.X=%v want≈%v", closedHashHdr.X, initialHashHdr.X)
+	}
+
+	// 在全宽状态下再次拖动年轮列，确认 subject 重新被写进 Widths 后，
+	// 再次打开右侧面板仍能释放回弹性以适配较窄主区域。
+	closedDateHdr, ok := tt.Find("日期")
+	if !ok {
+		t.Fatal("关闭详情后未找到日期列头")
+	}
+	dragX2, dragY2 := closedDateHdr.X-12, closedDateHdr.Y+closedDateHdr.H/2
+	tt.Press(dragX2, dragY2)
+	tt.Move(dragX2+20, dragY2)
+	tt.Release(dragX2+20, dragY2)
+	tt.Frame()
+	if _, frozen := tab.list.Columns.Widths["subject"]; !frozen {
+		t.Fatalf("关闭详情后拖动年轮列未记录 subject 宽度: widths=%v", tab.list.Columns.Widths)
+	}
+	provW2 := tab.list.Columns.Widths["provenance"]
+
+	if err := tt.Click("modify document"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if _, frozen := tab.list.Columns.Widths["subject"]; frozen {
+		t.Fatalf("再次打开右侧详情栏后 subject 仍被定宽锁死: widths=%v", tab.list.Columns.Widths)
+	}
+	if got := tab.list.Columns.Widths["provenance"]; got != provW2 {
+		t.Fatalf("再次打开详情后用户调整过的年轮列宽丢失: got=%v want=%v", got, provW2)
+	}
+	reopenedHashHdr, ok := tt.Find("哈希")
+	if !ok {
+		t.Fatal("再次打开详情后未找到哈希列头")
+	}
+	if reopenedHashHdr.X >= closedHashHdr.X-200 {
+		t.Fatalf("再次打开右侧详情栏后表格未收缩适配: reopened=%v closed=%v", reopenedHashHdr.X, closedHashHdr.X)
 	}
 }

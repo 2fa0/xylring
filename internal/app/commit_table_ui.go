@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -153,6 +154,9 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 			return col.ID == "graph"
 		})
 	}
+	mainW := a.workspaceMainWidth(c)
+	tableMainW := mainW - a.rightInspectorWidth(tab, mainW)
+	syncCommitTableFlex(tab, tableMainW, columns)
 	subjectColW := a.subjectColumnWidth(c, columns)
 	hasProvCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
 		return col.ID == "provenance"
@@ -193,15 +197,6 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 		})
 	}
 	if a.hasRightInspector(tab) {
-		winW, _ := c.Size()
-		mainW := winW
-		if a.showRepoSidebar() {
-			split := a.repoSplit
-			if split <= 0 {
-				split = defaultSidebarWidth
-			}
-			mainW -= split
-		}
 		rightW := a.rightInspectorWidth(tab, mainW)
 		leftW := float32(600)
 		if mainW > 0 {
@@ -472,7 +467,7 @@ func iconBadge(c *ui.Context, key string, icon *ui.SVG, color ui.Color, tip stri
 	return e
 }
 
-func (a *app) subjectColumnWidth(c *ui.Context, columns []ui.TableColumn) float32 {
+func (a *app) workspaceMainWidth(c *ui.Context) float32 {
 	winW, _ := c.Size()
 	mainW := winW
 	if a.showRepoSidebar() {
@@ -482,7 +477,66 @@ func (a *app) subjectColumnWidth(c *ui.Context, columns []ui.TableColumn) float3
 		}
 		mainW -= split
 	}
-	mainW -= a.rightInspectorWidth(a.activeTab(), mainW)
+	return mainW
+}
+
+func (a *app) commitTableWidth(c *ui.Context, tab *repoTab) float32 {
+	mainW := a.workspaceMainWidth(c)
+	return mainW - a.rightInspectorWidth(tab, mainW)
+}
+
+func commitColumnsMask(columns []ui.TableColumn) uint8 {
+	var mask uint8
+	for _, col := range columns {
+		switch col.ID {
+		case "refs":
+			mask |= 1 << 0
+		case "graph":
+			mask |= 1 << 1
+		case "subject":
+			mask |= 1 << 2
+		case "provenance":
+			mask |= 1 << 3
+		case "date":
+			mask |= 1 << 4
+		case "author":
+			mask |= 1 << 5
+		case "hash":
+			mask |= 1 << 6
+		}
+	}
+	return mask
+}
+
+// syncCommitTableFlex 在提交表可用宽度或可见列变化时解除 subject 列的固化像素宽度。
+// 拖动后续列头改宽时，mygo 会把前方的弹性列写入 Columns.Widths；
+// 若不随容器宽度变化释放它，关闭右侧详情栏或展宽窗口后表格右侧会留白。
+func syncCommitTableFlex(tab *repoTab, tableMainW float32, columns []ui.TableColumn) {
+	if tab == nil {
+		return
+	}
+	mask := commitColumnsMask(columns)
+	diff := tableMainW - tab.commitTableMainW
+	widthChanged := tableMainW > 0 && tab.commitTableMainW > 0 && (diff < -0.5 || diff > 0.5)
+	colsChanged := tab.commitTableColMask != 0 && tab.commitTableColMask != mask
+	if widthChanged || colsChanged {
+		if _, ok := tab.list.Columns.Widths["subject"]; ok {
+			widths := maps.Clone(tab.list.Columns.Widths)
+			delete(widths, "subject")
+			if len(widths) == 0 {
+				widths = nil
+			}
+			tab.list.Columns.Widths = widths
+		}
+	}
+	if tableMainW > 0 {
+		tab.commitTableMainW = tableMainW
+	}
+	tab.commitTableColMask = mask
+}
+
+func (a *app) subjectColumnWidth(c *ui.Context, columns []ui.TableColumn) float32 {
+	mainW := a.commitTableWidth(c, a.activeTab())
 	// Table has Padding(0, 12) -> 24px horizontal padding.
 	avail := mainW - 24
 	var subjectMin float32
