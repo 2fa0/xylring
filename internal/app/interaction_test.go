@@ -446,6 +446,9 @@ func TestSidebarRepoColorTagsAndFilter(t *testing.T) {
 		t.Fatalf("Click(玫瑰粉) filter failed: %v", err)
 	}
 	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleToggleButton, "按颜色分组"); ok {
+		t.Fatal("group toggle should be hidden when filtering by color")
+	}
 	if a.repoColorFilter != "red" {
 		t.Fatalf("expected repoColorFilter=red, got %q", a.repoColorFilter)
 	}
@@ -457,6 +460,9 @@ func TestSidebarRepoColorTagsAndFilter(t *testing.T) {
 		t.Fatalf("Click(无标签) filter failed: %v", err)
 	}
 	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleToggleButton, "按颜色分组"); ok {
+		t.Fatal("group toggle should be hidden when filtering untagged repos")
+	}
 	if a.repoColorFilter != repoColorFilterUntagged {
 		t.Fatalf("expected repoColorFilter=%q, got %q", repoColorFilterUntagged, a.repoColorFilter)
 	}
