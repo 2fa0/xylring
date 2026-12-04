@@ -836,52 +836,71 @@ func (a *app) applyParentWorktreeListAt(parentRepo string, linked []repoWorktree
 type worktreeMembership struct {
 	canon map[string]struct{}
 	eval  map[string]struct{}
-	memo  map[string]string
+	paths *worktreePathMemo
 	list  []repoWorktree
 }
 
-func evalPathPrefixMemo(p string, memo map[string]string) string {
-	clean := canonicalRepoDir(p)
+// worktreePathMemo is scoped to one worktree update. Tab and sidebar lists
+// often contain the same paths, so share the filesystem lookups across them.
+type worktreePathMemo struct {
+	canonical map[string]string
+	prefixes  map[string]string
+}
+
+func (m *worktreePathMemo) canonicalPath(path string) string {
+	if cached, ok := m.canonical[path]; ok {
+		return cached
+	}
+	if m.canonical == nil {
+		m.canonical = make(map[string]string)
+	}
+	clean := canonicalRepoDir(path)
+	m.canonical[path] = clean
+	return clean
+}
+
+func (m *worktreePathMemo) resolvePrefix(path string) string {
+	clean := m.canonicalPath(path)
 	if clean == "" || isDockerRepoPath(clean) {
 		return clean
 	}
 	if _, _, isWSL := parseWSLUNCPath(clean); isWSL {
 		return clean
 	}
-	if cached, ok := memo[clean]; ok {
+	if cached, ok := m.prefixes[clean]; ok {
 		return cached
+	}
+	if m.prefixes == nil {
+		m.prefixes = make(map[string]string)
 	}
 	if info, err := os.Lstat(clean); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		resolved := evalPathPrefix(clean)
-		memo[clean] = resolved
+		m.prefixes[clean] = resolved
 		return resolved
 	}
 	parent := filepath.Dir(clean)
 	if parent == clean {
-		memo[clean] = clean
+		m.prefixes[clean] = clean
 		return clean
 	}
-	resolvedParent, ok := memo[parent]
+	resolvedParent, ok := m.prefixes[parent]
 	if !ok {
-		resolvedParent = evalPathPrefixMemo(parent, memo)
+		resolvedParent = m.resolvePrefix(parent)
 	}
 	resolved := filepath.Join(resolvedParent, filepath.Base(clean))
-	memo[clean] = resolved
+	m.prefixes[clean] = resolved
 	return resolved
 }
 
-func newWorktreeMembership(list []repoWorktree, memo map[string]string) *worktreeMembership {
-	if memo == nil {
-		memo = make(map[string]string)
-	}
+func newWorktreeMembership(list []repoWorktree, paths *worktreePathMemo) *worktreeMembership {
 	canon := make(map[string]struct{}, len(list))
 	for _, wt := range list {
-		canon[canonicalRepoDir(wt.path)] = struct{}{}
+		canon[paths.canonicalPath(wt.path)] = struct{}{}
 	}
-	return &worktreeMembership{canon: canon, memo: memo, list: list}
+	return &worktreeMembership{canon: canon, paths: paths, list: list}
 }
 
-func newPathMembership(paths []string, memo map[string]string) *worktreeMembership {
+func newPathMembership(paths []string, memo *worktreePathMemo) *worktreeMembership {
 	list := make([]repoWorktree, len(paths))
 	for i, p := range paths {
 		list[i] = repoWorktree{path: p}
@@ -893,16 +912,16 @@ func (m *worktreeMembership) contains(path string) bool {
 	if len(m.list) == 0 {
 		return false
 	}
-	if _, ok := m.canon[canonicalRepoDir(path)]; ok {
+	if _, ok := m.canon[m.paths.canonicalPath(path)]; ok {
 		return true
 	}
 	if m.eval == nil {
 		m.eval = make(map[string]struct{}, len(m.list))
 		for _, wt := range m.list {
-			m.eval[evalPathPrefixMemo(wt.path, m.memo)] = struct{}{}
+			m.eval[m.paths.resolvePrefix(wt.path)] = struct{}{}
 		}
 	}
-	_, ok := m.eval[evalPathPrefixMemo(path, m.memo)]
+	_, ok := m.eval[m.paths.resolvePrefix(path)]
 	return ok
 }
 
@@ -961,12 +980,12 @@ func (a *app) migrateMovedWorktree(parentRepo, oldPath, newPath, adminDir, admin
 	}
 	oldRoot := evalPathPrefix(oldPath)
 	newRoot := evalPathPrefix(newPath)
-	memo := make(map[string]string)
+	var paths worktreePathMemo
 	moveDir := func(path string) string {
 		if path == "" || isDockerRepoPath(path) {
 			return path
 		}
-		canonical := evalPathPrefixMemo(path, memo)
+		canonical := paths.resolvePrefix(path)
 		if canonical == oldRoot {
 			return newPath
 		}
@@ -1089,12 +1108,12 @@ func (a *app) reconcileRemovedWorktrees(parentRepo string, prev, next []repoWork
 		return
 	}
 
-	evalMemo := make(map[string]string, len(prev)+len(next))
-	nextSet := newWorktreeMembership(next, evalMemo)
+	var paths worktreePathMemo
+	nextSet := newWorktreeMembership(next, &paths)
 	var missing []repoWorktree
 	seenMissing := make(map[string]int)
 	addMissing := func(wt repoWorktree) {
-		key := canonicalRepoDir(wt.path)
+		key := paths.canonicalPath(wt.path)
 		if i, dup := seenMissing[key]; dup {
 			if missing[i].adminID == "" && wt.adminID != "" {
 				missing[i] = wt
@@ -1136,7 +1155,7 @@ func (a *app) reconcileRemovedWorktrees(parentRepo string, prev, next []repoWork
 		removed = append(removed, wt.path)
 	}
 	if len(removed) > 0 {
-		a.cleanupRemovedWorktreesState(parentRepo, removed, true)
+		a.cleanupRemovedWorktreesState(parentRepo, removed, true, &paths)
 	}
 }
 
@@ -1212,15 +1231,14 @@ func (a *app) cleanupRemovedWorktreeState(parentRepo, removedPath string, preser
 	if removedPath == "" {
 		return
 	}
-	a.cleanupRemovedWorktreesState(parentRepo, []string{removedPath}, preserveDraft)
+	a.cleanupRemovedWorktreesState(parentRepo, []string{removedPath}, preserveDraft, &worktreePathMemo{})
 }
 
-func (a *app) cleanupRemovedWorktreesState(parentRepo string, removedPaths []string, preserveDraft bool) {
+func (a *app) cleanupRemovedWorktreesState(parentRepo string, removedPaths []string, preserveDraft bool, paths *worktreePathMemo) {
 	if len(removedPaths) == 0 {
 		return
 	}
-	evalMemo := make(map[string]string, len(removedPaths))
-	removedSet := newPathMembership(removedPaths, evalMemo)
+	removedSet := newPathMembership(removedPaths, paths)
 	activePath := ""
 	if active := a.activeTab(); active != nil {
 		activePath = active.path
@@ -1344,7 +1362,7 @@ func (a *app) cleanupRemovedWorktreesState(parentRepo string, removedPaths []str
 	}
 	a.summaryMu.Unlock()
 	for _, rp := range removedPaths {
-		key := evalPathPrefixMemo(rp, evalMemo)
+		key := paths.resolvePrefix(rp)
 		delete(a.wtProbedAt, key)
 		delete(a.nestedScanGen, key)
 	}

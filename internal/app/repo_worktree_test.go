@@ -707,7 +707,6 @@ func TestExternalWorktreeMoveAndDeletePreserveDraft(t *testing.T) {
 	}
 
 	wtOld := filepath.Join(workspace, "demo-wt-old")
-	wtNew := filepath.Join(workspace, "demo-wt-new")
 	if _, err := runGit(ctx, mainDir, "worktree", "add", "-b", "feat/move", wtOld); err != nil {
 		t.Fatal(err)
 	}
@@ -719,6 +718,8 @@ func TestExternalWorktreeMoveAndDeletePreserveDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wtNew := filepath.Join(filepath.Dir(oldRoot), "demo-wt-new")
+	scanKey := evalPathPrefix(oldRoot)
 
 	updates := make(chan func(), 128)
 	a := &app{
@@ -739,9 +740,10 @@ func TestExternalWorktreeMoveAndDeletePreserveDraft(t *testing.T) {
 		return p != nil && p.loaded && !p.loading
 	})
 	a.openWorktreeRepo(mainRoot, repoWorktree{path: oldRoot, branch: "feat/move"})
+	// Windows holds the directory open while Git reads its status.
 	waitUpdates(t, updates, func() bool {
 		w := a.tabByPath(oldRoot)
-		return w != nil && w.loaded && !w.loading
+		return w != nil && w.loaded && !w.loading && w.worktreeCache != nil && a.nestedScanGen[scanKey] == 0
 	})
 
 	wtTab := a.tabByPath(oldRoot)
@@ -758,7 +760,7 @@ func TestExternalWorktreeMoveAndDeletePreserveDraft(t *testing.T) {
 	a.checkActiveRepo()
 	waitUpdates(t, updates, func() bool {
 		w := a.tabByPath(newRoot)
-		return w != nil && w.loaded && !w.loading
+		return w != nil && w.loaded && !w.loading && w.worktreeCache != nil
 	})
 	if a.tabByPath(oldRoot) != nil {
 		t.Fatalf("old worktree tab still exists after move: %+v", a.tabs)
@@ -1452,12 +1454,18 @@ func TestDetachedHeadWorktreeMoveMigratesDraft(t *testing.T) {
 	}
 
 	wtOld := filepath.Join(workspace, "wt-detached-old")
-	wtNew := filepath.Join(workspace, "wt-detached-new")
 	if _, err := runGit(ctx, mainDir, "worktree", "add", "--detach", wtOld); err != nil {
 		t.Fatal(err)
 	}
-	mainRoot, _ := repoRoot(ctx, mainDir)
-	oldRoot, _ := repoRoot(ctx, wtOld)
+	mainRoot, err := repoRoot(ctx, mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRoot, err := repoRoot(ctx, wtOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtNew := filepath.Join(filepath.Dir(oldRoot), "wt-detached-new")
 
 	updates := make(chan func(), 64)
 	a := &app{dispatch: func(fn func()) { updates <- fn }}
@@ -1473,14 +1481,17 @@ func TestDetachedHeadWorktreeMoveMigratesDraft(t *testing.T) {
 	a.openRoot(oldRoot)
 	waitUpdates(t, updates, func() bool {
 		w := a.tabByPath(oldRoot)
-		return w != nil && w.loaded && !w.loading
+		return w != nil && w.loaded && !w.loading && w.worktreeCache != nil
 	})
 	a.tabByPath(oldRoot).commitMsg = "detached draft"
 
 	if _, err := runGit(ctx, mainRoot, "worktree", "move", oldRoot, wtNew); err != nil {
 		t.Fatal(err)
 	}
-	newRoot, _ := repoRoot(ctx, wtNew)
+	newRoot, err := repoRoot(ctx, wtNew)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	a.checkActiveRepo()
 	waitUpdates(t, updates, func() bool {
@@ -1605,12 +1616,13 @@ func TestBatchWorktreeRemovalPerformance(t *testing.T) {
 	}
 	next := slices.Clone(prev[100:]) // remove 100 entries
 
+	sibling := filepath.Join(base, "sibling")
 	a := &app{
 		tabs: []*repoTab{
-			{id: 1, path: filepath.Join(base, "sibling"), loaded: true, worktrees: slices.Clone(prev)},
+			{id: 1, path: sibling, loaded: true, worktrees: slices.Clone(prev)},
 		},
 		repoSummaries: map[string]repoSummary{
-			filepath.Join(base, "sibling"): {worktrees: slices.Clone(prev), worktreesChecked: time.Now()},
+			sibling: {worktrees: slices.Clone(prev), worktreesChecked: time.Now()},
 		},
 	}
 	defer a.tabs[0].cancel()
@@ -1620,8 +1632,11 @@ func TestBatchWorktreeRemovalPerformance(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
 		t.Fatalf("batch removal of 100/300 worktrees too slow: %v", elapsed)
 	}
-	if len(a.tabs[0].worktrees) != 200 {
-		t.Fatalf("expected 200 worktrees remaining on sibling tab, got %d", len(a.tabs[0].worktrees))
+	if !slices.Equal(a.tabs[0].worktrees, next) {
+		t.Fatal("sibling tab worktrees differ from the remaining worktrees")
+	}
+	if !slices.Equal(a.repoSummaries[sibling].worktrees, next) {
+		t.Fatal("cached sidebar worktrees differ from the remaining worktrees")
 	}
 }
 
