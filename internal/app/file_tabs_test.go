@@ -134,7 +134,7 @@ func TestFileTabsFreezeWorktreeContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(tab.fileTabs) != 0 || tab.contentTab != 0 || !tt.HasText("图谱") {
+	if len(tab.fileTabs) != 0 || tab.contentTab != 0 || !tt.HasText("未提交改动") || !tt.HasText("关闭详情") {
 		t.Fatal("closing the last file tab did not return to history")
 	}
 }

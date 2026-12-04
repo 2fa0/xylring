@@ -315,8 +315,8 @@ func TestRightInspectorToDiffReviewFlow(t *testing.T) {
 	if !tab.diffOpen || tab.fileSel != 0 {
 		t.Fatalf("clicking file should open diff review: diffOpen=%v fileSel=%d", tab.diffOpen, tab.fileSel)
 	}
-	if _, hasGraphCol := tt.AccessByRole(ui.RoleColumnHeader, "图谱"); hasGraphCol || !tt.HasText("返回图谱") || !tt.HasText("并排") {
-		t.Fatalf("review mode should show diff controls and back button without graph table: %v", tt.Texts())
+	if _, hasGraphCol := tt.AccessByRole(ui.RoleColumnHeader, "图谱"); hasGraphCol || !tt.HasText("关闭详情") || !tt.HasText("并排") {
+		t.Fatalf("review mode should show diff controls and close button without graph table: %v", tt.Texts())
 	}
 	reviewFileRect, ok := tt.Find("main.go")
 	if !ok || reviewFileRect.X >= fileRect.X {
@@ -383,12 +383,12 @@ func TestInspectFilesPaneStaysRightAnchoredInDiff(t *testing.T) {
 	if !ok {
 		t.Fatal("missing file filter in diff mode")
 	}
-	backBtn, ok := tt.AccessByRole(ui.RoleButton, "返回图谱")
+	closeBtn, ok := tt.AccessByRole(ui.RoleButton, "关闭详情")
 	if !ok {
-		t.Fatal("missing back-to-graph button in diff mode")
+		t.Fatal("missing close-diff button in diff mode")
 	}
-	if diffFilter.Bounds.X <= backBtn.Bounds.X {
-		t.Fatalf("expected file tree to stay on the right of diff: diffX=%v fileTreeX=%v", backBtn.Bounds.X, diffFilter.Bounds.X)
+	if diffFilter.Bounds.X <= closeBtn.Bounds.X {
+		t.Fatalf("expected file tree to stay on the right of diff: diffX=%v fileTreeX=%v", closeBtn.Bounds.X, diffFilter.Bounds.X)
 	}
 	if dx, dw := diffFilter.Bounds.X-listFilter.Bounds.X, diffFilter.Bounds.W-listFilter.Bounds.W; dx < -2 || dx > 2 || dw < -2 || dw > 2 {
 		t.Fatalf("file tree shifted when entering diff: before=(x=%v w=%v) after=(x=%v w=%v)",

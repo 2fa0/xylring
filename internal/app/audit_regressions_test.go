@@ -357,12 +357,12 @@ func TestDiffLoadingAndErrorKeepBackToGraphHeader(t *testing.T) {
 			tt := ui.NewTester(a.view, 1100, 720)
 			defer retireTester(tt)
 			tt.Frame()
-			if err := tt.Click("返回图谱"); err != nil {
-				t.Fatalf("missing back-to-graph button in %s state: %v", tc.name, err)
+			if err := tt.Click("关闭详情"); err != nil {
+				t.Fatalf("missing close-diff button in %s state: %v", tc.name, err)
 			}
 			tt.Frame()
 			if tab.diffOpen {
-				t.Fatalf("expected back-to-graph to exit diff review in %s state", tc.name)
+				t.Fatalf("expected close-diff button to exit diff review in %s state", tc.name)
 			}
 		})
 	}

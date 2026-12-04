@@ -504,9 +504,6 @@ func (a *app) fileDiffHeader(c *ui.Context, t *repoTab) {
 	ui.Row(c).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Shrink(0).
 		Background(theme.Surface.Alpha(0.35)).
 		BorderWidth(0, 0, 1, 0).BorderColor(theme.Border.Alpha(0.55)).Children(func() {
-		if paneIconButton(c, "back-to-graph-from-diff", tr("返回图谱"), iconBack).Clicked() {
-			a.exitInspectDiff(t)
-		}
 		if t.comparison != nil {
 			if ui.Checkbox(c.Key("compare-three-live"), &t.comparison.threeDot, tr("从分叉点起")).Changed() {
 				a.loadComparisonDiff(t)
