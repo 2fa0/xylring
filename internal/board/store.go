@@ -29,6 +29,7 @@ const (
 	BoardTodo   BoardStatus = "todo"
 	BoardDoing  BoardStatus = "doing"
 	BoardReview BoardStatus = "review"
+	BoardHold   BoardStatus = "hold"
 	BoardDone   BoardStatus = "done"
 )
 
@@ -36,6 +37,7 @@ var BoardStatuses = []BoardStatus{
 	BoardTodo,
 	BoardDoing,
 	BoardReview,
+	BoardHold,
 	BoardDone,
 }
 
@@ -47,6 +49,8 @@ func ParseBoardStatus(raw string) (BoardStatus, bool) {
 		return BoardDoing, true
 	case "review", "待审阅":
 		return BoardReview, true
+	case "hold", "paused", "on_hold", "on-hold", "挂起":
+		return BoardHold, true
 	case "done", "completed", "已完成":
 		return BoardDone, true
 	default:
@@ -62,6 +66,8 @@ func BoardStatusLabel(s BoardStatus) string {
 		return "进行中"
 	case BoardReview:
 		return "待审阅"
+	case BoardHold:
+		return "挂起"
 	case BoardDone:
 		return "已完成"
 	default:
@@ -642,6 +648,19 @@ func isUnsupportedBoardVersion(err error) bool {
 	return errors.As(err, &version)
 }
 
+func boardDocumentVersionForTasks(tasks []BoardTask) int {
+	for _, t := range tasks {
+		if t.Status == BoardHold {
+			return 2
+		}
+	}
+	return 1
+}
+
+func isBoardActiveStatus(s BoardStatus) bool {
+	return s == BoardTodo || s == BoardDoing || s == BoardReview
+}
+
 func boardDocumentVersionError(data []byte, version int, decodeErr error) error {
 	if decodeErr != nil {
 		// A different format can have a tasks field this build cannot decode.
@@ -654,7 +673,7 @@ func boardDocumentVersionError(data []byte, version int, decodeErr error) error 
 		}
 		version = header.Version
 	}
-	if version != 0 && version != 1 {
+	if version < 0 || version > 2 {
 		return unsupportedBoardVersion(version)
 	}
 	return nil
@@ -855,9 +874,7 @@ func writeAtomic(path, tmpPattern string, perm os.FileMode, write func(io.Writer
 }
 
 func WriteBoardFileAtomic(path string, bf BoardFile) error {
-	if bf.Version == 0 {
-		bf.Version = 1
-	}
+	bf.Version = boardDocumentVersionForTasks(bf.Tasks)
 	if bf.NextSeq <= 0 {
 		bf.NextSeq = maxBoardSeq(bf.Tasks) + 1
 	}
@@ -1019,6 +1036,7 @@ func mutateActiveBoard(fn func(string, *BoardFile) error, expected ...BoardWrite
 		if err := fn(path, &bf); err != nil {
 			return err
 		}
+		bf.Version = boardDocumentVersionForTasks(bf.Tasks)
 		if err := WriteBoardFileAtomic(path, bf); err != nil {
 			return err
 		}
@@ -1184,13 +1202,17 @@ func BoardMoveTask(id string, status BoardStatus, anchorID string, insertAfter b
 		if status != "" {
 			targetStatus = status
 		}
+		unarchive := t.Archived && (t.Status == BoardDone || t.Status == BoardHold) && isBoardActiveStatus(targetStatus)
 		anchor := strings.TrimSpace(anchorID)
 		if anchor == "" {
-			if t.Status == targetStatus {
+			if t.Status == targetStatus && !unarchive {
 				out = t
 				return nil
 			}
 			t.Status = targetStatus
+			if unarchive {
+				t.Archived = false
+			}
 			t.UpdatedAt = time.Now().UTC()
 			f.Tasks[fromIdx] = t
 			out = t
@@ -1201,11 +1223,14 @@ func BoardMoveTask(id string, status BoardStatus, anchorID string, insertAfter b
 			return fmt.Errorf("未找到目标看板任务: %s", anchorID)
 		}
 		if anchorOrigIdx == fromIdx {
-			if t.Status == targetStatus {
+			if t.Status == targetStatus && !unarchive {
 				out = t
 				return nil
 			}
 			t.Status = targetStatus
+			if unarchive {
+				t.Archived = false
+			}
 			t.UpdatedAt = time.Now().UTC()
 			f.Tasks[fromIdx] = t
 			out = t
@@ -1216,11 +1241,14 @@ func BoardMoveTask(id string, status BoardStatus, anchorID string, insertAfter b
 		if insertAfter {
 			toIdx++
 		}
-		if toIdx == fromIdx && t.Status == targetStatus {
+		if toIdx == fromIdx && t.Status == targetStatus && !unarchive {
 			out = t
 			return nil
 		}
 		t.Status = targetStatus
+		if unarchive {
+			t.Archived = false
+		}
 		t.UpdatedAt = time.Now().UTC()
 		tasks = slices.Insert(tasks, toIdx, t)
 		f.Tasks = tasks
@@ -1834,7 +1862,7 @@ func BoardExport(ctx context.Context, opts BoardExportOptions) (boardBackupBundl
 	}
 	incArch := opts.IncludeArchived
 	bundle := boardBackupBundle{
-		Version:         1,
+		Version:         boardDocumentVersionForTasks(tasks),
 		ExportedAt:      time.Now().UTC(),
 		AppVersion:      AppVersion(),
 		NextSeq:         nextSeq,
@@ -1848,9 +1876,7 @@ func BoardExport(ctx context.Context, opts BoardExportOptions) (boardBackupBundl
 }
 
 func WriteBoardExportFile(path string, bundle boardBackupBundle) error {
-	if bundle.Version == 0 {
-		bundle.Version = 1
-	}
+	bundle.Version = boardDocumentVersionForTasks(bundle.Tasks)
 	if bundle.Tasks == nil {
 		bundle.Tasks = []BoardTask{}
 	}

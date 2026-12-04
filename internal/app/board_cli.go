@@ -796,6 +796,7 @@ func boardRuleSnippet() string {
 3. 完成后补充简短进展备注，并将状态推至待审阅（或按要求直接标完成）：
    ` + "`xylring board note T-x \"已完成……\" --agent \"<Agent名>\" --model \"<模型名>\"`" + `
    ` + "`xylring board update T-x --status review`" + `   # 或 --done
+4. 状态为 ` + "`hold`" + `（挂起）的任务表示暂缓处理，请勿主动认领或推进。
 `
 }
 

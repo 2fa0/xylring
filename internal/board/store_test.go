@@ -1477,7 +1477,7 @@ func TestBoardExportRejectsLiveBoardAndLocationFiles(t *testing.T) {
 }
 
 func TestBoardRejectsUnrecognizedDataBeforeWriting(t *testing.T) {
-	for _, data := range []string{`{}`, `{"issues":[{"title":"other data"}]}`, `{"version":2,"tasks":{"items":[]}}`} {
+	for _, data := range []string{`{}`, `{"issues":[{"title":"other data"}]}`, `{"version":3,"tasks":{"items":[]}}`} {
 		t.Run(data, func(t *testing.T) {
 			withTempBoardConfig(t)
 			info, err := BoardLocationInfo()
@@ -1502,7 +1502,7 @@ func TestBoardRejectsUnrecognizedDataBeforeWriting(t *testing.T) {
 
 func TestBoardDoesNotReplaceOrMigrateFutureVersion(t *testing.T) {
 	withTempBoardConfig(t)
-	const future = `{"version":2,"tasks":{"items":[]}}`
+	const future = `{"version":3,"tasks":{"items":[]}}`
 	info, err := BoardLocationInfo()
 	if err != nil {
 		t.Fatal(err)
@@ -1578,4 +1578,96 @@ func TestBoardReplaceAndRestoreRejectAmbiguousIDs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBoardHoldBumpsFileVersionToProtectOlderCLIs(t *testing.T) {
+	withTempBoardConfig(t)
+	bf, task, err := BoardAddTask("normal todo", "", BoardTodo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bf.Version != 1 {
+		t.Fatalf("todo-only board version = %d, want 1", bf.Version)
+	}
+	hold := BoardHold
+	bf, _, err = BoardUpdateTask(task.ID, BoardTaskPatch{Status: &hold})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bf.Version != 2 {
+		t.Fatalf("board with hold task version = %d, want 2", bf.Version)
+	}
+	loaded, err := LoadBoardFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Version != 2 || len(loaded.Tasks) != 1 || loaded.Tasks[0].Status != BoardHold {
+		t.Fatalf("reloaded hold board = %+v", loaded)
+	}
+	bundle, err := BoardExport(context.Background(), BoardExportOptions{IncludeArchived: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Version != 2 {
+		t.Fatalf("export bundle with hold task version = %d, want 2", bundle.Version)
+	}
+	todo := BoardTodo
+	bf, _, err = BoardUpdateTask(task.ID, BoardTaskPatch{Status: &todo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bf.Version != 1 {
+		t.Fatalf("board without hold tasks version = %d, want 1", bf.Version)
+	}
+}
+
+func TestBoardMoveTaskAtomicallyHandlesArchive(t *testing.T) {
+	withTempBoardConfig(t)
+	_, doneTask, err := BoardAddTask("archived done", "", BoardDone, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived := true
+	if _, _, err := BoardUpdateTask(doneTask.ID, BoardTaskPatch{Archived: &archived}); err != nil {
+		t.Fatal(err)
+	}
+	_, anchor, err := BoardAddTask("todo anchor", "", BoardTodo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Failing move (missing anchor) must leave status and archived untouched.
+	if _, _, err := BoardMoveTask(doneTask.ID, BoardTodo, "T-999", true); err == nil {
+		t.Fatal("expected error for missing anchor")
+	}
+	bf, err := LoadBoardFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := FindBoardTaskIndex(bf.Tasks, doneTask.ID)
+	if idx < 0 || bf.Tasks[idx].Status != BoardDone || !bf.Tasks[idx].Archived {
+		t.Fatalf("failed move mutated source task: %+v", bf.Tasks[idx])
+	}
+
+	// Moving archived done -> todo atomically restores status and clears archived.
+	bf, moved, err := BoardMoveTask(doneTask.ID, BoardTodo, anchor.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Status != BoardTodo || moved.Archived {
+		t.Fatalf("restored task = %+v, want status=todo archived=false", moved)
+	}
+
+	// Reordering an archived todo within todo must preserve Archived=true.
+	if _, _, err := BoardUpdateTask(doneTask.ID, BoardTaskPatch{Archived: &archived}); err != nil {
+		t.Fatal(err)
+	}
+	bf, reordered, err := BoardMoveTask(doneTask.ID, BoardTodo, anchor.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reordered.Status != BoardTodo || !reordered.Archived {
+		t.Fatalf("same-lane reorder cleared archived: %+v", reordered)
+	}
+	_ = bf
 }

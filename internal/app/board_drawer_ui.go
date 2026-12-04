@@ -24,7 +24,7 @@ func (a *app) boardDetailDrawer(c *ui.Context) {
 
 	stCol := boardStatusColor(c, task.Status)
 	bandCol := stCol
-	if task.Pinned && task.Status != boardDone {
+	if task.Pinned && task.Status != boardDone && task.Status != boardHold {
 		bandCol = t.Warning
 	}
 	h, _, _, _, _, _, _ := a.chromeMetrics(c)

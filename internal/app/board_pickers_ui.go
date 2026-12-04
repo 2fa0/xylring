@@ -20,6 +20,11 @@ func boardStatusColor(c *ui.Context, s boardStatus) ui.Color {
 		return t.Accent
 	case boardReview:
 		return t.Warning
+	case boardHold:
+		if t.Dark {
+			return ui.Hex("#A396C2")
+		}
+		return ui.Hex("#7E6FA3")
 	case boardDone:
 		return t.Success
 	default:

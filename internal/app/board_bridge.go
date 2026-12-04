@@ -37,6 +37,7 @@ const (
 	boardTodo   = board.BoardTodo
 	boardDoing  = board.BoardDoing
 	boardReview = board.BoardReview
+	boardHold   = board.BoardHold
 	boardDone   = board.BoardDone
 
 	boardPriorityNone            = board.BoardPriorityNone

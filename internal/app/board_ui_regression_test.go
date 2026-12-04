@@ -160,7 +160,7 @@ func TestBoardCardActionsAndFilterStatesAreExposed(t *testing.T) {
 		ID: "T-1", Title: "Semantic audit", Status: boardTodo,
 		Description: "- [x] Checked item\n- [ ] Open item",
 	}
-	a := &app{showBoard: true, board: boardState{loaded: true, doneExpanded: true, file: boardFile{Tasks: []boardTask{task}}}}
+	a := &app{showBoard: true, board: boardState{loaded: true, holdExpanded: true, doneExpanded: true, file: boardFile{Tasks: []boardTask{task}}}}
 	tt := ui.NewTester(a.view, 1280, 820)
 	defer retireTester(tt)
 	tt.Advance(time.Second)
@@ -168,7 +168,7 @@ func TestBoardCardActionsAndFilterStatesAreExposed(t *testing.T) {
 	for name, want := range map[string]string{
 		"Checked item": "checked",
 		"Open item":    "unchecked",
-		"全部未完成":        "selected",
+		"挂起":           "expanded",
 		"已完成":          "expanded",
 		"标记为已完成":       "action",
 		"复制 Agent 上下文": "action",
@@ -253,31 +253,30 @@ func TestBoardSearchShowsDoneMatchesWithoutChangingTheFold(t *testing.T) {
 }
 
 func TestBoardFilteredStatusHasOneAccurateEmptyState(t *testing.T) {
-	review := boardTask{ID: "T-1", Title: "Found match in review", Status: boardReview}
-	done := boardTask{ID: "T-2", Title: "Found match done", Status: boardDone}
+	review := boardTask{ID: "T-1", Title: "Unrelated review task", Status: boardReview}
+	hold := boardTask{ID: "T-2", Title: "Found match on hold", Status: boardHold}
+	done := boardTask{ID: "T-3", Title: "Found match done", Status: boardDone}
 	for _, tc := range []struct {
-		name   string
-		tasks  []boardTask
-		status boardStatus
-		want   string
+		name      string
+		tasks     []boardTask
+		wantEmpty string
+		wantTitle string
 	}{
-		{"status hides the match", []boardTask{review}, boardTodo, "没有匹配的任务"},
-		{"completed match shows up", []boardTask{done}, boardTodo, ""},
+		{"no match shows empty state", []boardTask{review}, "没有匹配的任务", ""},
+		{"hold match expands shelf", []boardTask{hold}, "", hold.Title},
+		{"completed match shows up", []boardTask{done}, "", done.Title},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &app{showBoard: true, board: boardState{loaded: true, file: boardFile{Tasks: tc.tasks}, search: "Found", statusFilter: tc.status}}
+			a := &app{showBoard: true, board: boardState{loaded: true, file: boardFile{Tasks: tc.tasks}, search: "Found"}}
 			tt := ui.NewTester(a.view, 1280, 820)
 			defer retireTester(tt)
 			tt.Frame()
-			if tc.want != "" {
-				if !tt.HasText(tc.want) {
-					t.Fatalf("no %q empty state: %q", tc.want, tt.Texts())
+			if tc.wantEmpty != "" {
+				if !tt.HasText(tc.wantEmpty) {
+					t.Fatalf("no %q empty state: %q", tc.wantEmpty, tt.Texts())
 				}
-				if tt.HasText("当前状态没有任务") || tt.HasText("暂无任务") {
-					t.Fatalf("more than one empty state speaks for the board: %q", tt.Texts())
-				}
-			} else if !tt.HasText(done.Title) {
-				t.Fatalf("completed match found by search is not shown: %q", tt.Texts())
+			} else if !tt.HasText(tc.wantTitle) {
+				t.Fatalf("shelf match %q found by search is not shown: %q", tc.wantTitle, tt.Texts())
 			}
 		})
 	}
@@ -322,10 +321,10 @@ func TestBoardFocusBarFitsNarrowWindows(t *testing.T) {
 				tt := ui.NewTester(a.view, width, 760)
 				defer retireTester(tt)
 				tt.Frame()
-				for _, name := range []string{"全部未完成", "待审阅", "进行中", "待办"} {
+				for _, name := range []string{"待办", "进行中", "待审阅"} {
 					bounds, ok := tt.Find(tr(name))
 					if !ok || bounds.X < 0 || bounds.X+bounds.W > float32(width)+0.5 {
-						t.Fatalf("status %q outside the window at width %d: %+v present=%v", tr(name), width, bounds, ok)
+						t.Fatalf("lane header %q outside the window at width %d: %+v present=%v", tr(name), width, bounds, ok)
 					}
 				}
 				for _, name := range []string{"默认排序", "快速新建任务"} {
@@ -579,26 +578,19 @@ func TestBoardWallStatusFilterSwitchKeepsBalancedColumns(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	for _, tab := range []string{"待审阅", "进行中", "待办", "全部未完成"} {
-		if err := tt.Click(tab); err != nil {
-			t.Fatalf("click %q failed: %v", tab, err)
-		}
-		for i := 0; i < 3; i++ {
-			tt.Frame()
-		}
-	}
 	for _, task := range tasks {
 		if _, ok := a.board.wallHeights[task.ID]; !ok {
-			t.Fatalf("cached height for %s was evicted across filter switch", task.ID)
+			t.Fatalf("cached height for %s was not recorded", task.ID)
 		}
 	}
-	gotLens := make([]int, len(a.board.wall.columns))
-	for i, col := range a.board.wall.columns {
-		gotLens[i] = len(col)
+	gotLens := []int{
+		len(a.board.wall.lanes[0].cards),
+		len(a.board.wall.lanes[1].cards),
+		len(a.board.wall.lanes[2].cards),
 	}
-	wantLens := []int{2, 2, 1, 1}
+	wantLens := []int{3, 1, 2}
 	if !slices.Equal(gotLens, wantLens) {
-		t.Fatalf("columns after switching back = %v, want %v", gotLens, wantLens)
+		t.Fatalf("swimlane counts = %v, want %v", gotLens, wantLens)
 	}
 }
 
@@ -611,25 +603,20 @@ func TestBoardWallRebalancesColumnsAfterMeasuringNewCards(t *testing.T) {
 		{ID: "T-5", Title: "Todo task epsilon", Status: boardTodo},
 		{ID: "T-6", Title: "Todo task zeta", Status: boardTodo},
 	}
-	a := &app{showBoard: true, board: boardState{loaded: true, statusFilter: boardTodo, file: boardFile{Tasks: tasks}}}
+	a := &app{showBoard: true, board: boardState{loaded: true, file: boardFile{Tasks: tasks}}}
 	tt := ui.NewTester(a.view, 1400, 820)
 	defer retireTester(tt)
-	for i := 0; i < 3; i++ {
-		tt.Frame()
-	}
-	if err := tt.Click("全部未完成"); err != nil {
-		t.Fatalf("click all failed: %v", err)
-	}
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
-	gotLens := make([]int, len(a.board.wall.columns))
-	for i, col := range a.board.wall.columns {
-		gotLens[i] = len(col)
+	gotLens := []int{
+		len(a.board.wall.lanes[0].cards),
+		len(a.board.wall.lanes[1].cards),
+		len(a.board.wall.lanes[2].cards),
 	}
-	wantLens := []int{2, 2, 1, 1}
+	wantLens := []int{3, 1, 2}
 	if !slices.Equal(gotLens, wantLens) {
-		t.Fatalf("columns after measuring new cards = %v, want %v", gotLens, wantLens)
+		t.Fatalf("swimlane counts after measuring new cards = %v, want %v", gotLens, wantLens)
 	}
 }
 
@@ -697,12 +684,178 @@ func TestBoardWallRestoringSelectedDoneTaskKeepsBalancedColumns(t *testing.T) {
 	if max(h1.height-h7.height, h7.height-h1.height) > 0.5 {
 		t.Fatalf("selected border changed card height: T-1=%.2f T-7=%.2f", h1.height, h7.height)
 	}
-	gotLens := make([]int, len(a.board.wall.columns))
-	for i, col := range a.board.wall.columns {
-		gotLens[i] = len(col)
+	gotLens := []int{
+		len(a.board.wall.lanes[0].cards),
+		len(a.board.wall.lanes[1].cards),
+		len(a.board.wall.lanes[2].cards),
 	}
-	wantLens := []int{2, 2, 2, 1}
+	wantLens := []int{3, 1, 3}
 	if !slices.Equal(gotLens, wantLens) {
-		t.Fatalf("columns after restoring selected done task = %v, want %v", gotLens, wantLens)
+		t.Fatalf("swimlane counts after restoring selected done task = %v, want %v", gotLens, wantLens)
 	}
+}
+
+func dragBoardElement(tt *ui.Tester, src, dst ui.Rect) {
+	tt.Press(src.X+src.W/2, src.Y+src.H/2)
+	for k := 1; k <= 8; k++ {
+		p := float32(k) / 8
+		tt.Move(src.X+src.W/2+(dst.X-src.X)*p, src.Y+src.H/2+(dst.Y-src.Y)*p)
+	}
+	tt.Release(dst.X+dst.W/2, dst.Y+dst.H*0.6)
+	tt.Frame()
+}
+
+func TestBoardCrossLaneDropOntoCardSwitchesStatusUnderNonDefaultSortAndPinMismatch(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		sortMode  boardSortMode
+		pinTarget bool
+	}{
+		{"non-default sort", boardSortPriority, false},
+		{"unpinned onto pinned", boardSortDefault, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTempBoardConfig(t)
+			_, srcTask, err := boardAddTask("Source todo card", "", boardTodo, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, dstTask, err := boardAddTask("Target doing card", "", boardDoing, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.pinTarget {
+				pin := true
+				if _, _, err := boardUpdateTask(dstTask.ID, boardTaskPatch{Pinned: &pin}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bf, err := loadBoardFile()
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := &app{
+				showBoard: true,
+				dispatch:  func(fn func()) { fn() },
+				board:     boardState{loaded: true, sortMode: tc.sortMode, file: bf},
+			}
+			tt := ui.NewTester(a.view, 1280, 820)
+			defer retireTester(tt)
+			tt.Advance(time.Second)
+			tt.Frame()
+
+			src, ok1 := tt.Find("Source todo card")
+			dst, ok2 := tt.Find("Target doing card")
+			if !ok1 || !ok2 {
+				t.Fatalf("missing cards: ok1=%v ok2=%v texts=%q", ok1, ok2, tt.Texts())
+			}
+			dragBoardElement(tt, src, dst)
+
+			saved, err := loadBoardFile()
+			if err != nil {
+				t.Fatal(err)
+			}
+			idx := findBoardTaskIndex(saved.Tasks, srcTask.ID)
+			if idx < 0 || saved.Tasks[idx].Status != boardDoing {
+				t.Fatalf("cross-lane drop onto card did not switch status: %+v", saved.Tasks)
+			}
+		})
+	}
+}
+
+func TestBoardDragPreservesArchiveOnSameLaneReorderAndFailedMove(t *testing.T) {
+	t.Run("same-lane reorder keeps archived", func(t *testing.T) {
+		withTempBoardConfig(t)
+		_, archivedTodo, err := boardAddTask("Archived todo card", "", boardTodo, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archived := true
+		if _, _, err := boardUpdateTask(archivedTodo.ID, boardTaskPatch{Archived: &archived}); err != nil {
+			t.Fatal(err)
+		}
+		_, peerTodo, err := boardAddTask("Peer todo card", "", boardTodo, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = peerTodo
+		bf, err := loadBoardFile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &app{
+			showBoard: true,
+			dispatch:  func(fn func()) { fn() },
+			board:     boardState{loaded: true, showArchived: true, file: bf},
+		}
+		tt := ui.NewTester(a.view, 1280, 820)
+		defer retireTester(tt)
+		tt.Advance(time.Second)
+		tt.Frame()
+
+		src, ok1 := tt.Find("Archived todo card")
+		dst, ok2 := tt.Find("Peer todo card")
+		if !ok1 || !ok2 {
+			t.Fatalf("missing cards: ok1=%v ok2=%v", ok1, ok2)
+		}
+		dragBoardElement(tt, src, dst)
+
+		saved, err := loadBoardFile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := findBoardTaskIndex(saved.Tasks, archivedTodo.ID)
+		if idx < 0 || saved.Tasks[idx].Status != boardTodo || !saved.Tasks[idx].Archived {
+			t.Fatalf("same-lane reorder cleared archived: %+v", saved.Tasks[idx])
+		}
+	})
+
+	t.Run("failed move onto deleted anchor keeps archived", func(t *testing.T) {
+		withTempBoardConfig(t)
+		_, doneTask, err := boardAddTask("Archived done row", "", boardDone, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archived := true
+		if _, _, err := boardUpdateTask(doneTask.ID, boardTaskPatch{Archived: &archived}); err != nil {
+			t.Fatal(err)
+		}
+		_, staleTarget, err := boardAddTask("Stale target card", "", boardTodo, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bf, err := loadBoardFile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Another client deletes the target before the drop happens.
+		if _, err := boardDeleteTask(staleTarget.ID); err != nil {
+			t.Fatal(err)
+		}
+		a := &app{
+			showBoard: true,
+			dispatch:  func(fn func()) { fn() },
+			board:     boardState{loaded: true, showArchived: true, doneExpanded: true, file: bf},
+		}
+		tt := ui.NewTester(a.view, 1280, 820)
+		defer retireTester(tt)
+		tt.Advance(time.Second)
+		tt.Frame()
+
+		src, ok1 := tt.Find("Archived done row")
+		dst, ok2 := tt.Find("Stale target card")
+		if !ok1 || !ok2 {
+			t.Fatalf("missing row or stale target: ok1=%v ok2=%v", ok1, ok2)
+		}
+		dragBoardElement(tt, src, dst)
+
+		saved, err := loadBoardFile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := findBoardTaskIndex(saved.Tasks, doneTask.ID)
+		if idx < 0 || saved.Tasks[idx].Status != boardDone || !saved.Tasks[idx].Archived {
+			t.Fatalf("failed move mutated archived done task: %+v", saved.Tasks[idx])
+		}
+	})
 }

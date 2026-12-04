@@ -49,8 +49,8 @@ func TestBoardWallBuildsOnlyCardsNearTheViewport(t *testing.T) {
 	if built := boardWallBuiltCards(tt); built == 0 || built > 60 {
 		t.Fatalf("built %d of %d cards; the wall should build only the window", built, len(tasks))
 	}
-	// Scrolling to the end still builds the last cards.
-	a.board.wallScroll.Y = math.MaxFloat32
+	// Scrolling to the end of the Todo lane still builds the last cards.
+	a.board.laneScrolls[0].Y = math.MaxFloat32
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Task 500") {
@@ -72,9 +72,7 @@ func TestBoardWallKeepsPinnedAndDoneReachable(t *testing.T) {
 	if !tt.HasText(tasks[0].Title) {
 		t.Fatalf("pinned card is not built, texts=%q", tt.Texts())
 	}
-	a.board.wallScroll.Y = math.MaxFloat32
-	tt.Frame()
-	tt.Frame()
+	// Done shelf stays reachable at the bottom without scrolling the lane.
 	if err := tt.Click("已完成"); err != nil {
 		t.Fatalf("completed header not reachable at the end of the wall: %v", err)
 	}
@@ -101,7 +99,7 @@ func TestBoardWallKeepsAFocusedCardBuilt(t *testing.T) {
 		t.Fatalf("the card did not take focus, texts=%q", tt.Texts())
 	}
 	// Scrolling far away keeps the focused card built, without building all.
-	a.board.wallScroll.Y = math.MaxFloat32
+	a.board.laneScrolls[0].Y = math.MaxFloat32
 	tt.Frame()
 	tt.Frame()
 	if !tt.Focused("Task 5") {

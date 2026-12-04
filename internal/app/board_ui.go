@@ -37,8 +37,8 @@ type boardState struct {
 	lastSize           int64
 	polling            bool
 	repoFilter         string
-	statusFilter       boardStatus
 	sortMode           boardSortMode
+	holdExpanded       bool
 	doneExpanded       bool
 	search             string
 	searchInput        ui.Handle
@@ -110,6 +110,7 @@ type boardState struct {
 	dataGen            int
 	wall               boardWallLayout
 	wallScroll         ui.ScrollState
+	laneScrolls        [3]ui.ScrollState
 	wallHandles        map[string]*ui.Handle
 	wallHeights        map[string]boardWallHeight
 	wallPending        []boardWallPending
@@ -616,7 +617,7 @@ func (a *app) openBoardCommit(link boardCommitLink) {
 func (a *app) boardActiveCount() int {
 	n := 0
 	for _, t := range a.board.file.Tasks {
-		if !t.Archived && t.Status != boardDone {
+		if !t.Archived && t.Status != boardDone && t.Status != boardHold {
 			n++
 		}
 	}
@@ -633,7 +634,7 @@ func (a *app) boardRepoActiveCount(repo string) int {
 	}
 	n := 0
 	for _, t := range a.board.file.Tasks {
-		if t.Archived || t.Status == boardDone {
+		if t.Archived || t.Status == boardDone || t.Status == boardHold {
 			continue
 		}
 		if slices.Contains(boardTaskAllRepos(t), norm) {
@@ -707,7 +708,11 @@ func (a *app) openNewBoardTaskModal(status boardStatus) {
 	a.board.newDueDate = ""
 	a.board.newDueOpen = false
 	a.board.newDuePicker = time.Now()
-	a.board.newRepos = nil
+	if a.board.repoFilter != "" {
+		a.board.newRepos = []string{a.board.repoFilter}
+	} else {
+		a.board.newRepos = nil
+	}
 	a.board.newErr = ""
 	a.board.showNewModal = true
 }
@@ -814,8 +819,6 @@ func boardNoteMotion(id string) ui.ElementTransition {
 type boardCardMatch struct{ id string }
 
 type boardSegIndicatorMatch struct{ key string }
-
-type boardFocusPillMatch struct{}
 
 type boardTaskDrag struct {
 	taskID string
@@ -954,7 +957,6 @@ func (a *app) boardFilteredByStatus() ([][]boardTask, int) {
 func (a *app) boardScreen(c *ui.Context) {
 	a.ensureBoardLoaded()
 	t := c.Theme()
-	cols, _ := a.boardFilteredByStatus()
 	canvasBg := ui.Hex("#F4F3EF")
 	if t.Dark {
 		canvasBg = ui.Hex("#111215")
@@ -963,20 +965,6 @@ func (a *app) boardScreen(c *ui.Context) {
 	tintAlpha := float32(0.035)
 	if t.Dark {
 		tintAlpha = 0.05
-	}
-	switch a.board.statusFilter {
-	case boardReview:
-		statusTint = t.Warning
-		tintAlpha = 0.065
-		if t.Dark {
-			tintAlpha = 0.09
-		}
-	case boardDoing:
-		statusTint = t.Accent
-		tintAlpha = 0.065
-		if t.Dark {
-			tintAlpha = 0.09
-		}
 	}
 	dotCol := ui.RGBA(15, 23, 42, 0.045)
 	if t.Dark {
@@ -1020,7 +1008,7 @@ func (a *app) boardScreen(c *ui.Context) {
 					}
 				})
 			}
-			a.boardStatusFocusBar(c, cols)
+			a.boardControlBar(c)
 			ui.Box(c.Key("board-body")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 				a.boardContextWall(c)
 			})
@@ -1197,234 +1185,94 @@ func (a *app) boardChromeToolbar(c *ui.Context, padR, rightPadL, rightW float32)
 	})
 }
 
-func (a *app) boardStatusFocusBar(c *ui.Context, cols [][]boardTask) {
+func (a *app) boardControlBar(c *ui.Context) {
 	t := c.Theme()
-	reviewCount := len(cols[boardStatusIndex(boardReview)])
-	doingCount := len(cols[boardStatusIndex(boardDoing)])
-	todoCount := len(cols[boardStatusIndex(boardTodo)])
-	activeTotal := reviewCount + doingCount + todoCount
-
 	availW, _ := c.Size()
 	if a.showRepoSidebar() {
 		availW -= a.repoSplit + 1
 	}
 
-	trackBg := ui.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := ui.Hex("#FFFFFF")
-	if t.Dark {
-		trackBg = ui.RGBA(255, 255, 255, 0.04)
-		pillActiveBg = ui.Hex("#232630")
-	}
+	bar := ui.Row(c.Key("board-focus-bar")).FillWidth().Padding(10, 16, 4, 16).Gap(10).
+		AlignItems(ui.Center).Shrink(0)
+	bar.Children(func() {
+		capBg := ui.RGBA(255, 255, 255, 0.85)
+		if t.Dark {
+			capBg = ui.RGBA(255, 255, 255, 0.05)
+		}
+		capBox := ui.Row(c.Key("board-quick-capture")).Grow(1).MinWidth(140).MaxWidth(340).Height(32).
+			Padding(0, 10).Gap(6).Radius(16).Background(capBg).
+			AlignItems(ui.Center).Transition(colorMotion())
+		var quickEl ui.Element
+		capBox.Children(func() {
+			ui.Icon(c, iconPlus).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+			quickEl = ui.TextInputBase(c.Key("board-quick-input"), &a.board.quickTitle).
+				Label(tr("快速新建任务")).
+				Placeholder(tr("快速记一条任务…")).
+				Bind(&a.board.quickInput).
+				Disabled(a.board.quickSaving).
+				FontSize(12.5).Grow(1).MinWidth(0).FocusRing(false)
+			if quickEl.Focused() && strings.TrimSpace(a.board.quickTitle) != "" {
+				kbdHint(c, "board-quick-enter", "↩")
+			}
+		})
+		switch {
+		case quickEl.Focused():
+			capBox.Border(1, t.Accent).Shadow(0, 0, 0, 2, t.Accent.Alpha(0.14))
+		case capBox.Hovered():
+			capBox.Border(1, t.TextMuted.Alpha(0.5))
+		default:
+			capBox.Border(1, t.Border.Alpha(0.65))
+		}
+		if quickEl.Submitted() {
+			a.submitQuickBoardTask()
+		}
 
-	// The pills, the sort menu and the quick capture share one row while there
-	// is room; below that the pills get their own row, wrapping if they must,
-	// so no control is pushed past the window's edge.
-	stacked := availW < 860
-	focusPill := func(id, label string, st boardStatus, count int) {
-		active := a.board.statusFilter == st
-		btn := ui.ButtonBase(c.Key("board-focus-"+id)).
-			Label(tr(label)).
-			Role(ui.RoleTab).
-			AccessSelected(active).
-			Height(26).Padding(0, 11).Radius(13).
+		ui.Box(c).Grow(1).MinWidth(4)
+
+		sortLabel := tr(boardSortLabel(a.board.sortMode))
+		isCustomSort := a.board.sortMode != boardSortDefault
+		sortBtn := ui.ButtonBase(c.Key("board-sort-menu")).
+			Label(sortLabel).Tooltip(tr("排序方式")).
+			Height(32).Padding(0, 11).Gap(5).Radius(16).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 			Transition(colorMotion())
-
-		var dropHover bool
-		if st != "" {
-			if dragged, over := ui.DragOver[boardTaskDrag](btn); over && dragged.status != st {
-				dropHover = true
-			}
-		}
-
-		stCol := boardStatusColor(c, st)
-		fg := t.TextMuted
-		countFg := t.TextMuted.Alpha(0.75)
+		sortFg := t.TextMuted
 		switch {
-		case dropHover:
-			btn.Background(stCol.Alpha(0.18)).Border(1.5, stCol)
-			fg = stCol
-			countFg = stCol
-		case active:
-			if st == "" {
-				fg = t.Text
-				countFg = t.TextMuted
-			} else {
-				fg = stCol
-				countFg = stCol
+		case isCustomSort:
+			sortFg = t.Accent
+			sortBtn.Background(t.Accent.Alpha(0.11)).Border(1, t.Accent.Alpha(0.40))
+		case sortBtn.Pressed():
+			sortBtn.Background(t.SurfacePressed).Border(1, t.Border.Alpha(0.75))
+			sortFg = t.Text
+		case sortBtn.Hovered():
+			sortBtn.Background(t.SurfaceHover).Border(1, t.Border.Alpha(0.7))
+			sortFg = t.Text
+		default:
+			sortBg := ui.RGBA(255, 255, 255, 0.72)
+			if t.Dark {
+				sortBg = ui.RGBA(255, 255, 255, 0.04)
 			}
-		case btn.Pressed():
-			btn.Background(t.SurfacePressed.Alpha(0.6))
-			fg = t.Text
-		case btn.Hovered():
-			btn.Background(t.SurfaceHover.Alpha(0.7))
-			fg = t.Text
+			sortBtn.Background(sortBg).Border(1, t.Border.Alpha(0.6))
 		}
-
-		btn.Children(func() {
-			if active && !dropHover {
-				pill := ui.Box(c.Key("board-focus-active-pill")).Absolute().Fill().
-					Radius(13).Background(pillActiveBg).
-					IgnoreInput(true).ZIndex(0).
-					Transition(ui.ElementTransition{
-						Animation: &boardSpring,
-						Match:     boardFocusPillMatch{},
-					})
-				if st != "" {
-					pill.Border(1, stCol.Alpha(0.42))
-				} else {
-					pill.Border(1, t.Border.Alpha(0.55))
-				}
-				if t.Dark {
-					pill.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.08))
-				} else {
-					pill.Shadow(0, 1, 3, 0, ui.RGBA(15, 23, 42, 0.10))
-				}
-			}
-			ui.Row(c).AlignItems(ui.Center).Gap(6).ZIndex(1).Children(func() {
-				if st != "" {
-					boardStatusDot(c, st, 7)
-				}
-				lbl := ui.Text(c, tr(label)).FontSize(12.5).TextColor(fg).SingleLine()
-				if active || dropHover {
+		sortBtn.Children(func() {
+			ui.Icon(c, iconArrowUpDown).Size(13, 13).TextColor(sortFg).Shrink(0)
+			if availW >= 540 {
+				lbl := ui.Text(c, sortLabel).FontSize(12.5).TextColor(sortFg).SingleLine()
+				if isCustomSort {
 					lbl.FontWeight(600)
 				} else {
 					lbl.FontWeight(500)
 				}
-				ui.Text(c, fmt.Sprintf("%d", count)).FontSize(11.5).FontFeatures("tnum").
-					TextColor(countFg).SingleLine()
-			})
-		})
-
-		if st != "" {
-			if dropped, ok := ui.Drop[boardTaskDrag](btn); ok && dropped.status != st {
-				target := st
-				a.applyBoardTaskPatch(dropped.taskID, boardTaskPatch{Status: &target})
 			}
-		}
-		if btn.Clicked() {
-			a.board.statusFilter = st
-		}
-	}
-
-	pills := func(fill bool) {
-		track := ui.Row(c.Key("board-focus-track")).Padding(3).Gap(2).Radius(16).
-			Role(ui.RoleTabList).Label(tr("状态筛选")).
-			Background(trackBg).Border(1, t.Border.Alpha(0.5)).AlignItems(ui.Center)
-		if fill {
-			track.FillWidth().Wrap()
-		} else {
-			track.Shrink(0)
-		}
-		track.Children(func() {
-			focusPill("all", "全部未完成", "", activeTotal)
-			focusPill("review", "待审阅", boardReview, reviewCount)
-			focusPill("doing", "进行中", boardDoing, doingCount)
-			focusPill("todo", "待办", boardTodo, todoCount)
+			ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(sortFg).Shrink(0)
 		})
-	}
-	right := func() {
-		ui.Row(c.Key("board-focus-right")).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			sortLabel := tr(boardSortLabel(a.board.sortMode))
-			isCustomSort := a.board.sortMode != boardSortDefault
-			sortBtn := ui.ButtonBase(c.Key("board-sort-menu")).
-				Label(sortLabel).Tooltip(tr("排序方式")).
-				Height(32).Padding(0, 11).Gap(5).Radius(16).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
-				Transition(colorMotion())
-			sortFg := t.TextMuted
-			switch {
-			case isCustomSort:
-				sortFg = t.Accent
-				sortBtn.Background(t.Accent.Alpha(0.11)).Border(1, t.Accent.Alpha(0.40))
-			case sortBtn.Pressed():
-				sortBtn.Background(t.SurfacePressed).Border(1, t.Border.Alpha(0.75))
-				sortFg = t.Text
-			case sortBtn.Hovered():
-				sortBtn.Background(t.SurfaceHover).Border(1, t.Border.Alpha(0.7))
-				sortFg = t.Text
-			default:
-				sortBg := ui.RGBA(255, 255, 255, 0.72)
-				if t.Dark {
-					sortBg = ui.RGBA(255, 255, 255, 0.04)
-				}
-				sortBtn.Background(sortBg).Border(1, t.Border.Alpha(0.6))
-			}
-			sortBtn.Children(func() {
-				ui.Icon(c, iconArrowUpDown).Size(13, 13).TextColor(sortFg).Shrink(0)
-				if availW >= 640 {
-					lbl := ui.Text(c, sortLabel).FontSize(12.5).TextColor(sortFg).SingleLine()
-					if isCustomSort {
-						lbl.FontWeight(600)
-					} else {
-						lbl.FontWeight(500)
-					}
-				}
-				ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(sortFg).Shrink(0)
-			})
-			sortBtn.Menu(func(m *ui.Menu) {
-				for _, mode := range boardSortModes {
-					target := mode
-					if m.Item(tr(boardSortLabel(target))).Checked(a.board.sortMode == target).Chosen() {
-						a.board.sortMode = target
-					}
-				}
-			})
-
-			if availW >= 580 {
-				capW := float32(240)
-				if availW < 880 {
-					capW = 180
-				}
-				capBg := ui.RGBA(255, 255, 255, 0.85)
-				if t.Dark {
-					capBg = ui.RGBA(255, 255, 255, 0.05)
-				}
-				capBox := ui.Row(c.Key("board-quick-capture")).Width(capW).Height(32).
-					Padding(0, 10).Gap(6).Radius(16).Background(capBg).
-					AlignItems(ui.Center).Shrink(0).Transition(colorMotion())
-				var quickEl ui.Element
-				capBox.Children(func() {
-					ui.Icon(c, iconPlus).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
-					quickEl = ui.TextInputBase(c.Key("board-quick-input"), &a.board.quickTitle).
-						Label(tr("快速新建任务")).
-						Placeholder(tr("快速记一条任务…")).
-						Bind(&a.board.quickInput).
-						Disabled(a.board.quickSaving).
-						FontSize(12.5).Grow(1).MinWidth(0).FocusRing(false)
-					if quickEl.Focused() && strings.TrimSpace(a.board.quickTitle) != "" {
-						kbdHint(c, "board-quick-enter", "↩")
-					}
-				})
-				switch {
-				case quickEl.Focused():
-					capBox.Border(1, t.Accent).Shadow(0, 0, 0, 2, t.Accent.Alpha(0.14))
-				case capBox.Hovered():
-					capBox.Border(1, t.TextMuted.Alpha(0.5))
-				default:
-					capBox.Border(1, t.Border.Alpha(0.65))
-				}
-				if quickEl.Submitted() {
-					a.submitQuickBoardTask()
+		sortBtn.Menu(func(m *ui.Menu) {
+			for _, mode := range boardSortModes {
+				target := mode
+				if m.Item(tr(boardSortLabel(target))).Checked(a.board.sortMode == target).Chosen() {
+					a.board.sortMode = target
 				}
 			}
-		})
-	}
-	bar := ui.Column(c.Key("board-focus-bar")).FillWidth().Padding(14, 20, 4, 20).Gap(8).Shrink(0)
-	bar.Children(func() {
-		if stacked {
-			ui.Row(c.Key("board-focus-row-pills")).FillWidth().Children(func() {
-				pills(true)
-			})
-			ui.Row(c.Key("board-focus-row-controls")).FillWidth().Justify(ui.End).Children(func() {
-				right()
-			})
-			return
-		}
-		ui.Row(c.Key("board-focus-row")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			pills(false)
-			ui.Box(c).Grow(1).MinWidth(8)
-			right()
 		})
 	})
 }
@@ -1433,10 +1281,6 @@ func (a *app) submitQuickBoardTask() {
 	title := strings.TrimSpace(a.board.quickTitle)
 	if title == "" || a.board.quickSaving {
 		return
-	}
-	status := a.board.statusFilter
-	if status == "" {
-		status = boardTodo
 	}
 	var repos []string
 	if a.board.repoFilter != "" {
@@ -1448,7 +1292,7 @@ func (a *app) submitQuickBoardTask() {
 	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
 		bf, task, err := boardAddTaskWithOptions(boardAddTaskOptions{
 			Title:  title,
-			Status: status,
+			Status: boardTodo,
 			Repos:  repos,
 		}, path)
 		created = task
@@ -1462,8 +1306,6 @@ func (a *app) submitQuickBoardTask() {
 			return
 		}
 		if created.ID != "" {
-			// The new card can be hidden by the search or the status focus; the
-			// task number says it was created either way.
 			a.pendingToast = fmt.Sprintf(tr("已创建任务 %s"), created.ID)
 		}
 	})

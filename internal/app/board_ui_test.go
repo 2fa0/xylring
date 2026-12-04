@@ -349,41 +349,44 @@ func TestBoardContextWallFocusTabsAndPinnedOrdering(t *testing.T) {
 	defer retireTester(tt)
 	tt.Frame()
 
-	// All active tasks visible by default
+	// All active tasks visible in their respective swimlanes (待办 -> 进行中 -> 待审阅)
 	for _, title := range []string{"置顶聚焦任务", "等待审阅的任务", "正在进行的任务", "普通待办任务"} {
 		if !tt.HasText(title) {
-			t.Fatalf("expected %q visible in All Active view: %q", title, tt.Texts())
+			t.Fatalf("expected %q visible in swimlanes: %q", title, tt.Texts())
 		}
 	}
 
-	// Filter to 待审阅
-	if err := tt.Click("待审阅"); err != nil {
-		t.Fatalf("click review focus pill: %v", err)
+	todoHdr, okTodo := tt.Find("待办")
+	doingHdr, okDoing := tt.Find("进行中")
+	reviewHdr, okReview := tt.Find("待审阅")
+	if !okTodo || !okDoing || !okReview {
+		t.Fatalf("missing lane headers: todo=%v doing=%v review=%v texts=%q", okTodo, okDoing, okReview, tt.Texts())
 	}
-	tt.Frame()
-	if a.board.statusFilter != boardReview {
-		t.Fatalf("expected statusFilter=review, got %q", a.board.statusFilter)
+	if !(todoHdr.X < doingHdr.X && doingHdr.X < reviewHdr.X) {
+		t.Fatalf("expected lanes left-to-right 待办 -> 进行中 -> 待审阅, got todo=%.1f doing=%.1f review=%.1f", todoHdr.X, doingHdr.X, reviewHdr.X)
 	}
-	if !tt.HasText("等待审阅的任务") || tt.HasText("正在进行的任务") || tt.HasText("普通待办任务") {
-		t.Fatalf("review filter mismatch: %q", tt.Texts())
-	}
-
-	// Filter to 进行中
-	if err := tt.Click("进行中"); err != nil {
-		t.Fatalf("click doing focus pill: %v", err)
-	}
-	tt.Frame()
-	if a.board.statusFilter != boardDoing || !tt.HasText("正在进行的任务") || tt.HasText("等待审阅的任务") {
-		t.Fatalf("doing filter mismatch: filter=%q texts=%q", a.board.statusFilter, tt.Texts())
+	pinnedBounds, okP := tt.Find("置顶聚焦任务")
+	todoBounds, okT := tt.Find("普通待办任务")
+	if !okP || !okT || pinnedBounds.Y >= todoBounds.Y {
+		t.Fatalf("expected pinned task above regular task in 待办 lane: pinned=%+v todo=%+v", pinnedBounds, todoBounds)
 	}
 
-	// Return to 全部未完成
-	if err := tt.Click("全部未完成"); err != nil {
-		t.Fatalf("click all active pill: %v", err)
+	// Verify 挂起 shelf stays collapsed by default and expands on click
+	if _, _, err := boardAddTask("暂缓处理事项", "", boardHold, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.board.loaded = false
+	a.ensureBoardLoaded()
+	tt.Frame()
+	if tt.HasText("暂缓处理事项") {
+		t.Fatalf("expected hold task collapsed by default: %q", tt.Texts())
+	}
+	if err := tt.Click("挂起"); err != nil {
+		t.Fatalf("click hold shelf toggle: %v", err)
 	}
 	tt.Frame()
-	if a.board.statusFilter != "" || !tt.HasText("置顶聚焦任务") || !tt.HasText("普通待办任务") {
-		t.Fatalf("all active filter mismatch: filter=%q texts=%q", a.board.statusFilter, tt.Texts())
+	if !tt.HasText("暂缓处理事项") {
+		t.Fatalf("expected hold task visible after expanding shelf: %q", tt.Texts())
 	}
 }
 
@@ -1629,7 +1632,6 @@ func TestBoardInlineQuickCapture(t *testing.T) {
 		dispatch:  func(fn func()) { fn() },
 	}
 	a.ensureBoardLoaded()
-	a.board.statusFilter = boardDoing
 
 	tt := ui.NewTester(a.view, 1280, 820)
 	defer retireTester(tt)
@@ -1655,7 +1657,7 @@ func TestBoardInlineQuickCapture(t *testing.T) {
 	if err != nil || len(bf.Tasks) != 1 {
 		t.Fatalf("expected 1 created task, got %+v err=%v", bf.Tasks, err)
 	}
-	if bf.Tasks[0].Title != "极简速记新任务" || bf.Tasks[0].Status != boardDoing {
+	if bf.Tasks[0].Title != "极简速记新任务" || bf.Tasks[0].Status != boardTodo {
 		t.Fatalf("unexpected quick captured task: %+v", bf.Tasks[0])
 	}
 	if !tt.HasText("极简速记新任务") {
@@ -1665,7 +1667,7 @@ func TestBoardInlineQuickCapture(t *testing.T) {
 
 func TestBoardHeroSectionAndChecklistProgress(t *testing.T) {
 	withTempBoardConfig(t)
-	_, regularTask, err := boardAddTask("普通瀑布流任务", "", boardReview, nil)
+	_, regularTask, err := boardAddTask("普通泳道任务", "", boardDoing, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1695,12 +1697,12 @@ func TestBoardHeroSectionAndChecklistProgress(t *testing.T) {
 	tt.Frame()
 
 	heroBounds, ok1 := tt.Find("置顶焦点 Hero 任务")
-	regBounds, ok2 := tt.Find("普通瀑布流任务")
+	regBounds, ok2 := tt.Find("普通泳道任务")
 	if !ok1 || !ok2 {
 		t.Fatalf("missing hero or regular card: ok1=%v ok2=%v texts=%q", ok1, ok2, tt.Texts())
 	}
 	if heroBounds.Y >= regBounds.Y {
-		t.Fatalf("expected pinned Hero card above regular masonry cards: hero=%+v regular=%+v", heroBounds, regBounds)
+		t.Fatalf("expected pinned card above regular cards in same lane: hero=%+v regular=%+v", heroBounds, regBounds)
 	}
 	if !tt.HasText("1/2") {
 		t.Fatalf("expected checklist progress 1/2: %q", tt.Texts())
@@ -1919,15 +1921,15 @@ func TestBoardWallSortModesAndSessionPersistence(t *testing.T) {
 		t.Fatalf("due sort mismatch: got %v want %v", got, want)
 	}
 
-	// UI sort menu switches mode and reorders cards
+	// UI sort menu switches mode and reorders cards within a swimlane
 	withTempBoardConfig(t)
 	if _, _, err := boardAddTaskWithOptions(boardAddTaskOptions{
-		Title: "普通审阅任务", Status: boardReview, Priority: boardPriorityLow,
+		Title: "紧急待办任务", Status: boardTodo, Priority: boardPriorityUrgentImportant,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := boardAddTaskWithOptions(boardAddTaskOptions{
-		Title: "紧急待办任务", Status: boardTodo, Priority: boardPriorityUrgentImportant,
+		Title: "普通待办任务", Status: boardTodo, Priority: boardPriorityLow,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1942,11 +1944,11 @@ func TestBoardWallSortModesAndSessionPersistence(t *testing.T) {
 	defer retireTester(tt)
 	tt.Frame()
 
-	// Default sort places review before todo
-	revBefore, ok1 := tt.Find("普通审阅任务")
-	todoBefore, ok2 := tt.Find("紧急待办任务")
-	if !ok1 || !ok2 || revBefore.X >= todoBefore.X {
-		t.Fatalf("expected review card left of todo in default sort: rev=%+v todo=%+v", revBefore, todoBefore)
+	// Default sort places the newest added task (普通待办任务) above 紧急待办任务
+	lowBefore, ok1 := tt.Find("普通待办任务")
+	urgBefore, ok2 := tt.Find("紧急待办任务")
+	if !ok1 || !ok2 || lowBefore.Y >= urgBefore.Y {
+		t.Fatalf("expected newest todo above older todo in default sort: low=%+v urg=%+v", lowBefore, urgBefore)
 	}
 
 	if err := tt.Click("默认排序"); err != nil {
@@ -1965,10 +1967,10 @@ func TestBoardWallSortModesAndSessionPersistence(t *testing.T) {
 		t.Fatalf("expected active sort label in button: %q", tt.Texts())
 	}
 
-	revAfter, ok1 := tt.Find("普通审阅任务")
-	todoAfter, ok2 := tt.Find("紧急待办任务")
-	if !ok1 || !ok2 || todoAfter.X >= revAfter.X {
-		t.Fatalf("expected urgent_important card left of low-priority review card: todo=%+v rev=%+v", todoAfter, revAfter)
+	lowAfter, ok1 := tt.Find("普通待办任务")
+	urgAfter, ok2 := tt.Find("紧急待办任务")
+	if !ok1 || !ok2 || urgAfter.Y >= lowAfter.Y {
+		t.Fatalf("expected urgent_important card above low-priority card in same lane: urg=%+v low=%+v", urgAfter, lowAfter)
 	}
 
 	// Session restore & fallback
