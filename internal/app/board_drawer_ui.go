@@ -378,8 +378,8 @@ func (a *app) boardDetailDrawer(c *ui.Context) {
 						}
 						text := a.board.noteDraft
 						a.forgetBoardTaskDraft(task.ID)
-						a.changeBoard(func() (boardFile, error) {
-							bf, _, err := boardAddNote(task.ID, text, "human", "")
+						a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+							bf, _, err := boardAddNote(task.ID, text, "human", "", path)
 							return bf, err
 						}, func(err error) {
 							if err == nil {
@@ -447,8 +447,8 @@ func (a *app) boardNoteCard(c *ui.Context, task boardTask, idx int, n boardNote)
 			return
 		}
 		text := a.board.editingNoteText
-		a.changeBoard(func() (boardFile, error) {
-			bf, _, err := boardUpdateNote(task.ID, n.ID, text)
+		a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+			bf, _, err := boardUpdateNote(task.ID, n.ID, text, path)
 			return bf, err
 		}, func(err error) {
 			if err != nil {
@@ -569,8 +569,8 @@ func (a *app) boardNoteCard(c *ui.Context, task boardTask, idx int, n boardNote)
 
 	if !editing && len(task.Notes) > 1 {
 		if dropped, ok := ui.Drop[boardNoteDrag](slot); ok && dropped.taskID == task.ID && dropped.noteID != n.ID {
-			a.changeBoard(func() (boardFile, error) {
-				bf, _, err := boardMoveNote(task.ID, dropped.noteID, idx)
+			a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+				bf, _, err := boardMoveNote(task.ID, dropped.noteID, idx, path)
 				return bf, err
 			}, nil)
 		}
@@ -634,8 +634,8 @@ func (a *app) boardCommitChipRow(c *ui.Context, task boardTask, link boardCommit
 		}
 		if paneIconButton(c, "board-commit-unlink-"+link.Repo+"-"+link.Hash, tr("移除关联"), iconClose).Clicked() {
 			a.commitBoardDrafts()
-			a.changeBoard(func() (boardFile, error) {
-				bf, _, err := boardUnlinkCommit(task.ID, link.Repo, link.Hash)
+			a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+				bf, _, err := boardUnlinkCommit(task.ID, link.Repo, link.Hash, path)
 				return bf, err
 			}, nil)
 		}

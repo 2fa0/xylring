@@ -109,3 +109,11 @@ var (
 	formatBoardAgentContext  = board.FormatBoardAgentContext
 	isBoardRepoAvailable     = board.IsBoardRepoAvailable
 )
+
+type boardLocationConfigError = board.BoardLocationConfigError
+
+var boardRecoveryWarning = board.BoardRecoveryWarning
+
+var loadBoardSnapshot = board.LoadBoardSnapshot
+
+type boardWriteTarget = board.BoardWriteTarget

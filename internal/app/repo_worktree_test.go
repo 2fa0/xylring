@@ -1850,3 +1850,42 @@ func TestRecreatedWorktreeRejectsOldNestedScan(t *testing.T) {
 	// Drain the new result before releasing the temporary repository.
 	waitUpdates(t, updates, func() bool { return len(a.nestedScanGen) == 0 })
 }
+
+func TestWorktreeRemovalRechecksIdentityWhenPathIsReused(t *testing.T) {
+	dir, git := initTestRepo(t)
+	git("commit", "--allow-empty", "-m", "initial")
+	ctx := context.Background()
+	root := t.TempDir()
+	path := filepath.Join(root, "worktree")
+	git("worktree", "add", "--detach", path, "HEAD")
+
+	first, found, err := findLinkedWorktree(ctx, dir, path)
+	if err != nil || !found || first.adminDir == "" {
+		t.Fatalf("missing worktree identity: %+v, %v", first, err)
+	}
+	first, firstCheck := inspectWorktreeRemoval(ctx, dir, first)
+	if firstCheck.err != "" {
+		t.Fatal(firstCheck.err)
+	}
+	reflog, err := os.ReadFile(filepath.Join(first.adminDir, "logs", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	git("worktree", "move", path, filepath.Join(root, "moved"))
+	git("worktree", "add", "--detach", path, "HEAD")
+	second, found, err := findLinkedWorktree(ctx, dir, path)
+	if err != nil || !found || second.adminDir == first.adminDir {
+		t.Fatalf("expected a different worktree at the same path: %+v, %v", second, err)
+	}
+	if err := os.WriteFile(filepath.Join(second.adminDir, "logs", "HEAD"), reflog, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, secondCheck := inspectWorktreeRemoval(ctx, dir, second)
+	if secondCheck.err != "" || first.head != second.head || firstCheck.dirty || secondCheck.dirty {
+		t.Fatalf("expected two clean worktrees at the same commit: %+v, %+v", firstCheck, secondCheck)
+	}
+	if !worktreeRemovalCheckChanged(first, second, firstCheck, secondCheck) {
+		t.Fatal("the removal confirmation accepted a different worktree at the original path")
+	}
+}

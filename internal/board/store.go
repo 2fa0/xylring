@@ -211,9 +211,16 @@ type BoardTask struct {
 }
 
 type BoardFile struct {
-	Version int         `json:"version"`
-	NextSeq int         `json:"next_seq"`
-	Tasks   []BoardTask `json:"tasks"`
+	InstanceID string      `json:"instance_id,omitempty"`
+	Version    int         `json:"version"`
+	NextSeq    int         `json:"next_seq"`
+	Tasks      []BoardTask `json:"tasks"`
+}
+
+// BoardWriteTarget identifies the snapshot on which a client based a write.
+type BoardWriteTarget struct {
+	Path       string
+	InstanceID string
 }
 
 var BoardHomeDir = os.UserHomeDir
@@ -260,25 +267,30 @@ func readBoardLocationConfig() (boardLocationConfig, error) {
 	b, err := os.ReadFile(p)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return boardLocationConfig{}, nil
+			if _, statErr := os.Lstat(p); os.IsNotExist(statErr) {
+				return boardLocationConfig{}, nil
+			}
+			return boardLocationConfig{}, &BoardLocationConfigError{Path: p, Err: err}
 		}
 		return boardLocationConfig{}, err
-	}
-	if len(strings.TrimSpace(string(b))) == 0 {
-		return boardLocationConfig{}, nil
 	}
 	var cfg boardLocationConfig
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return boardLocationConfig{}, &BoardLocationConfigError{Path: p, Err: err}
 	}
 	cfg.Dir = strings.TrimSpace(cfg.Dir)
-	if cfg.Dir != "" {
-		cfg.Dir = filepath.Clean(cfg.Dir)
+	if !filepath.IsAbs(cfg.Dir) {
+		return boardLocationConfig{}, &BoardLocationConfigError{Path: p, Err: errors.New(i18n.Tr("缺少有效的看板目录绝对路径"))}
 	}
+	cfg.Dir = filepath.Clean(cfg.Dir)
 	return cfg, nil
 }
 
 func WriteBoardLocationConfig(dir string) error {
+	return withBoardLocationLock(func() error { return writeBoardLocationConfig(dir) })
+}
+
+func writeBoardLocationConfig(dir string) error {
 	p, err := boardLocationFilePath()
 	if err != nil {
 		return err
@@ -289,7 +301,10 @@ func WriteBoardLocationConfig(dir string) error {
 	}
 	trimmed := strings.TrimSpace(dir)
 	if trimmed != "" {
-		trimmed = filepath.Clean(trimmed)
+		trimmed, err = filepath.Abs(trimmed)
+		if err != nil {
+			return err
+		}
 	}
 	if trimmed == "" || trimmed == filepath.Clean(defDir) {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
@@ -383,18 +398,71 @@ func TakeBoardWarnings() []string {
 	return out
 }
 
-func corruptBoardBackupPath(path string) string {
-	stamp := time.Now().Format("20060102-150405")
-	for seq := 0; seq < 100; seq++ {
-		name := path + ".corrupt-" + stamp + ".bak"
-		if seq > 0 {
-			name = fmt.Sprintf("%s.corrupt-%s-%d.bak", path, stamp, seq)
-		}
-		if _, err := os.Stat(name); os.IsNotExist(err) {
-			return name
+// BoardRecoveryWarning finds a saved copy even after the process that made it
+// has exited.
+func BoardRecoveryWarning() string {
+	if info, err := BoardLocationInfo(); err == nil {
+		if warning := recoveryWarningIn(filepath.Join(info.BackupsDir, "board.json")); warning != "" {
+			return warning
 		}
 	}
-	return path + ".corrupt-" + stamp + ".bak"
+	path, err := configFile("board.json")
+	if err != nil {
+		return ""
+	}
+	return recoveryWarningIn(path)
+}
+
+func recoveryWarningIn(path string) string {
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	prefix := filepath.Base(path) + ".corrupt-"
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) && strings.HasSuffix(entry.Name(), ".bak") {
+			return corruptBoardWarning(filepath.Join(dir, entry.Name()))
+		}
+	}
+	return ""
+}
+
+func corruptBoardWarning(path string) string {
+	return fmt.Sprintf("损坏的看板数据已备份为 %s", path)
+}
+
+func saveCorruptBoardCopy(path string, data []byte) (string, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp(dir, filepath.Base(path)+".corrupt-"+time.Now().Format("20060102-150405")+"-*.bak")
+	if err != nil {
+		return "", err
+	}
+	backup := file.Name()
+	_, writeErr := file.Write(data)
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
+		_ = os.Remove(backup)
+		return "", err
+	}
+	return backup, nil
+}
+
+func preserveCorruptLegacyBoard(path string, data []byte) error {
+	backup, err := saveCorruptBoardCopy(path, data)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	noteBoardWarning(corruptBoardWarning(backup))
+	return nil
 }
 
 func migrateLegacyBoardIfNeeded(targetPath string) error {
@@ -431,16 +499,12 @@ func migrateLegacyBoardIfNeeded(targetPath string) error {
 		if len(bytes.TrimSpace(b)) == 0 {
 			return nil
 		}
-		bf, err := ReadBoardFileAt(legacyPath)
+		bf, err := decodeBoardFile(b)
+		if isUnsupportedBoardVersion(err) {
+			return err
+		}
 		if err != nil {
-			// 解析不了就一直挡住默认目录，比丢数据更难恢复：把原文件挪到旁边
-			// 留作凭据，看板照常可用，界面会提示备份位置。
-			bak := corruptBoardBackupPath(legacyPath)
-			if renameErr := os.Rename(legacyPath, bak); renameErr != nil {
-				return err
-			}
-			noteBoardWarning(fmt.Sprintf("旧的看板数据无法解析，已备份为 %s", bak))
-			return nil
+			return preserveCorruptLegacyBoard(legacyPath, b)
 		}
 		if err := WriteBoardFileAtomic(targetPath, bf); err != nil {
 			return err
@@ -505,36 +569,135 @@ func newBoardNoteID() string {
 	return "N-" + hex.EncodeToString(b[:])
 }
 
+func boardTaskLookupKey(raw string) string {
+	id := strings.TrimSpace(raw)
+	if id != "" && (id[0] >= '0' && id[0] <= '9' || id[0] == '+') {
+		if n, err := strconv.Atoi(id); err == nil && n > 0 {
+			return fmt.Sprintf("T-%d", n)
+		}
+	}
+	return strings.ToUpper(id)
+}
+
 func FindBoardTaskIndex(tasks []BoardTask, rawID string) int {
-	id := strings.TrimSpace(rawID)
+	id := boardTaskLookupKey(rawID)
 	if id == "" {
 		return -1
 	}
-	if n, err := strconv.Atoi(id); err == nil && n > 0 {
-		id = fmt.Sprintf("T-%d", n)
-	}
 	for i := range tasks {
-		if strings.EqualFold(tasks[i].ID, id) {
+		if boardTaskLookupKey(tasks[i].ID) == id {
 			return i
 		}
 	}
 	return -1
 }
 
-func ReadBoardFileAt(path string) (BoardFile, error) {
-	b, err := os.ReadFile(path)
+// A nil slice means the file does not exist. An existing empty file still
+// needs to be validated or preserved before a replacement.
+func readExistingBoardBytes(path string) ([]byte, error) {
+	info, err := os.Stat(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return BoardFile{Version: 1, NextSeq: 1}, nil
+		if errors.Is(err, os.ErrNotExist) {
+			if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+				return nil, nil
+			}
 		}
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, &os.PathError{Op: "read", Path: path, Err: errors.ErrUnsupported}
+	}
+	return os.ReadFile(path)
+}
+
+func ReadBoardFileAt(path string) (BoardFile, error) {
+	data, err := readExistingBoardBytes(path)
+	if err != nil {
 		return BoardFile{}, err
 	}
-	if len(bytes.TrimSpace(b)) == 0 {
+	if data == nil {
 		return BoardFile{Version: 1, NextSeq: 1}, nil
 	}
-	var bf BoardFile
-	if err := json.Unmarshal(b, &bf); err != nil {
-		return BoardFile{}, fmt.Errorf("解析看板数据失败: %w", err)
+	return decodeBoardFile(data)
+}
+
+type boardTaskField struct {
+	values  []BoardTask
+	present bool
+}
+
+func (f *boardTaskField) UnmarshalJSON(data []byte) error {
+	f.present = true
+	return json.Unmarshal(data, &f.values)
+}
+
+type unsupportedBoardVersion int
+
+func (v unsupportedBoardVersion) Error() string {
+	return fmt.Sprintf("不支持的看板数据版本: %d", int(v))
+}
+
+func isUnsupportedBoardVersion(err error) bool {
+	var version unsupportedBoardVersion
+	return errors.As(err, &version)
+}
+
+func boardDocumentVersionError(data []byte, version int, decodeErr error) error {
+	if decodeErr != nil {
+		// A different format can have a tasks field this build cannot decode.
+		// Read its version independently before offering corrupt-file recovery.
+		var header struct {
+			Version int `json:"version"`
+		}
+		if err := json.Unmarshal(data, &header); err != nil {
+			return nil
+		}
+		version = header.Version
+	}
+	if version != 0 && version != 1 {
+		return unsupportedBoardVersion(version)
+	}
+	return nil
+}
+
+func validateBoardIDs(tasks []BoardTask) error {
+	taskIDs := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		id := boardTaskLookupKey(task.ID)
+		if id == "" || taskIDs[id] {
+			return fmt.Errorf("看板任务编号缺失或重复: %q", task.ID)
+		}
+		taskIDs[id] = true
+		noteIDs := make(map[string]bool, len(task.Notes))
+		for _, note := range task.Notes {
+			if strings.TrimSpace(note.ID) == "" || noteIDs[note.ID] {
+				return fmt.Errorf("看板任务 %q 的备注编号缺失或重复", task.ID)
+			}
+			noteIDs[note.ID] = true
+		}
+	}
+	return nil
+}
+
+func decodeBoardFile(b []byte) (BoardFile, error) {
+	var decoded struct {
+		BoardFile
+		Tasks boardTaskField `json:"tasks"`
+	}
+	decodeErr := json.Unmarshal(b, &decoded)
+	if err := boardDocumentVersionError(b, decoded.Version, decodeErr); err != nil {
+		return BoardFile{}, err
+	}
+	if decodeErr != nil {
+		return BoardFile{}, fmt.Errorf("解析看板数据失败: %w", decodeErr)
+	}
+	if !decoded.Tasks.present {
+		return BoardFile{}, errors.New("无效的看板数据格式：缺少 tasks 字段")
+	}
+	bf := decoded.BoardFile
+	bf.Tasks = decoded.Tasks.values
+	if err := validateBoardIDs(bf.Tasks); err != nil {
+		return BoardFile{}, err
 	}
 	if bf.Version == 0 {
 		bf.Version = 1
@@ -563,7 +726,7 @@ func ReadBoardFileAt(path string) (BoardFile, error) {
 func maxBoardSeq(tasks []BoardTask) int {
 	maxSeq := 0
 	for _, t := range tasks {
-		upper := strings.ToUpper(strings.TrimSpace(t.ID))
+		upper := boardTaskLookupKey(t.ID)
 		if strings.HasPrefix(upper, "T-") {
 			if n, err := strconv.Atoi(strings.TrimPrefix(upper, "T-")); err == nil && n > maxSeq {
 				maxSeq = n
@@ -595,14 +758,21 @@ func ensureCustomBoardDirExists() error {
 }
 
 func LoadBoardFile() (BoardFile, error) {
+	bf, _, err := LoadBoardSnapshot()
+	return bf, err
+}
+
+// LoadBoardSnapshot returns the path of the same board that supplied the tasks.
+func LoadBoardSnapshot() (BoardFile, string, error) {
 	if err := ensureCustomBoardDirExists(); err != nil {
-		return BoardFile{}, err
+		return BoardFile{}, "", err
 	}
 	path, err := BoardConfigPath()
 	if err != nil {
-		return BoardFile{}, err
+		return BoardFile{}, "", err
 	}
-	return ReadBoardFileAt(path)
+	bf, err := ReadBoardFileAt(path)
+	return bf, path, err
 }
 
 func withBoardLock(path string, fn func() error) error {
@@ -707,7 +877,18 @@ func WriteBoardFileAtomic(path string, bf BoardFile) error {
 var boardTaskEncodeBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 func RenderBoardFile(w io.Writer, bf BoardFile) error {
-	if _, err := fmt.Fprintf(w, "{\n  \"version\": %d,\n  \"next_seq\": %d,\n  \"tasks\": ", int64(bf.Version), int64(bf.NextSeq)); err != nil {
+	if bf.InstanceID != "" {
+		instance, err := json.Marshal(bf.InstanceID)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "{\n  \"instance_id\": %s,\n", instance); err != nil {
+			return err
+		}
+	} else if _, err := io.WriteString(w, "{\n"); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "  \"version\": %d,\n  \"next_seq\": %d,\n  \"tasks\": ", int64(bf.Version), int64(bf.NextSeq)); err != nil {
 		return err
 	}
 	if bf.Tasks == nil {
@@ -752,25 +933,90 @@ func RenderBoardFile(w io.Writer, bf BoardFile) error {
 	return err
 }
 
-func MutateBoardFile(fn func(*BoardFile) error) (BoardFile, error) {
-	if err := ensureCustomBoardDirExists(); err != nil {
-		return BoardFile{}, err
-	}
-	path, err := BoardConfigPath()
+// Hold the location lock from path resolution through the data write, so a
+// directory switch cannot leave a successful write in the previous directory.
+func withBoardLocationLock(fn func() error) error {
+	path, err := boardLocationFilePath()
 	if err != nil {
-		return BoardFile{}, err
+		return err
 	}
-	return mutateBoardFileAt(path, fn)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	// Keep the file in place so all processes lock the same file. Closing the
+	// handle releases the lock, including when the process exits unexpectedly.
+	file, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		acquired, err := tryBoardLocationLock(file)
+		if err != nil {
+			return err
+		}
+		if acquired {
+			return fn()
+		}
+		if time.Now().After(deadline) {
+			return errors.New("等待看板文件锁超时")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 }
 
-func mutateBoardFileAt(path string, fn func(*BoardFile) error) (BoardFile, error) {
+var errBoardLocationChanged = errors.New("看板已切换或替换，请重新操作")
+
+func checkBoardWritePath(current string, expected []BoardWriteTarget) error {
+	for _, target := range expected {
+		if target.Path != "" && !sameBoardDirectory(filepath.Dir(current), filepath.Dir(target.Path)) {
+			return errBoardLocationChanged
+		}
+	}
+	return nil
+}
+
+func checkBoardWriteInstance(current BoardFile, expected []BoardWriteTarget) error {
+	for _, target := range expected {
+		if target.Path != "" && target.InstanceID != current.InstanceID {
+			return errBoardLocationChanged
+		}
+	}
+	return nil
+}
+
+func withActiveBoardWrite(fn func(path string) error, expected ...BoardWriteTarget) error {
+	return withBoardLocationLock(func() error {
+		if err := ensureCustomBoardDirExists(); err != nil {
+			return err
+		}
+		path, err := BoardConfigPath()
+		if err != nil {
+			return err
+		}
+		if err := checkBoardWritePath(path, expected); err != nil {
+			return err
+		}
+		return withBoardLock(path, func() error { return fn(path) })
+	})
+}
+
+func MutateBoardFile(fn func(*BoardFile) error, expected ...BoardWriteTarget) (BoardFile, error) {
+	return mutateActiveBoard(func(_ string, bf *BoardFile) error { return fn(bf) }, expected...)
+}
+
+func mutateActiveBoard(fn func(string, *BoardFile) error, expected ...BoardWriteTarget) (BoardFile, error) {
 	var updated BoardFile
-	err := withBoardLock(path, func() error {
+	err := withActiveBoardWrite(func(path string) error {
 		bf, err := ReadBoardFileAt(path)
 		if err != nil {
 			return err
 		}
-		if err := fn(&bf); err != nil {
+		if err := checkBoardWriteInstance(bf, expected); err != nil {
+			return err
+		}
+		if err := fn(path, &bf); err != nil {
 			return err
 		}
 		if err := WriteBoardFileAtomic(path, bf); err != nil {
@@ -778,7 +1024,7 @@ func mutateBoardFileAt(path string, fn func(*BoardFile) error) (BoardFile, error
 		}
 		updated = bf
 		return nil
-	})
+	}, expected...)
 	return updated, err
 }
 
@@ -813,7 +1059,7 @@ func BoardAddTask(title, desc string, status BoardStatus, repos []string) (Board
 	})
 }
 
-func BoardAddTaskWithOptions(opts BoardAddTaskOptions) (BoardFile, BoardTask, error) {
+func BoardAddTaskWithOptions(opts BoardAddTaskOptions, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
 		return BoardFile{}, BoardTask{}, errors.New("任务标题不能为空")
@@ -857,11 +1103,11 @@ func BoardAddTaskWithOptions(opts BoardAddTaskOptions) (BoardFile, BoardTask, er
 		}
 		f.Tasks = append([]BoardTask{created}, f.Tasks...)
 		return nil
-	})
+	}, expected...)
 	return bf, created, err
 }
 
-func BoardUpdateTask(id string, patch BoardTaskPatch) (BoardFile, BoardTask, error) {
+func BoardUpdateTask(id string, patch BoardTaskPatch, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	var out BoardTask
 	bf, err := MutateBoardFile(func(f *BoardFile) error {
 		idx := FindBoardTaskIndex(f.Tasks, id)
@@ -915,13 +1161,13 @@ func BoardUpdateTask(id string, patch BoardTaskPatch) (BoardFile, BoardTask, err
 		f.Tasks[idx] = t
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 
 // BoardMoveTask updates a task's status (when non-empty) and/or repositions it
 // before or after anchorID inside BoardFile.Tasks.
-func BoardMoveTask(id string, status BoardStatus, anchorID string, insertAfter bool) (BoardFile, BoardTask, error) {
+func BoardMoveTask(id string, status BoardStatus, anchorID string, insertAfter bool, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	if status != "" {
 		if _, ok := ParseBoardStatus(string(status)); !ok {
 			return BoardFile{}, BoardTask{}, fmt.Errorf("未知任务状态: %s", status)
@@ -980,56 +1226,46 @@ func BoardMoveTask(id string, status BoardStatus, anchorID string, insertAfter b
 		f.Tasks = tasks
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 
-func BoardDeleteTask(id string) (BoardFile, error) {
-	if err := ensureCustomBoardDirExists(); err != nil {
-		return BoardFile{}, err
-	}
-	path, err := BoardConfigPath()
-	if err != nil {
-		return BoardFile{}, err
-	}
-	return mutateBoardFileAt(path, func(f *BoardFile) error {
+func BoardDeleteTask(id string, expected ...BoardWriteTarget) (BoardFile, error) {
+	return mutateActiveBoard(func(path string, f *BoardFile) error {
 		idx := FindBoardTaskIndex(f.Tasks, id)
 		if idx < 0 {
 			return fmt.Errorf("未找到看板任务: %s", id)
 		}
-		_ = snapshotBoardFileLocked(path, *f, "delete")
+		if err := snapshotBoardFileLocked(path, *f, "delete"); err != nil {
+			return err
+		}
 		f.Tasks = slices.Delete(f.Tasks, idx, idx+1)
 		return nil
-	})
+	}, expected...)
 }
 
 // BoardArchiveDoneTasks archives exactly the listed tasks that are still
 // completed and not archived, checking again under the file lock: a task
 // another client moved or archived meanwhile is left alone.
-func BoardArchiveDoneTasks(ids []string) (BoardFile, int, error) {
+func BoardArchiveDoneTasks(ids []string, expected ...BoardWriteTarget) (BoardFile, int, error) {
 	if len(ids) == 0 {
 		bf, err := LoadBoardFile()
 		return bf, 0, err
-	}
-	if err := ensureCustomBoardDirExists(); err != nil {
-		return BoardFile{}, 0, err
-	}
-	path, err := BoardConfigPath()
-	if err != nil {
-		return BoardFile{}, 0, err
 	}
 	targets := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		targets[id] = true
 	}
 	count := 0
-	bf, err := mutateBoardFileAt(path, func(f *BoardFile) error {
+	bf, err := mutateActiveBoard(func(path string, f *BoardFile) error {
 		eligible := func(t BoardTask) bool {
 			return targets[t.ID] && t.Status == BoardDone && !t.Archived
 		}
 		hasAny := slices.ContainsFunc(f.Tasks, eligible)
 		if hasAny {
-			_ = snapshotBoardFileLocked(path, *f, "archive")
+			if err := snapshotBoardFileLocked(path, *f, "archive"); err != nil {
+				return err
+			}
 		}
 		now := time.Now().UTC()
 		for i := range f.Tasks {
@@ -1041,11 +1277,11 @@ func BoardArchiveDoneTasks(ids []string) (BoardFile, int, error) {
 			count++
 		}
 		return nil
-	})
+	}, expected...)
 	return bf, count, err
 }
 
-func BoardLinkCommit(id string, link BoardCommitLink) (BoardFile, BoardTask, error) {
+func BoardLinkCommit(id string, link BoardCommitLink, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	link.Repo = NormalizeBoardRepo(link.Repo)
 	link.Hash = strings.ToLower(strings.TrimSpace(link.Hash))
 	if link.Repo == "" {
@@ -1091,11 +1327,11 @@ func BoardLinkCommit(id string, link BoardCommitLink) (BoardFile, BoardTask, err
 		f.Tasks[idx] = t
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 
-func BoardUnlinkCommit(id, repo, hashPrefix string) (BoardFile, BoardTask, error) {
+func BoardUnlinkCommit(id, repo, hashPrefix string, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	normRepo := NormalizeBoardRepo(repo)
 	hashPrefix = strings.ToLower(strings.TrimSpace(hashPrefix))
 	if hashPrefix == "" {
@@ -1127,11 +1363,11 @@ func BoardUnlinkCommit(id, repo, hashPrefix string) (BoardFile, BoardTask, error
 		f.Tasks[idx] = t
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 
-func BoardAddNote(id, text, author, model string) (BoardFile, BoardTask, error) {
+func BoardAddNote(id, text, author, model string, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return BoardFile{}, BoardTask{}, errors.New("备注内容不能为空")
@@ -1159,11 +1395,11 @@ func BoardAddNote(id, text, author, model string) (BoardFile, BoardTask, error) 
 		f.Tasks[idx] = t
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 
-func BoardUpdateNote(id, noteID, text string) (BoardFile, BoardTask, error) {
+func BoardUpdateNote(id, noteID, text string, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return BoardFile{}, BoardTask{}, errors.New("备注内容不能为空")
@@ -1190,11 +1426,11 @@ func BoardUpdateNote(id, noteID, text string) (BoardFile, BoardTask, error) {
 		f.Tasks[idx] = t
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 
-func BoardDeleteNote(id, noteID string) (BoardFile, BoardTask, error) {
+func BoardDeleteNote(id, noteID string, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	var out BoardTask
 	bf, err := MutateBoardFile(func(f *BoardFile) error {
 		idx := FindBoardTaskIndex(f.Tasks, id)
@@ -1211,11 +1447,11 @@ func BoardDeleteNote(id, noteID string) (BoardFile, BoardTask, error) {
 		f.Tasks[idx] = t
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 
-func BoardMoveNote(id, noteID string, toIdx int) (BoardFile, BoardTask, error) {
+func BoardMoveNote(id, noteID string, toIdx int, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	var out BoardTask
 	bf, err := MutateBoardFile(func(f *BoardFile) error {
 		idx := FindBoardTaskIndex(f.Tasks, id)
@@ -1242,7 +1478,7 @@ func BoardMoveNote(id, noteID string, toIdx int) (BoardFile, BoardTask, error) {
 		f.Tasks[idx] = t
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 
@@ -1331,6 +1567,17 @@ func snapshotBoardFileLocked(boardPath string, bf BoardFile, reason string) erro
 	if len(bf.Tasks) == 0 {
 		return nil
 	}
+	if err := writeBoardSnapshot(boardPath, bf, reason); err != nil {
+		return err
+	}
+	pruneBoardBackups(boardBackupsDir(boardPath), maxBoardBackups)
+	return nil
+}
+
+func writeBoardSnapshot(boardPath string, bf BoardFile, reason string) error {
+	if len(bf.Tasks) == 0 {
+		return nil
+	}
 	dir := boardBackupsDir(boardPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -1345,11 +1592,7 @@ func snapshotBoardFileLocked(boardPath string, bf BoardFile, reason string) erro
 		}
 		target = filepath.Join(dir, fmt.Sprintf("board-%s-%s-%d.json", stamp, reason, seq))
 	}
-	if err := WriteBoardFileAtomic(target, bf); err != nil {
-		return err
-	}
-	pruneBoardBackups(dir, maxBoardBackups)
-	return nil
+	return WriteBoardFileAtomic(target, bf)
 }
 
 func sanitizeBackupReason(reason string) string {
@@ -1470,32 +1713,54 @@ func ListBoardBackups() ([]BoardBackupInfo, error) {
 	return out, nil
 }
 
-func BoardRestoreBackup(backupPath string) (BoardFile, error) {
+func loadBoardBeforeReplace(path, reason string, allowRepair bool, expected []BoardWriteTarget) (BoardFile, error) {
+	data, err := readExistingBoardBytes(path)
+	if err != nil {
+		return BoardFile{}, err
+	}
+	if data == nil {
+		bf := BoardFile{Version: 1, NextSeq: 1}
+		return bf, checkBoardWriteInstance(bf, expected)
+	}
+	bf, err := decodeBoardFile(data)
+	if err == nil {
+		if err := checkBoardWriteInstance(bf, expected); err != nil {
+			return BoardFile{}, err
+		}
+		return bf, snapshotBoardFileLocked(path, bf, reason)
+	}
+	if !allowRepair || isUnsupportedBoardVersion(err) {
+		return BoardFile{}, err
+	}
+	backup, backupErr := saveCorruptBoardCopy(filepath.Join(boardBackupsDir(path), filepath.Base(path)), data)
+	if backupErr != nil {
+		return BoardFile{}, errors.Join(err, backupErr)
+	}
+	noteBoardWarning(corruptBoardWarning(backup))
+	return BoardFile{}, nil
+}
+
+func BoardRestoreBackup(backupPath string, expected ...BoardWriteTarget) (BoardFile, error) {
 	bundle, err := parseBoardImportFile(backupPath)
 	if err != nil {
 		return BoardFile{}, err
 	}
-	path, err := BoardConfigPath()
-	if err != nil {
-		return BoardFile{}, err
-	}
-	if err := ensureCustomBoardDirExists(); err != nil {
+	if err := validateBoardIDs(bundle.Tasks); err != nil {
 		return BoardFile{}, err
 	}
 	var restored BoardFile
-	err = withBoardLock(path, func() error {
-		if cur, curErr := ReadBoardFileAt(path); curErr == nil && len(cur.Tasks) > 0 {
-			if snapErr := snapshotBoardFileLocked(path, cur, "restore"); snapErr != nil {
-				return snapErr
-			}
+	err = withActiveBoardWrite(func(path string) error {
+		if _, err := loadBoardBeforeReplace(path, "restore", true, expected); err != nil {
+			return err
 		}
 		restored = BoardFile{
-			Version: 1,
-			NextSeq: max(bundle.NextSeq, maxBoardSeq(bundle.Tasks)+1),
-			Tasks:   cloneBoardTasks(bundle.Tasks),
+			Version:    1,
+			NextSeq:    max(bundle.NextSeq, maxBoardSeq(bundle.Tasks)+1),
+			Tasks:      cloneBoardTasks(bundle.Tasks),
+			InstanceID: rand.Text(),
 		}
 		return WriteBoardFileAtomic(path, restored)
-	})
+	}, expected...)
 	return restored, err
 }
 
@@ -1594,7 +1859,41 @@ func WriteBoardExportFile(path string, bundle boardBackupBundle) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeBytesAtomic(path, data, ".board-export-*.tmp", 0o644)
+	return withBoardLocationLock(func() error {
+		if err := checkBoardExportPath(path); err != nil {
+			return err
+		}
+		return writeBytesAtomic(path, data, ".board-export-*.tmp", 0o644)
+	})
+}
+
+func checkBoardExportPath(path string) error {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	info, err := BoardLocationInfo()
+	if err != nil {
+		return err
+	}
+	legacy, err := configFile("board.json")
+	if err != nil {
+		return err
+	}
+	defaultBoard := filepath.Join(info.DefaultDir, "board.json")
+	location := filepath.Join(info.DefaultDir, "location.json")
+	reserved := []string{info.BoardPath, info.BoardPath + ".lock", defaultBoard, defaultBoard + ".lock", location, location + ".lock", legacy}
+	pathInfo, _ := os.Stat(absPath)
+	for _, protected := range reserved {
+		if strings.EqualFold(filepath.Base(absPath), filepath.Base(protected)) &&
+			sameBoardDirectory(filepath.Dir(absPath), filepath.Dir(protected)) {
+			return fmt.Errorf("导出路径会覆盖看板文件: %s", path)
+		}
+		if protectedInfo, err := os.Stat(protected); err == nil && pathInfo != nil && os.SameFile(pathInfo, protectedInfo) {
+			return fmt.Errorf("导出路径会覆盖看板文件: %s", path)
+		}
+	}
+	return nil
 }
 
 type boardImportMode string
@@ -1641,17 +1940,22 @@ func parseBoardImportFile(path string) (boardBackupBundle, error) {
 	if len(strings.TrimSpace(string(b))) == 0 {
 		return boardBackupBundle{}, errors.New("备份文件为空")
 	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return boardBackupBundle{}, fmt.Errorf("解析看板备份失败: %w", err)
+	var decoded struct {
+		boardBackupBundle
+		Tasks boardTaskField `json:"tasks"`
 	}
-	if _, hasTasks := raw["tasks"]; !hasTasks {
+	decodeErr := json.Unmarshal(b, &decoded)
+	if err := boardDocumentVersionError(b, decoded.Version, decodeErr); err != nil {
+		return boardBackupBundle{}, err
+	}
+	if decodeErr != nil {
+		return boardBackupBundle{}, fmt.Errorf("解析看板备份失败: %w", decodeErr)
+	}
+	if !decoded.Tasks.present {
 		return boardBackupBundle{}, errors.New("无效的看板备份格式：缺少 tasks 字段")
 	}
-	var bundle boardBackupBundle
-	if err := json.Unmarshal(b, &bundle); err != nil {
-		return boardBackupBundle{}, fmt.Errorf("解析看板备份失败: %w", err)
-	}
+	bundle := decoded.boardBackupBundle
+	bundle.Tasks = decoded.Tasks.values
 	if bundle.Version == 0 {
 		bundle.Version = 1
 	}
@@ -1857,13 +2161,14 @@ func applyRepoMapToTask(t BoardTask, repoMap map[string]string) BoardTask {
 
 func computeBoardMergePreview(existing BoardFile, incoming []BoardTask) (BoardFile, map[string]string) {
 	merged := BoardFile{
-		Version: 1,
-		Tasks:   cloneBoardTasks(existing.Tasks),
+		Version:    1,
+		Tasks:      cloneBoardTasks(existing.Tasks),
+		InstanceID: existing.InstanceID,
 	}
 	usedIDs := map[string]bool{}
 	usedNoteIDs := map[string]bool{}
 	for _, t := range merged.Tasks {
-		usedIDs[strings.ToUpper(strings.TrimSpace(t.ID))] = true
+		usedIDs[boardTaskLookupKey(t.ID)] = true
 		for _, n := range t.Notes {
 			if n.ID != "" {
 				usedNoteIDs[n.ID] = true
@@ -1878,7 +2183,7 @@ func computeBoardMergePreview(existing BoardFile, incoming []BoardTask) (BoardFi
 	for _, src := range incoming {
 		t := cloneBoardTask(src)
 		origID := strings.TrimSpace(t.ID)
-		upperID := strings.ToUpper(origID)
+		upperID := boardTaskLookupKey(origID)
 		if upperID == "" || usedIDs[upperID] {
 			newID := fmt.Sprintf("T-%d", nextSeq)
 			nextSeq++
@@ -1894,7 +2199,7 @@ func computeBoardMergePreview(existing BoardFile, incoming []BoardTask) (BoardFi
 				}
 			}
 		}
-		usedIDs[strings.ToUpper(t.ID)] = true
+		usedIDs[boardTaskLookupKey(t.ID)] = true
 		for j := range t.Notes {
 			if t.Notes[j].ID == "" || usedNoteIDs[t.Notes[j].ID] {
 				t.Notes[j].ID = newBoardNoteID()
@@ -1907,7 +2212,7 @@ func computeBoardMergePreview(existing BoardFile, incoming []BoardTask) (BoardFi
 	return merged, renamed
 }
 
-func BoardImport(sourcePath string, opts BoardImportOptions) (BoardFile, BoardImportResult, error) {
+func BoardImport(sourcePath string, opts BoardImportOptions, expected ...BoardWriteTarget) (BoardFile, BoardImportResult, error) {
 	if opts.Mode == "" {
 		opts.Mode = BoardImportMerge
 	}
@@ -1918,12 +2223,10 @@ func BoardImport(sourcePath string, opts BoardImportOptions) (BoardFile, BoardIm
 	if err != nil {
 		return BoardFile{}, BoardImportResult{}, err
 	}
-	if err := ensureCustomBoardDirExists(); err != nil {
-		return BoardFile{}, BoardImportResult{}, err
-	}
-	path, err := BoardConfigPath()
-	if err != nil {
-		return BoardFile{}, BoardImportResult{}, err
+	if opts.Mode == BoardImportReplace {
+		if err := validateBoardIDs(bundle.Tasks); err != nil {
+			return BoardFile{}, BoardImportResult{}, err
+		}
 	}
 	incoming := make([]BoardTask, len(bundle.Tasks))
 	for i, t := range bundle.Tasks {
@@ -1935,22 +2238,18 @@ func BoardImport(sourcePath string, opts BoardImportOptions) (BoardFile, BoardIm
 	result.ImportedTasks = len(incoming)
 
 	var updated BoardFile
-	err = withBoardLock(path, func() error {
-		cur, readErr := ReadBoardFileAt(path)
-		if readErr != nil && opts.Mode == BoardImportMerge {
-			return readErr
-		}
-		if readErr == nil && len(cur.Tasks) > 0 {
-			if snapErr := snapshotBoardFileLocked(path, cur, "import"); snapErr != nil {
-				return snapErr
-			}
+	err = withActiveBoardWrite(func(path string) error {
+		cur, err := loadBoardBeforeReplace(path, "import", opts.Mode == BoardImportReplace, expected)
+		if err != nil {
+			return err
 		}
 		switch opts.Mode {
 		case BoardImportReplace:
 			updated = BoardFile{
-				Version: 1,
-				NextSeq: max(bundle.NextSeq, maxBoardSeq(incoming)+1),
-				Tasks:   incoming,
+				Version:    1,
+				NextSeq:    max(bundle.NextSeq, maxBoardSeq(incoming)+1),
+				Tasks:      incoming,
+				InstanceID: rand.Text(),
 			}
 		case BoardImportMerge:
 			merged, renamed := computeBoardMergePreview(cur, incoming)
@@ -1959,7 +2258,7 @@ func BoardImport(sourcePath string, opts BoardImportOptions) (BoardFile, BoardIm
 		}
 		result.TotalTasks = len(updated.Tasks)
 		return WriteBoardFileAtomic(path, updated)
-	})
+	}, expected...)
 	return updated, result, err
 }
 
@@ -1977,29 +2276,24 @@ func BoardProbeDir(dir string) (hasBoard bool, taskCount int, err error) {
 	if clean == "" {
 		return false, 0, errors.New("目录路径不能为空")
 	}
-	clean = filepath.Clean(clean)
-	if err := os.MkdirAll(clean, 0o755); err != nil {
+	data, err := readExistingBoardBytes(filepath.Join(clean, "board.json"))
+	if err != nil || data == nil {
 		return false, 0, err
 	}
-	boardPath := filepath.Join(clean, "board.json")
-	b, err := os.ReadFile(boardPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, 0, nil
-		}
-		return false, 0, err
-	}
-	if len(strings.TrimSpace(string(b))) == 0 {
-		return false, 0, nil
-	}
-	bf, err := ReadBoardFileAt(boardPath)
-	if err != nil {
-		return true, 0, err
-	}
-	return true, len(bf.Tasks), nil
+	bf, err := decodeBoardFile(data)
+	return true, len(bf.Tasks), err
 }
 
-func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy) (BoardFile, error) {
+func sameBoardDirectory(first, second string) bool {
+	if filepath.Clean(first) == filepath.Clean(second) {
+		return true
+	}
+	firstInfo, firstErr := os.Stat(first)
+	secondInfo, secondErr := os.Stat(second)
+	return firstErr == nil && secondErr == nil && os.SameFile(firstInfo, secondInfo)
+}
+
+func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy, expected ...BoardWriteTarget) (BoardFile, error) {
 	if strings.TrimSpace(os.Getenv(BoardEnvDirKey)) != "" {
 		return BoardFile{}, errors.New("当前通过环境变量 XYLRING_BOARD_DIR 指定了看板目录，无法在应用内修改")
 	}
@@ -2007,140 +2301,123 @@ func BoardSwitchStorageDir(newDir string, strategy BoardDirSwitchStrategy) (Boar
 	if clean == "" {
 		return BoardFile{}, errors.New("目录路径不能为空")
 	}
-	clean = filepath.Clean(clean)
-	absDir, err := filepath.Abs(clean)
-	if err == nil {
-		clean = absDir
-	}
-	if err := os.MkdirAll(clean, 0o755); err != nil {
+	clean, err := filepath.Abs(clean)
+	if err != nil {
 		return BoardFile{}, err
 	}
-	info, infoErr := BoardLocationInfo()
-	brokenLocation := false
-	if infoErr != nil {
-		if !isBoardLocationConfigError(infoErr) {
-			return BoardFile{}, infoErr
-		}
-		// 位置配置坏了只是丢了「当前看板在哪个目录」，数据文件还在原处。
-		// 这时允许指向一个已有看板的目录，借这次切换把位置配置写回去。
-		brokenLocation = true
-		defDir, defErr := boardDefaultDir()
-		if defErr != nil {
-			return BoardFile{}, infoErr
-		}
-		defDir = filepath.Clean(defDir)
-		info = BoardStorageInfo{
-			ActiveDir:  defDir,
-			DefaultDir: defDir,
-			BoardPath:  filepath.Join(defDir, "board.json"),
-			BackupsDir: filepath.Join(defDir, "backups"),
-		}
-	}
-	if !brokenLocation && filepath.Clean(info.ActiveDir) == clean {
-		return LoadBoardFile()
-	}
-
-	targetPath := filepath.Join(clean, "board.json")
-	hasTarget, _, probeErr := BoardProbeDir(clean)
-	var cur BoardFile
-	if brokenLocation {
-		// 只接受已有看板的目录：把空看板写进空目录会把「找不到旧看板」变成
-		// 「看起来像丢了数据」。没有可接管的看板时，只能让用户去修那个文件。
-		if !hasTarget || probeErr != nil {
-			cfgPath, _ := boardLocationFilePath()
-			return BoardFile{}, fmt.Errorf("看板位置配置无法解析，目标目录也没有可用的看板数据；请修复或删除 %s", cfgPath)
-		}
-		strategy = BoardSwitchUseTarget
-	} else {
-		var curErr error
-		cur, curErr = LoadBoardFile()
-		if curErr != nil && strategy != BoardSwitchUseTarget {
-			return BoardFile{}, curErr
-		}
-		if curErr != nil && !hasTarget {
-			return BoardFile{}, curErr
-		}
-		if probeErr != nil && strategy != BoardSwitchOverwriteTarget {
-			return BoardFile{}, probeErr
-		}
-	}
-
 	var result BoardFile
-	if !hasTarget {
-		err = withBoardLock(targetPath, func() error {
-			hasBoard, _, err := BoardProbeDir(clean)
-			if err != nil {
-				return err
-			}
-			if hasBoard {
-				return fmt.Errorf("目标目录已存在看板数据: %s", targetPath)
-			}
-			if err := copyBoardBackups(info.BackupsDir, boardBackupsDir(targetPath)); err != nil {
-				return err
-			}
-			if err := WriteBoardFileAtomic(targetPath, cur); err != nil {
-				return err
-			}
-			result = cur
-			return nil
-		})
-		if err != nil {
-			return BoardFile{}, err
+	err = withBoardLocationLock(func() error {
+		info, err := BoardLocationInfo()
+		repairing := isBoardLocationConfigError(err)
+		if err != nil && (!repairing || strategy != BoardSwitchUseTarget) {
+			return err
 		}
-	} else {
-		switch strategy {
-		case BoardSwitchUseTarget:
-			bf, err := ReadBoardFileAt(targetPath)
-			if err != nil {
-				return BoardFile{}, err
+		if !repairing {
+			if err := checkBoardWritePath(info.BoardPath, expected); err != nil {
+				return err
 			}
-			result = bf
-		case BoardSwitchMergeTarget:
-			err = withBoardLock(targetPath, func() error {
-				targetBF, err := ReadBoardFileAt(targetPath)
+		}
+		if !repairing && sameBoardDirectory(info.ActiveDir, clean) {
+			result, err = LoadBoardFile()
+			return err
+		}
+		var source BoardFile
+		if strategy != BoardSwitchUseTarget {
+			source, err = LoadBoardFile()
+			if err != nil {
+				return err
+			}
+			if err := checkBoardWriteInstance(source, expected); err != nil {
+				return err
+			}
+		}
+
+		targetPath := filepath.Join(clean, "board.json")
+		return withBoardLock(targetPath, func() error {
+			previous, err := readExistingBoardBytes(targetPath)
+			if err != nil {
+				return err
+			}
+			var target BoardFile
+			if previous != nil {
+				target, err = decodeBoardFile(previous)
 				if err != nil {
 					return err
 				}
-				if len(targetBF.Tasks) > 0 {
-					if snapErr := snapshotBoardFileLocked(targetPath, targetBF, "switch-merge"); snapErr != nil {
-						return snapErr
-					}
+			}
+			switch strategy {
+			case BoardSwitchUseTarget:
+				if previous == nil {
+					return fmt.Errorf("目标目录没有可用的看板数据: %s", targetPath)
 				}
-				merged, _ := computeBoardMergePreview(targetBF, cur.Tasks)
-				if err := WriteBoardFileAtomic(targetPath, merged); err != nil {
+				result = target
+			case BoardSwitchAuto:
+				if previous != nil {
+					return fmt.Errorf("目标目录已存在看板数据: %s", targetPath)
+				}
+				if err := copyBoardBackups(info.BackupsDir, boardBackupsDir(targetPath)); err != nil {
 					return err
 				}
-				result = merged
-				return nil
-			})
-			if err != nil {
-				return BoardFile{}, err
-			}
-		case BoardSwitchOverwriteTarget:
-			err = withBoardLock(targetPath, func() error {
-				if targetBF, err := ReadBoardFileAt(targetPath); err == nil && len(targetBF.Tasks) > 0 {
-					if snapErr := snapshotBoardFileLocked(targetPath, targetBF, "switch-overwrite"); snapErr != nil {
-						return snapErr
-					}
+				result = source
+			case BoardSwitchMergeTarget, BoardSwitchOverwriteTarget:
+				if previous == nil {
+					return fmt.Errorf("目标目录没有可用的看板数据: %s", targetPath)
 				}
-				if err := WriteBoardFileAtomic(targetPath, cur); err != nil {
+				reason := "switch-overwrite"
+				result = source
+				if strategy == BoardSwitchMergeTarget {
+					reason = "switch-merge"
+					result, _ = computeBoardMergePreview(target, source.Tasks)
+				} else {
+					result.InstanceID = rand.Text()
+				}
+				if err := writeBoardSnapshot(targetPath, target, reason); err != nil {
 					return err
 				}
-				result = cur
-				return nil
-			})
-			if err != nil {
-				return BoardFile{}, err
+			default:
+				return fmt.Errorf("未知看板目录切换方式: %s", strategy)
 			}
-		default:
-			return BoardFile{}, fmt.Errorf("目标目录已存在看板数据: %s", targetPath)
-		}
-	}
-
-	if err := WriteBoardLocationConfig(clean); err != nil {
+			if strategy == BoardSwitchUseTarget {
+				return writeBoardLocationConfig(clean)
+			}
+			if err := switchBoardData(targetPath, previous, result, clean); err != nil {
+				return err
+			}
+			pruneBoardBackups(boardBackupsDir(targetPath), maxBoardBackups)
+			return nil
+		})
+	})
+	if err != nil {
 		return BoardFile{}, err
 	}
 	return result, nil
+}
+
+func switchBoardData(path string, previous []byte, next BoardFile, dir string) error {
+	var mode os.FileMode
+	if previous != nil {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return &os.PathError{Op: "replace", Path: path, Err: errors.ErrUnsupported}
+		}
+		mode = info.Mode().Perm()
+	}
+	if err := WriteBoardFileAtomic(path, next); err != nil {
+		return err
+	}
+	if err := writeBoardLocationConfig(dir); err != nil {
+		var rollbackErr error
+		if previous == nil {
+			rollbackErr = os.Remove(path)
+		} else {
+			rollbackErr = writeBytesAtomic(path, previous, ".board-rollback-*.tmp", mode)
+		}
+		return errors.Join(err, rollbackErr)
+	}
+	return nil
 }
 
 func copyBoardBackups(srcDir, dstDir string) error {
@@ -2172,7 +2449,6 @@ func copyBoardBackups(srcDir, dstDir string) error {
 			return err
 		}
 	}
-	pruneBoardBackups(dstDir, maxBoardBackups)
 	return nil
 }
 
@@ -2331,7 +2607,7 @@ func ToggleBoardChecklistItem(desc string, lineIndex int, text string, checked b
 // on disk. The line and text identify the item, and checked is the state the
 // user saw: a description another client changed, or an item that moved,
 // fails instead of overwriting it.
-func BoardToggleChecklistTask(id string, lineIndex int, text string, checked bool) (BoardFile, BoardTask, error) {
+func BoardToggleChecklistTask(id string, lineIndex int, text string, checked bool, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	var out BoardTask
 	bf, err := MutateBoardFile(func(f *BoardFile) error {
 		idx := FindBoardTaskIndex(f.Tasks, id)
@@ -2350,7 +2626,7 @@ func BoardToggleChecklistTask(id string, lineIndex int, text string, checked boo
 		}
 		out = t
 		return nil
-	})
+	}, expected...)
 	return bf, out, err
 }
 

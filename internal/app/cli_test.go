@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -121,8 +122,8 @@ func TestGenerateWindowsCmdContent(t *testing.T) {
 	if !strings.Contains(content, "%*") {
 		t.Errorf("windows cmd should forward arguments")
 	}
-	if !strings.Contains(content, "goto cli") {
-		t.Errorf("windows cmd should route CLI subcommands straight to the binary")
+	if !strings.Contains(content, "in (stamp ring board ") || !strings.Contains(content, `do if "%~1"=="%%C" goto cli`) {
+		t.Errorf("windows cmd should route board and other CLI subcommands straight to the binary")
 	}
 }
 
@@ -183,5 +184,44 @@ func TestInstallAndUninstallCLITool(t *testing.T) {
 	}
 	if _, err := os.Stat(installed); !os.IsNotExist(err) {
 		t.Fatalf("launcher still present after uninstall: %v", err)
+	}
+}
+
+func TestBoardLauncherPreservesTerminalArguments(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix launcher")
+	}
+	root := t.TempDir()
+	bundle := filepath.Join(root, "Demo.app")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "demo binary")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(root, "xylring")
+	if err := os.WriteFile(launcher, []byte(generateCLIScriptContent(bundle, bin)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "backup.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"open", "uname"} {
+		body := "#!/bin/sh\nexit 99\n"
+		if name == "uname" {
+			body = "#!/bin/sh\nprintf 'Darwin\\n'\n"
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd := exec.Command(launcher, "board", "import", "backup.json", "--dry-run")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok || exitErr.ExitCode() != 7 || string(out) != "board\nimport\nbackup.json\n--dry-run\n" {
+		t.Fatalf("board arguments or exit status changed: %q, %v", out, err)
 	}
 }

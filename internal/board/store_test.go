@@ -2,6 +2,7 @@ package board
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1105,7 +1106,12 @@ func TestBoardCorruptLocationConfigCanBeRepairedBySwitching(t *testing.T) {
 	if err := WriteBoardFileAtomic(filepath.Join(target, "board.json"), targetBoard); err != nil {
 		t.Fatal(err)
 	}
-	got, err := BoardSwitchStorageDir(target, BoardSwitchMergeTarget)
+	for _, strategy := range []BoardDirSwitchStrategy{BoardSwitchMergeTarget, BoardSwitchOverwriteTarget} {
+		if _, err := BoardSwitchStorageDir(target, strategy); !isBoardLocationConfigError(err) {
+			t.Fatalf("repair accepted %s: %v", strategy, err)
+		}
+	}
+	got, err := BoardSwitchStorageDir(target, BoardSwitchUseTarget)
 	if err != nil {
 		t.Fatalf("repair switch: %v", err)
 	}
@@ -1160,5 +1166,416 @@ func TestBoardSwitchDoesNotWriteTargetWhenBackupCopyFails(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(target, "board.json")); !os.IsNotExist(err) {
 		t.Fatalf("target board was written: %v", err)
+	}
+}
+
+func TestBoardRejectsLocationConfigWithoutAbsoluteDirectory(t *testing.T) {
+	for _, contents := range []string{"", " ", "null", "{}", `{"dir": " "}`, `{"dir": "relative"}`} {
+		t.Run(contents, func(t *testing.T) {
+			withTempBoardConfig(t)
+			custom := t.TempDir()
+			if err := WriteBoardLocationConfig(custom); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := BoardAddTask("existing", "", BoardTodo, nil); err != nil {
+				t.Fatal(err)
+			}
+			location, err := boardLocationFilePath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(location, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := BoardAddTask("blocked", "", BoardTodo, nil); !isBoardLocationConfigError(err) {
+				t.Fatalf("invalid location accepted: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(location), "board.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("default board changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestBoardSwitchPreservesUnreadableOrMissingTarget(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := BoardAddTask("source", "", BoardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	targetPath := filepath.Join(target, "board.json")
+	for _, contents := range []string{"", "null", `{"tasks":[{"id":"T-1","title":"recoverable"}]`} {
+		if err := os.WriteFile(targetPath, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, strategy := range []BoardDirSwitchStrategy{BoardSwitchAuto, BoardSwitchMergeTarget, BoardSwitchOverwriteTarget, BoardSwitchUseTarget} {
+			if _, err := BoardSwitchStorageDir(target, strategy); err == nil {
+				t.Fatalf("%s accepted malformed target %q", strategy, contents)
+			}
+		}
+		if data, err := os.ReadFile(targetPath); err != nil || string(data) != contents {
+			t.Fatalf("target data changed: %q, %v", data, err)
+		}
+	}
+	if err := os.Remove(targetPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, strategy := range []BoardDirSwitchStrategy{BoardSwitchMergeTarget, BoardSwitchOverwriteTarget, BoardSwitchUseTarget} {
+		if _, err := BoardSwitchStorageDir(target, strategy); err == nil {
+			t.Fatalf("%s accepted a vanished target", strategy)
+		}
+	}
+	if _, err := os.Stat(targetPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("target unexpectedly created: %v", err)
+	}
+}
+
+func TestBoardSwitchSerializesConcurrentWrites(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := BoardAddTask("initial", "", BoardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	location, err := boardLocationFilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	targetLock := filepath.Join(target, "board.json.lock")
+	if err := os.WriteFile(targetLock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	switchDone := make(chan struct{})
+	var switchErr error
+	go func() {
+		defer close(switchDone)
+		_, switchErr = BoardSwitchStorageDir(target, BoardSwitchAuto)
+	}()
+	t.Cleanup(func() {
+		_ = os.Remove(targetLock)
+		<-switchDone
+	})
+	locationLock, err := os.OpenFile(location+".lock", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		acquired, err := tryBoardLocationLock(locationLock)
+		if err != nil {
+			_ = locationLock.Close()
+			t.Fatal(err)
+		}
+		_ = locationLock.Close()
+		if !acquired {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("switch did not acquire the location lock")
+		}
+		time.Sleep(5 * time.Millisecond)
+		locationLock, err = os.OpenFile(location+".lock", os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeDone := make(chan error, 1)
+	go func() {
+		_, _, err := BoardAddTask("saved during switch", "", BoardTodo, nil)
+		writeDone <- err
+	}()
+	select {
+	case err := <-writeDone:
+		t.Fatalf("write finished before the switch: %v", err)
+	case <-time.After(60 * time.Millisecond):
+	}
+	if err := os.Remove(targetLock); err != nil {
+		t.Fatal(err)
+	}
+	<-switchDone
+	if err := <-writeDone; err != nil {
+		t.Fatal(err)
+	}
+	if switchErr != nil {
+		t.Fatal(switchErr)
+	}
+	got, err := LoadBoardFile()
+	index := FindBoardTaskIndex(got.Tasks, "T-2")
+	if err != nil || len(got.Tasks) != 2 || index < 0 || got.Tasks[index].Title != "saved during switch" {
+		t.Fatalf("new active board lost the concurrent write: %+v, %v", got.Tasks, err)
+	}
+}
+
+func TestBoardDeleteAndArchiveStopWhenSnapshotFails(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := BoardAddTask("completed task", "", BoardDone, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := BoardLocationInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(info.BackupsDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BoardDeleteTask("T-1"); err == nil {
+		t.Fatal("delete succeeded without a backup")
+	}
+	if _, count, err := BoardArchiveDoneTasks([]string{"T-1"}); err == nil || count != 0 {
+		t.Fatalf("archive succeeded without a backup: count=%d, %v", count, err)
+	}
+	got, err := LoadBoardFile()
+	if err != nil || len(got.Tasks) != 1 || got.Tasks[0].Archived {
+		t.Fatalf("board changed after failing to back up: %+v, %v", got, err)
+	}
+}
+
+func TestBoardReplaceAndRestorePreserveCorruptOriginal(t *testing.T) {
+	for _, action := range []struct {
+		name  string
+		write func(string) error
+	}{
+		{"import", func(path string) error {
+			_, _, err := BoardImport(path, BoardImportOptions{Mode: BoardImportReplace})
+			return err
+		}},
+		{"restore", func(path string) error {
+			_, err := BoardRestoreBackup(path)
+			return err
+		}},
+	} {
+		t.Run(action.name, func(t *testing.T) {
+			withTempBoardConfig(t)
+			TakeBoardWarnings()
+			t.Cleanup(func() { TakeBoardWarnings() })
+			if _, _, err := BoardAddTask("original task", "", BoardTodo, nil); err != nil {
+				t.Fatal(err)
+			}
+			info, err := BoardLocationInfo()
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacement := filepath.Join(t.TempDir(), "backup.json")
+			if err := WriteBoardFileAtomic(replacement, BoardFile{Tasks: []BoardTask{{ID: "T-2", Title: "restored task"}}}); err != nil {
+				t.Fatal(err)
+			}
+			const corrupt = `{"tasks":[{"id":"T-1","title":"recoverable"}]`
+			if err := os.WriteFile(info.BoardPath, []byte(corrupt), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(info.BackupsDir, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := action.write(replacement); err == nil {
+				t.Fatal("replacement succeeded without preserving the original")
+			}
+			if data, err := os.ReadFile(info.BoardPath); err != nil || string(data) != corrupt {
+				t.Fatalf("original changed before backup: %q, %v", data, err)
+			}
+			if err := os.Remove(info.BackupsDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := action.write(replacement); err != nil {
+				t.Fatal(err)
+			}
+			got, err := LoadBoardFile()
+			if err != nil || len(got.Tasks) != 1 || got.Tasks[0].Title != "restored task" {
+				t.Fatalf("expected replacement board, got %+v, %v", got, err)
+			}
+			copies, err := filepath.Glob(filepath.Join(info.BackupsDir, "board.json.corrupt-*.bak"))
+			if err != nil || len(copies) != 1 {
+				t.Fatalf("expected a preserved original: %v, %v", copies, err)
+			}
+			if data, err := os.ReadFile(copies[0]); err != nil || string(data) != corrupt {
+				t.Fatalf("preserved original differs: %q, %v", data, err)
+			}
+			TakeBoardWarnings()
+			if warning := BoardRecoveryWarning(); !strings.Contains(warning, copies[0]) {
+				t.Fatalf("missing persistent recovery warning: %q", warning)
+			}
+		})
+	}
+}
+
+func TestBoardSwitchRollsBackWhenLocationWriteFails(t *testing.T) {
+	for _, strategy := range []BoardDirSwitchStrategy{BoardSwitchAuto, BoardSwitchMergeTarget, BoardSwitchOverwriteTarget} {
+		t.Run(string(strategy), func(t *testing.T) {
+			withTempBoardConfig(t)
+			if _, _, err := BoardAddTask("source task", "", BoardTodo, nil); err != nil {
+				t.Fatal(err)
+			}
+			sourceInfo, err := BoardLocationInfo()
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "board.json")
+			const original = "{\"version\":1,\"tasks\":[{\"id\":\"T-1\",\"title\":\"target task\"}]}\n"
+			if strategy != BoardSwitchAuto {
+				if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			locationErr := errors.New("location write interrupted")
+			home := BoardHomeDir
+			BoardHomeDir = func() (string, error) {
+				if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), "source task") {
+					return "", locationErr
+				}
+				return home()
+			}
+			_, err = BoardSwitchStorageDir(dir, strategy)
+			BoardHomeDir = home
+			if !errors.Is(err, locationErr) {
+				t.Fatalf("expected the location write error, got %v", err)
+			}
+			info, err := BoardLocationInfo()
+			if err != nil || info.ActiveDir != sourceInfo.ActiveDir {
+				t.Fatalf("active location changed: %+v, %v", info, err)
+			}
+			data, err := os.ReadFile(path)
+			if strategy == BoardSwitchAuto {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("failed switch left a new board behind: %q, %v", data, err)
+				}
+			} else if err != nil || string(data) != original {
+				t.Fatalf("failed switch changed the target: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestBoardExportRejectsLiveBoardAndLocationFiles(t *testing.T) {
+	withTempBoardConfig(t)
+	if err := WriteBoardLocationConfig(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BoardAddTask("source task", "", BoardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := BoardLocationInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	location, err := boardLocationFilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{info.BoardPath, info.BoardPath + ".lock", location, location + ".lock", filepath.Join(info.DefaultDir, "board.json")} {
+		if err := WriteBoardExportFile(path, boardBackupBundle{}); err == nil {
+			t.Errorf("export accepted a reserved path: %s", filepath.Base(path))
+		}
+	}
+	if err := WriteBoardExportFile(filepath.Join(info.ActiveDir, "export.json"), boardBackupBundle{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadBoardFile()
+	if err != nil || len(got.Tasks) != 1 || got.Tasks[0].Title != "source task" {
+		t.Fatalf("export changed the source: %+v, %v", got, err)
+	}
+}
+
+func TestBoardRejectsUnrecognizedDataBeforeWriting(t *testing.T) {
+	for _, data := range []string{`{}`, `{"issues":[{"title":"other data"}]}`, `{"version":2,"tasks":{"items":[]}}`} {
+		t.Run(data, func(t *testing.T) {
+			withTempBoardConfig(t)
+			info, err := BoardLocationInfo()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(info.ActiveDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(info.BoardPath, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := BoardAddTask("unexpected write", "", BoardTodo, nil); err == nil {
+				t.Fatal("unrecognized data was accepted")
+			}
+			if got, err := os.ReadFile(info.BoardPath); err != nil || string(got) != data {
+				t.Fatalf("unrecognized file changed: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestBoardDoesNotReplaceOrMigrateFutureVersion(t *testing.T) {
+	withTempBoardConfig(t)
+	const future = `{"version":2,"tasks":{"items":[]}}`
+	info, err := BoardLocationInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := configFile("board.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte(future), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadBoardFile(); !isUnsupportedBoardVersion(err) {
+		t.Fatalf("future legacy format should block migration: %v", err)
+	}
+	if got, err := os.ReadFile(legacy); err != nil || string(got) != future {
+		t.Fatalf("migration changed the legacy file: %q, %v", got, err)
+	}
+	if err := os.WriteFile(info.BoardPath, []byte(future), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	valid := filepath.Join(t.TempDir(), "backup.json")
+	if err := WriteBoardFileAtomic(valid, BoardFile{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BoardImport(valid, BoardImportOptions{Mode: BoardImportReplace}); !isUnsupportedBoardVersion(err) {
+		t.Fatalf("import should preserve the future board: %v", err)
+	}
+	if _, err := BoardRestoreBackup(valid); !isUnsupportedBoardVersion(err) {
+		t.Fatalf("restore should preserve the future board: %v", err)
+	}
+	if _, _, err := BoardImport(info.BoardPath, BoardImportOptions{Mode: BoardImportMerge}); !isUnsupportedBoardVersion(err) {
+		t.Fatalf("import accepted backup from a future version: %v", err)
+	}
+	if got, err := os.ReadFile(info.BoardPath); err != nil || string(got) != future {
+		t.Fatalf("the future board changed: %q, %v", got, err)
+	}
+}
+
+func TestBoardReplaceAndRestoreRejectAmbiguousIDs(t *testing.T) {
+	for _, data := range []string{
+		`{"tasks":[{"id":"T-1","title":"one"},{"id":"1","title":"two"}]}`,
+		`{"tasks":[{"id":"T-1","title":"one","notes":[{"id":"N-1","text":"one"},{"id":"N-1","text":"two"}]}]}`,
+		`{"tasks":[{"title":"missing ID"}]}`,
+	} {
+		t.Run(data, func(t *testing.T) {
+			withTempBoardConfig(t)
+			if _, _, err := BoardAddTask("current task", "", BoardTodo, nil); err != nil {
+				t.Fatal(err)
+			}
+			backup := filepath.Join(t.TempDir(), "backup.json")
+			if err := os.WriteFile(backup, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := BoardImport(backup, BoardImportOptions{Mode: BoardImportReplace}); err == nil {
+				t.Fatal("destructive import accepted ambiguous IDs")
+			}
+			if _, err := BoardRestoreBackup(backup); err == nil {
+				t.Fatal("restore accepted ambiguous IDs")
+			}
+			board, err := LoadBoardFile()
+			if err != nil || len(board.Tasks) != 1 || board.Tasks[0].Title != "current task" {
+				t.Fatalf("invalid input changed the current board: %+v, %v", board, err)
+			}
+			board, _, err = BoardImport(backup, BoardImportOptions{Mode: BoardImportMerge})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validateBoardIDs(board.Tasks); err != nil {
+				t.Fatalf("merge failed to renumber conflicts: %v", err)
+			}
+		})
 	}
 }

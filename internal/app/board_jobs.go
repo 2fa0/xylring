@@ -1,5 +1,7 @@
 package app
 
+import "errors"
+
 // Board transactions run in submission order, including the final draft save
 // when the window closes. Each still uses the shared filesystem lock.
 func (a *app) runBoardJob(work func(), publish func()) {
@@ -28,17 +30,33 @@ func (a *app) runBoardJob(work func(), publish func()) {
 	}()
 }
 
-func (a *app) changeBoard(work func() (boardFile, error), done func(error)) {
-	var bf boardFile
-	var err error
-	a.runBoardJob(func() { bf, err = work() }, func() {
-		if err == nil {
-			a.applyBoardFile(bf, nil)
-		}
+func (a *app) boardReplacing() bool {
+	return a.board.storageBusy || a.board.importBusy
+}
+
+func (a *app) boardWriteTarget() boardWriteTarget {
+	return boardWriteTarget{Path: a.board.loadedPath, InstanceID: a.board.file.InstanceID}
+}
+
+func (a *app) changeBoard(work func(boardWriteTarget) (boardFile, error), done func(error)) {
+	finish := func(err error) {
 		if done != nil {
 			done(err)
 		} else if err != nil {
 			a.setBanner(err.Error(), "")
 		}
+	}
+	if a.boardReplacing() {
+		finish(errors.New(tr("看板正在切换或恢复，请稍后再试")))
+		return
+	}
+	target := a.boardWriteTarget()
+	var bf boardFile
+	var err error
+	a.runBoardJob(func() { bf, err = work(target) }, func() {
+		if err == nil {
+			a.applyBoardFile(bf, nil)
+		}
+		finish(err)
 	})
 }

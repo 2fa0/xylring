@@ -840,8 +840,8 @@ func (a *app) boardDoneSection(c *ui.Context, doneTasks []boardTask, expanded bo
 						}
 					}
 					var count int
-					a.changeBoard(func() (boardFile, error) {
-						bf, n, err := boardArchiveDoneTasks(ids)
+					a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+						bf, n, err := boardArchiveDoneTasks(ids, path)
 						count = n
 						return bf, err
 					}, func(err error) {
@@ -1616,8 +1616,8 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) {
 // description must not be replaced by the snapshot this change returns.
 func (a *app) applyBoardTaskPatch(id string, patch boardTaskPatch, toast ...string) {
 	a.commitBoardDrafts()
-	a.changeBoard(func() (boardFile, error) {
-		bf, _, err := boardUpdateTask(id, patch)
+	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+		bf, _, err := boardUpdateTask(id, patch, path)
 		return bf, err
 	}, func(err error) {
 		if err != nil {
@@ -1642,8 +1642,8 @@ func (a *app) boardCardDropAllowed(dragged boardTaskDrag, target boardTask) bool
 func (a *app) moveBoardTaskNear(id string, target boardTask, after bool) {
 	status := target.Status
 	a.commitBoardDrafts()
-	a.changeBoard(func() (boardFile, error) {
-		bf, _, err := boardMoveTask(id, status, target.ID, after)
+	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+		bf, _, err := boardMoveTask(id, status, target.ID, after, path)
 		return bf, err
 	}, func(err error) {
 		if err != nil {
@@ -1669,8 +1669,8 @@ func (a *app) toggleBoardChecklistItem(id string, item boardChecklistItem) {
 			return
 		}
 	}
-	a.changeBoard(func() (boardFile, error) {
-		bf, _, err := boardToggleChecklistTask(id, item.LineIndex, item.Text, item.Checked)
+	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+		bf, _, err := boardToggleChecklistTask(id, item.LineIndex, item.Text, item.Checked, path)
 		return bf, err
 	}, func(err error) {
 		if err == nil {

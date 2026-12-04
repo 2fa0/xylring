@@ -58,7 +58,7 @@ func handleCLIArgs(args []string) bool {
 	case "board":
 		dir, err := os.Getwd()
 		if err == nil {
-			err = runBoardCLI(context.Background(), dir, args[1:], os.Stdout)
+			err = runBoardCLIWithWarnings(context.Background(), dir, args[1:], os.Stdout, os.Stderr)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -195,7 +195,7 @@ fi
 
 # 常用查询与安装子命令直接由二进制处理，避免启动 GUI
 case "$1" in
-    -h|--help|-v|--version|version|help|install-cli|uninstall-cli|stamp|ring)
+    -h|--help|-v|--version|version|help|install-cli|uninstall-cli|stamp|ring|board)
         if [ -x "$TARGET_BIN" ]; then
             exec "$TARGET_BIN" "$@"
         fi
@@ -241,7 +241,7 @@ exit 1
 func generateWindowsCmdContent(appBin string) string {
 	return fmt.Sprintf(`@echo off
 REM Xylring CLI Launcher for Windows
-for %%%%C in (stamp ring install-cli uninstall-cli version help -h --help -v --version) do if "%%~1"=="%%%%C" goto cli
+for %%%%C in (stamp ring board install-cli uninstall-cli version help -h --help -v --version) do if "%%~1"=="%%%%C" goto cli
 start "" "%s" %%*
 exit /b
 :cli

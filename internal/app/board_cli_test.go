@@ -274,3 +274,33 @@ func TestBoardCLIPriorityAndDueDate(t *testing.T) {
 		t.Fatal("expected error for invalid due date")
 	}
 }
+
+func TestBoardCLILegacyRecoveryWarningSurvivesCLI(t *testing.T) {
+	cfgDir := withTempBoardConfig(t)
+	takeBoardWarnings()
+	t.Cleanup(func() { takeBoardWarnings() })
+	path := filepath.Join(cfgDir, "Xylring", "board.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"tasks":[{"id":"T-1","title":"recoverable"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, warnings bytes.Buffer
+	if err := runBoardCLIWithWarnings(context.Background(), "", []string{"list", "--json"}, &out, &warnings); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := filepath.Glob(path + ".corrupt-*.bak")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("missing raw backup: %v, %v", backups, err)
+	}
+	if !json.Valid(out.Bytes()) || !strings.Contains(warnings.String(), backups[0]) {
+		t.Fatalf("expected JSON on stdout and recovery path on stderr, got %q and %q", out.String(), warnings.String())
+	}
+	a := &app{}
+	a.ensureBoardLoaded()
+	if !strings.Contains(a.banner, backups[0]) {
+		t.Fatalf("GUI load omitted the saved copy after CLI consumed the warning: %q", a.banner)
+	}
+}

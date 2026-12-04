@@ -224,6 +224,7 @@ func inspectWorktreeAdminRecoverable(ctx context.Context, parentDir string, wt r
 	}
 	h := sha256.New()
 	_, _ = h.Write(wt.head[:])
+	_, _ = io.WriteString(h, "WORKTREE:"+match+"\x00"+worktreeAdminIdentity(wtGitDir)+"\x00")
 
 	// 1. Check whether the worktree's index still holds staged-only changes.
 	if checkIndex {
@@ -580,6 +581,9 @@ func worktreeRemovalCheckChanged(prevWt, curWt repoWorktree, prevCheck, curCheck
 	return prevWt.prunable != curWt.prunable ||
 		prevWt.locked != curWt.locked ||
 		prevWt.head != curWt.head ||
+		prevWt.branch != curWt.branch ||
+		prevWt.adminDir != curWt.adminDir ||
+		prevWt.adminID != curWt.adminID ||
 		prevCheck.dirty != curCheck.dirty ||
 		prevCheck.ignored != curCheck.ignored ||
 		prevCheck.unmerged != curCheck.unmerged ||

@@ -2042,3 +2042,181 @@ func TestBoardWallSortAndSessionDefault(t *testing.T) {
 		t.Fatalf("missing session sort should fall back to default, got %q", restored.board.sortMode)
 	}
 }
+
+func TestBoardRepairsCachedDirectoryWhenLocationBecomesCorrupt(t *testing.T) {
+	withTempBoardConfig(t)
+	dir := t.TempDir()
+	if err := writeBoardLocationConfig(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := boardAddTask("existing task", "", boardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{}
+	info := a.currentBoardStorageInfo()
+	if info.ActiveDir != dir {
+		t.Fatalf("expected active directory already cached: %+v", info)
+	}
+	if err := os.WriteFile(filepath.Join(info.DefaultDir, "location.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.beginSwitchBoardDir(dir)
+	tt := ui.NewTester(a.boardSwitchDirModal, 900, 640)
+	defer retireTester(tt)
+	tt.Frame()
+	if !tt.HasText("使用目标数据") || tt.HasText("覆盖目标") || tt.HasText("合并过去") {
+		t.Fatalf("expected only the data adoption action, got %q", tt.Texts())
+	}
+	if err := tt.Click("使用目标数据"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.board.storageNeedsRepair || a.board.showSwitchDirModal || len(a.board.file.Tasks) != 1 ||
+		a.board.file.Tasks[0].Title != "existing task" {
+		t.Fatalf("UI did not repair the original directory: %q, tasks=%+v", a.board.switchDirErr, a.board.file.Tasks)
+	}
+}
+
+func TestBoardRejectsStaleTaskWritesAfterExternalChange(t *testing.T) {
+	for _, mode := range []string{"switch directory", "replace in place"} {
+		t.Run(mode, func(t *testing.T) {
+			withTempBoardConfig(t)
+			if _, _, err := boardAddTask("old task", "", boardTodo, nil); err != nil {
+				t.Fatal(err)
+			}
+			updates := make(chan func(), 8)
+			a := &app{dispatch: func(fn func()) { updates <- fn }}
+			a.ensureBoardLoaded()
+			a.selectBoardTask("T-1")
+			a.board.titleDraft = "old unsaved title"
+
+			newDir := t.TempDir()
+			newPath := filepath.Join(newDir, "board.json")
+			if err := writeBoardFileAtomic(newPath, boardFile{
+				Tasks: []boardTask{{ID: "T-1", Title: "new task", Status: boardTodo}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "switch directory" {
+				if _, err := boardSwitchStorageDir(newDir, boardSwitchUseTarget); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(newPath, a.board.lastMod, a.board.lastMod); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, _, err := boardImport(newPath, boardImportOptions{Mode: boardImportReplace}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			status := boardDone
+			a.applyBoardTaskPatch("T-1", boardTaskPatch{Status: &status})
+			active, err := loadBoardFile()
+			if err != nil || len(active.Tasks) != 1 || active.Tasks[0].Title != "new task" || active.Tasks[0].Status != boardTodo {
+				t.Fatalf("a write addressed to the old task reached the new board: %+v, %v", active.Tasks, err)
+			}
+			if a.banner == "" {
+				t.Fatal("stale write was rejected without feedback")
+			}
+
+			a.pollBoardFile()
+			waitUpdates(t, updates, func() bool { return !a.board.polling })
+			if len(a.board.file.Tasks) != 1 || a.board.file.Tasks[0].Title != "new task" ||
+				a.board.selectedID != "" || a.board.titleDraft != "" {
+				t.Fatalf("poll failed to replace the old UI state: %+v, selected=%q draft=%q",
+					a.board.file.Tasks, a.board.selectedID, a.board.titleDraft)
+			}
+			a.applyBoardTaskPatch("T-1", boardTaskPatch{Status: &status})
+			active, err = loadBoardFile()
+			if err != nil || active.Tasks[0].Status != boardDone {
+				t.Fatalf("fresh writes failed after reload: %+v, %v", active, err)
+			}
+		})
+	}
+}
+
+func TestBoardSwitchSavesDrawerDraftInOriginalBoard(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := boardAddTask("original title", "", boardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{}
+	a.ensureBoardLoaded()
+	original := a.board.loadedPath
+	a.selectBoardTask("T-1")
+	a.board.titleDraft = "saved before switch"
+	a.board.descDraft = "edited description"
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "board.json")
+	if err := writeBoardFileAtomic(path, boardFile{
+		Tasks: []boardTask{{ID: "T-1", Title: "destination task", Status: boardTodo}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updates := make(chan func(), 8)
+	a.win = &mygo.Window{}
+	a.dispatch = func(fn func()) { updates <- fn }
+	a.applySwitchBoardDir(dir, boardSwitchUseTarget)
+	waitUpdates(t, updates, func() bool { return a.board.jobs == 0 })
+
+	source, err := readBoardFileAt(original)
+	if err != nil || len(source.Tasks) != 1 || source.Tasks[0].Title != "saved before switch" ||
+		source.Tasks[0].Description != "edited description" {
+		t.Fatalf("original draft was lost: %+v, %v", source, err)
+	}
+	if a.board.loadedPath != path || len(a.board.file.Tasks) != 1 || a.board.file.Tasks[0].Title != "destination task" {
+		t.Fatalf("the draft changed the destination board: %+v, %q", a.board.file, a.board.switchDirErr)
+	}
+}
+
+func TestBoardSwitchKeepsDraftWhenSavingFails(t *testing.T) {
+	withTempBoardConfig(t)
+	if _, _, err := boardAddTask("original title", "", boardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{}
+	a.ensureBoardLoaded()
+	a.selectBoardTask("T-1")
+	a.board.titleDraft = "unsaved changes"
+	source := a.board.loadedPath
+	if err := os.WriteFile(source, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := writeBoardFileAtomic(filepath.Join(dir, "board.json"), boardFile{}); err != nil {
+		t.Fatal(err)
+	}
+	a.applySwitchBoardDir(dir, boardSwitchUseTarget)
+	info, err := boardLocationInfo()
+	if err != nil || info.BoardPath != source || a.board.titleDraft != "unsaved changes" || a.board.switchDirErr == "" {
+		t.Fatalf("failed draft save should block switching and retain the draft: path=%q, draft=%q, err=%q (%v)",
+			info.BoardPath, a.board.titleDraft, a.board.switchDirErr, err)
+	}
+}
+
+func TestBoardRepairsLocationThenSavesDraftInOriginalBoard(t *testing.T) {
+	withTempBoardConfig(t)
+	dir := t.TempDir()
+	if err := writeBoardLocationConfig(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := boardAddTask("original title", "", boardTodo, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{}
+	a.ensureBoardLoaded()
+	a.selectBoardTask("T-1")
+	a.board.titleDraft = "saved after repair"
+	location := filepath.Join(a.board.storageInfo.DefaultDir, "location.json")
+	if err := os.WriteFile(location, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.beginSwitchBoardDir(dir)
+	a.applySwitchBoardDir(dir, boardSwitchUseTarget)
+	got, err := loadBoardFile()
+	if err != nil || len(got.Tasks) != 1 || got.Tasks[0].Title != "saved after repair" {
+		t.Fatalf("repair did not save the original board's draft: %+v, %v", got.Tasks, err)
+	}
+}

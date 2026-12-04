@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -28,6 +29,8 @@ type boardState struct {
 	filtered           [][]boardTask
 	filteredTotal      int
 	loaded             bool
+	loadedPath         string
+	boardInstance      uint64
 	file               boardFile
 	loadErr            string
 	lastMod            time.Time
@@ -99,6 +102,7 @@ type boardState struct {
 	switchDirErr       string
 	storageInfo        boardStorageInfo
 	storageLoaded      bool
+	storageNeedsRepair bool
 	storageBusy        bool
 	commitValid        map[string]bool
 	checkingLinks      map[string]bool
@@ -127,40 +131,49 @@ func (a *app) ensureBoardLoaded() {
 	a.board.loading = true
 	var bf boardFile
 	var info boardStorageInfo
+	var infoErr error
+	var path string
+	var warning string
 	var mod time.Time
 	var size int64
 	var err error
 	a.runBoardJob(func() {
-		info, _ = boardLocationInfo()
-		bf, err = loadBoardFile()
-		if p, pathErr := boardConfigPath(); pathErr == nil {
-			if stat, statErr := os.Stat(p); statErr == nil {
+		info, infoErr = boardLocationInfo()
+		bf, path, err = loadBoardSnapshot()
+		_ = takeBoardWarnings()
+		if err == nil {
+			warning = boardRecoveryWarning()
+		}
+		if path != "" {
+			if stat, statErr := os.Stat(path); statErr == nil {
 				mod, size = stat.ModTime(), stat.Size()
 			}
 		}
 	}, func() {
 		a.board.loading, a.board.loaded = false, true
-		if info.ActiveDir != "" {
-			a.board.storageInfo, a.board.storageLoaded = info, true
-		}
+		a.applyBoardStorageInfo(info, infoErr)
+		a.board.loadedPath = path
 		if err != nil {
 			a.board.loadErr = err.Error()
 			return
 		}
 		a.board.lastMod, a.board.lastSize = mod, size
 		a.applyBoardFile(bf, nil)
-		// 旧数据被归到一边这类提示只有加载时才知道，不提示会让用户以为任务丢了。
-		if warnings := takeBoardWarnings(); len(warnings) > 0 {
-			a.setBanner(warnings[0], "")
+		if warning != "" {
+			a.setBanner(warning, "")
 		}
 	})
 }
 
 func (a *app) refreshBoardStorageInfo() {
-	if info, err := boardLocationInfo(); err == nil {
-		a.board.storageInfo = info
-		a.board.storageLoaded = true
-	}
+	a.applyBoardStorageInfo(boardLocationInfo())
+}
+
+func (a *app) applyBoardStorageInfo(info boardStorageInfo, err error) {
+	var locationErr *boardLocationConfigError
+	a.board.storageNeedsRepair = errors.As(err, &locationErr)
+	a.board.storageInfo = info
+	a.board.storageLoaded = err == nil
 }
 
 func (a *app) currentBoardStorageInfo() boardStorageInfo {
@@ -171,6 +184,13 @@ func (a *app) currentBoardStorageInfo() boardStorageInfo {
 }
 
 func (a *app) resetBoardAfterReplace() {
+	a.board.boardInstance++
+	a.board.draftWrites = nil
+	a.board.deleteTaskID = ""
+	a.board.deleteNoteID = ""
+	a.board.deleteNoteTaskID = ""
+	a.board.showLinkModal = false
+	a.board.linkBusy = false
 	a.board.selectedID = ""
 	a.board.editTaskID = ""
 	a.board.titleDraft = ""
@@ -354,16 +374,21 @@ func (a *app) closeBoardDrawer() {
 type boardDraftWrite struct {
 	title, description string
 	token              *boardTaskPatch
+	err                *error
 }
 
-func (a *app) commitBoardDrafts() {
+// The returned result, when present, is safe to read from a subsequent board job.
+func (a *app) commitBoardDrafts() *error {
+	if a.boardReplacing() {
+		return nil
+	}
 	id := a.board.editTaskID
 	if id == "" {
-		return
+		return nil
 	}
 	cur, ok := boardTaskByID(a.board.file.Tasks, id)
 	if !ok {
-		return
+		return nil
 	}
 	base, queued := a.board.draftWrites[id]
 	if !queued {
@@ -383,7 +408,7 @@ func (a *app) commitBoardDrafts() {
 		patch.Description = &desc
 	}
 	if patch.Title == nil && patch.Description == nil {
-		return
+		return base.err
 	}
 	if queued && base.token.Title != nil {
 		patch.Title = &title
@@ -394,10 +419,12 @@ func (a *app) commitBoardDrafts() {
 	if a.board.draftWrites == nil {
 		a.board.draftWrites = make(map[string]boardDraftWrite)
 	}
-	a.board.draftWrites[id] = boardDraftWrite{title, desc, patch}
-	a.changeBoard(func() (boardFile, error) {
-		bf, _, err := boardUpdateTask(id, *patch)
-		return bf, err
+	var writeErr error
+	a.board.draftWrites[id] = boardDraftWrite{title: title, description: desc, token: patch, err: &writeErr}
+	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+		var bf boardFile
+		bf, _, writeErr = boardUpdateTask(id, *patch, path)
+		return bf, writeErr
 	}, func(err error) {
 		if a.board.draftWrites[id].token == patch {
 			delete(a.board.draftWrites, id)
@@ -409,6 +436,7 @@ func (a *app) commitBoardDrafts() {
 			a.setBanner(err.Error(), "")
 		}
 	})
+	return &writeErr
 }
 
 // leaveBoard saves the open drawer before the board page goes away, so text
@@ -438,6 +466,8 @@ func (a *app) pollBoardFile() {
 	lastMod := a.board.lastMod
 	lastSize := a.board.lastSize
 	loaded := a.board.loaded
+	loadedPath := a.board.loadedPath
+	loadedInstance := a.board.file.InstanceID
 	hasTasks := len(a.board.file.Tasks) > 0
 	gen := a.board.writeGen
 	a.board.polling = true
@@ -449,21 +479,26 @@ func (a *app) pollBoardFile() {
 		if err != nil {
 			return
 		}
+		pathChanged := loadedPath != "" && path != loadedPath
 		info, err := os.Stat(path)
 		if err != nil {
-			if os.IsNotExist(err) && loaded && hasTasks {
+			if os.IsNotExist(err) && loaded && (hasTasks || pathChanged) {
 				a.post(func() {
 					if gen != a.board.writeGen || a.closed {
 						return
 					}
 					a.board.lastMod = time.Time{}
 					a.board.lastSize = 0
+					if pathChanged {
+						a.resetBoardAfterReplace()
+					}
+					a.board.loadedPath = path
 					a.applyBoardFile(boardFile{Version: 1, NextSeq: 1}, nil)
 				})
 			}
 			return
 		}
-		if loaded && info.ModTime().Equal(lastMod) && info.Size() == lastSize {
+		if loaded && path == loadedPath && info.ModTime().Equal(lastMod) && info.Size() == lastSize {
 			return
 		}
 		bf, rErr := readBoardFileAt(path)
@@ -481,7 +516,11 @@ func (a *app) pollBoardFile() {
 			a.board.lastMod = mod
 			a.board.lastSize = size
 			a.board.loaded = true
-			if loaded {
+			a.board.loadedPath = path
+			if pathChanged || loadedInstance != bf.InstanceID {
+				a.resetBoardAfterReplace()
+				a.refreshBoardStorageInfo()
+			} else if loaded {
 				a.markExternalBoardUpdates(a.board.file.Tasks, bf.Tasks)
 			}
 			a.applyBoardFile(bf, nil)
@@ -1406,12 +1445,12 @@ func (a *app) submitQuickBoardTask() {
 	a.board.quickSaving = true
 	a.board.quickTitle = ""
 	var created boardTask
-	a.changeBoard(func() (boardFile, error) {
+	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
 		bf, task, err := boardAddTaskWithOptions(boardAddTaskOptions{
 			Title:  title,
 			Status: status,
 			Repos:  repos,
-		})
+		}, path)
 		created = task
 		return bf, err
 	}, func(err error) {

@@ -110,6 +110,14 @@ func (p parsedBoardArgs) lastValue(name string) (string, bool) {
 	return vals[len(vals)-1], true
 }
 
+func runBoardCLIWithWarnings(ctx context.Context, dir string, args []string, out, warnings io.Writer) error {
+	err := runBoardCLI(ctx, dir, args, out)
+	for _, warning := range takeBoardWarnings() {
+		fmt.Fprintln(warnings, warning)
+	}
+	return err
+}
+
 func runBoardCLI(ctx context.Context, dir string, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		printBoardCLIHelp(out)

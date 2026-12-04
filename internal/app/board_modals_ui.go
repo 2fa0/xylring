@@ -120,8 +120,8 @@ func (a *app) submitNewBoardTask() {
 		Priority: a.board.newPriority, DueDate: a.board.newDueDate, Repos: slices.Clone(a.board.newRepos),
 	}
 	a.board.newSaving = true
-	a.changeBoard(func() (boardFile, error) {
-		bf, _, err := boardAddTaskWithOptions(opts)
+	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+		bf, _, err := boardAddTaskWithOptions(opts, path)
 		return bf, err
 	}, func(err error) {
 		a.board.newSaving = false
@@ -405,6 +405,7 @@ func (a *app) submitBoardLinkCommit() {
 	if taskID == "" || repo == "" || ref == "" {
 		return
 	}
+	instance := a.board.boardInstance
 	a.board.linkBusy = true
 	a.board.linkErr = ""
 	go func() {
@@ -413,17 +414,20 @@ func (a *app) submitBoardLinkCommit() {
 		link, err := readBoardCommitSnapshot(ctx, repo, ref, "human")
 		if err != nil {
 			a.post(func() {
+				if a.closed || a.board.boardInstance != instance {
+					return
+				}
 				a.board.linkBusy = false
 				a.board.linkErr = err.Error()
 			})
 			return
 		}
 		a.post(func() {
-			if a.closed {
+			if a.closed || a.board.boardInstance != instance {
 				return
 			}
-			a.changeBoard(func() (boardFile, error) {
-				bf, _, err := boardLinkCommit(taskID, link)
+			a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+				bf, _, err := boardLinkCommit(taskID, link, path)
 				return bf, err
 			}, func(err error) {
 				a.board.linkBusy = false
@@ -477,7 +481,7 @@ func (a *app) boardDeleteTaskModal(c *ui.Context) {
 		}
 		if dangerButton(c, "board-delete-confirm", tr("确认删除")).Clicked() {
 			open = false
-			a.changeBoard(func() (boardFile, error) { return boardDeleteTask(id) }, func(err error) {
+			a.changeBoard(func(path boardWriteTarget) (boardFile, error) { return boardDeleteTask(id, path) }, func(err error) {
 				if err != nil {
 					a.setBanner(err.Error(), "")
 				} else {
@@ -535,8 +539,8 @@ func (a *app) boardDeleteNoteModal(c *ui.Context) {
 		}
 		if dangerButton(c, "board-delete-note-confirm", tr("确认删除")).Clicked() {
 			open = false
-			a.changeBoard(func() (boardFile, error) {
-				bf, _, err := boardDeleteNote(taskID, noteID)
+			a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+				bf, _, err := boardDeleteNote(taskID, noteID, path)
 				return bf, err
 			}, func(err error) {
 				if err != nil {
@@ -561,8 +565,8 @@ func (a *app) linkCommitToBoardTask(tab *repoTab, cm commit, taskID string) {
 		return
 	}
 	link := boardCommitFromRow(tab, cm)
-	a.changeBoard(func() (boardFile, error) {
-		bf, _, err := boardLinkCommit(taskID, link)
+	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+		bf, _, err := boardLinkCommit(taskID, link, path)
 		return bf, err
 	}, func(err error) {
 		if err != nil {
@@ -609,8 +613,8 @@ func (a *app) createBoardTaskWithCommit(tab *repoTab, cm commit) {
 	link := boardCommitFromRow(tab, cm)
 	opts := boardAddTaskOptions{Title: title, Status: boardDoing, Repos: []string{tab.path}, Commit: &link}
 	var created boardTask
-	a.changeBoard(func() (boardFile, error) {
-		bf, task, err := boardAddTaskWithOptions(opts)
+	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+		bf, task, err := boardAddTaskWithOptions(opts, path)
 		created = task
 		return bf, err
 	}, func(err error) {
@@ -712,7 +716,7 @@ func (a *app) startBoardImport() {
 }
 
 func (a *app) executeBoardImport() {
-	if a.board.importBusy {
+	if a.boardReplacing() {
 		return
 	}
 	mode := boardImportMerge
@@ -725,14 +729,22 @@ func (a *app) executeBoardImport() {
 			repoMap[m.OldPath] = m.ChosenPath
 		}
 	}
+	draftErr := a.commitBoardDrafts()
+	path := a.boardWriteTarget()
 	a.board.importBusy = true
 	a.board.importErr = ""
 	srcPath := a.board.importPlan.SourcePath
 	var bf boardFile
 	var res boardImportResult
 	var err error
+	var warnings []string
 	a.runBoardJob(func() {
-		bf, res, err = boardImport(srcPath, boardImportOptions{Mode: mode, RepoMap: repoMap})
+		if draftErr != nil && *draftErr != nil {
+			err = *draftErr
+			return
+		}
+		bf, res, err = boardImport(srcPath, boardImportOptions{Mode: mode, RepoMap: repoMap}, path)
+		warnings = takeBoardWarnings()
 	}, func() {
 		a.board.importBusy = false
 		if err != nil {
@@ -742,6 +754,9 @@ func (a *app) executeBoardImport() {
 		a.resetBoardAfterReplace()
 		a.applyBoardFile(bf, nil)
 		a.board.loaded = true
+		if len(warnings) > 0 {
+			a.setBanner(warnings[0], "")
+		}
 		a.board.showImportModal = false
 		a.pendingToast = fmt.Sprintf("已导入 %d 个任务", res.ImportedTasks)
 	})
@@ -790,13 +805,23 @@ func (a *app) openBoardBackupsModal() {
 }
 
 func (a *app) restoreBoardFromBackup(backupPath string) {
-	if a.board.storageBusy {
+	if a.boardReplacing() {
 		return
 	}
+	draftErr := a.commitBoardDrafts()
+	path := a.boardWriteTarget()
 	a.board.storageBusy = true
 	var bf boardFile
 	var err error
-	a.runBoardJob(func() { bf, err = boardRestoreBackup(backupPath) }, func() {
+	var warnings []string
+	a.runBoardJob(func() {
+		if draftErr != nil && *draftErr != nil {
+			err = *draftErr
+			return
+		}
+		bf, err = boardRestoreBackup(backupPath, path)
+		warnings = takeBoardWarnings()
+	}, func() {
 		a.board.storageBusy = false
 		if err != nil {
 			a.board.backupsErr = err.Error()
@@ -805,6 +830,9 @@ func (a *app) restoreBoardFromBackup(backupPath string) {
 		a.resetBoardAfterReplace()
 		a.applyBoardFile(bf, nil)
 		a.board.loaded = true
+		if len(warnings) > 0 {
+			a.setBanner(warnings[0], "")
+		}
 		a.board.showBackupsModal = false
 		a.pendingToast = fmt.Sprintf("已恢复 %d 个任务", len(bf.Tasks))
 	})
@@ -852,12 +880,12 @@ func (a *app) pickBoardStorageDir() {
 
 func (a *app) beginSwitchBoardDir(targetDir string) {
 	clean := strings.TrimSpace(targetDir)
-	info := a.currentBoardStorageInfo()
 	if clean == "" {
 		return
 	}
 	clean = filepath.Clean(clean)
-	if clean == filepath.Clean(info.ActiveDir) {
+	a.refreshBoardStorageInfo()
+	if !a.board.storageNeedsRepair && clean == filepath.Clean(a.board.storageInfo.ActiveDir) {
 		return
 	}
 	hasBoard, count, err := boardProbeDir(clean)
@@ -872,24 +900,40 @@ func (a *app) beginSwitchBoardDir(targetDir string) {
 		a.board.showSwitchDirModal = true
 		return
 	}
+	if a.board.storageNeedsRepair {
+		a.board.storageErr = fmt.Sprintf(tr("目标目录没有可用的看板数据: %s"), clean)
+		return
+	}
 	a.applySwitchBoardDir(clean, boardSwitchAuto)
 }
 
 func (a *app) applySwitchBoardDir(targetDir string, strategy boardDirSwitchStrategy) {
-	if a.board.storageBusy {
+	if a.boardReplacing() {
 		return
+	}
+	path := a.boardWriteTarget()
+	targetPath := filepath.Join(targetDir, "board.json")
+	repairSameBoard := a.board.storageNeedsRepair && path.Path == targetPath
+	var draftErr *error
+	if !repairSameBoard {
+		draftErr = a.commitBoardDrafts()
 	}
 	a.board.storageBusy = true
 	var bf boardFile
 	var info boardStorageInfo
-	var err error
+	var err, infoErr error
 	a.runBoardJob(func() {
-		bf, err = boardSwitchStorageDir(targetDir, strategy)
-		if err == nil {
-			info, _ = boardLocationInfo()
+		if draftErr != nil && *draftErr != nil {
+			err = *draftErr
+			return
 		}
+		bf, err = boardSwitchStorageDir(targetDir, strategy, path)
+		info, infoErr = boardLocationInfo()
 	}, func() {
 		a.board.storageBusy = false
+		if info.ActiveDir != "" || infoErr != nil {
+			a.applyBoardStorageInfo(info, infoErr)
+		}
 		if err != nil {
 			a.board.switchDirErr = err.Error()
 			a.board.storageErr = err.Error()
@@ -899,12 +943,16 @@ func (a *app) applySwitchBoardDir(targetDir string, strategy boardDirSwitchStrat
 		a.board.showStorageModal = false
 		a.board.storageErr = ""
 		a.board.switchDirErr = ""
-		if info.ActiveDir != "" {
-			a.board.storageInfo, a.board.storageLoaded = info, true
+		keepDraft := repairSameBoard && path.InstanceID == bf.InstanceID
+		if !keepDraft {
+			a.resetBoardAfterReplace()
 		}
-		a.resetBoardAfterReplace()
+		a.board.loadedPath = targetPath
 		a.applyBoardFile(bf, nil)
 		a.board.loaded = true
+		if keepDraft {
+			a.commitBoardDrafts()
+		}
 		a.pendingToast = "已切换看板数据目录"
 	})
 }
@@ -1088,11 +1136,13 @@ func (a *app) boardSwitchDirModal(c *ui.Context) {
 		if ui.Button(c.Key("board-switch-cancel"), tr("取消")).Clicked() {
 			a.board.showSwitchDirModal = false
 		}
-		if dangerButton(c, "board-switch-overwrite", tr("覆盖目标")).Clicked() {
-			a.applySwitchBoardDir(a.board.switchTargetDir, boardSwitchOverwriteTarget)
-		}
-		if ui.Button(c.Key("board-switch-merge"), tr("合并过去")).Clicked() {
-			a.applySwitchBoardDir(a.board.switchTargetDir, boardSwitchMergeTarget)
+		if !a.board.storageNeedsRepair {
+			if dangerButton(c, "board-switch-overwrite", tr("覆盖目标")).Clicked() {
+				a.applySwitchBoardDir(a.board.switchTargetDir, boardSwitchOverwriteTarget)
+			}
+			if ui.Button(c.Key("board-switch-merge"), tr("合并过去")).Clicked() {
+				a.applySwitchBoardDir(a.board.switchTargetDir, boardSwitchMergeTarget)
+			}
 		}
 		if ui.PrimaryButton(c.Key("board-switch-use"), tr("使用目标数据")).Clicked() {
 			a.applySwitchBoardDir(a.board.switchTargetDir, boardSwitchUseTarget)
