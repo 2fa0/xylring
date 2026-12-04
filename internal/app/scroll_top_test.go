@@ -105,9 +105,17 @@ func TestCommitScrollTopButtonKeepsExistingSelection(t *testing.T) {
 	if !ok {
 		t.Fatal("scroll-to-top button should appear after scrolling down")
 	}
+	table, ok := tt.AccessByRole(ui.RoleTable, "")
+	if !ok {
+		t.Fatal("commit table is missing")
+	}
 	header, ok := tt.AccessByRole(ui.RoleColumnHeader, tr("图谱"))
-	if !ok || btnRect.Y+btnRect.H > header.Bounds.Y {
-		t.Fatalf("button should stay above the commit table header: button=%+v header=%+v", btnRect, header.Bounds)
+	if !ok || btnRect.Y < header.Bounds.Y+header.Bounds.H {
+		t.Fatalf("floating button should sit below the commit table header: button=%+v header=%+v", btnRect, header.Bounds)
+	}
+	if btnRect.X < table.Bounds.X || btnRect.X+btnRect.W > table.Bounds.X+table.Bounds.W ||
+		btnRect.Y+btnRect.H > table.Bounds.Y+table.Bounds.H {
+		t.Fatalf("floating button should stay inside the commit table bounds: button=%+v table=%+v", btnRect, table.Bounds)
 	}
 
 	tt.SetFocused(true)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -174,15 +175,18 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 				if tab.query.term != "" {
 					a.searchFilterBanner(c, tab)
 				}
-				ui.Themed(c.Key("commit-selection-theme"), listTheme(c)).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-					table := ui.Table(c.Key(fmt.Sprintf("commits-%d", tab.id)), &tab.list, columns, tab.rows(), func(row, col int) {
-						a.commitCell(c, tab, row, columns[col].ID, subjectColW, hasProvCol, rowHovered)
-					}).Grow(1).MinHeight(0).Padding(0, 12)
-					_, y, over := table.PointerPosition()
-					pointerY, pointerOver = table.Bounds().Y+y, over
-					if table.Submitted() && tab.selected >= 0 {
-						a.openCommitDiff(tab, tab.selected)
-					}
+				ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+					ui.Themed(c.Key("commit-selection-theme"), listTheme(c)).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+						table := ui.Table(c.Key(fmt.Sprintf("commits-%d", tab.id)), &tab.list, columns, tab.rows(), func(row, col int) {
+							a.commitCell(c, tab, row, columns[col].ID, subjectColW, hasProvCol, rowHovered)
+						}).Grow(1).MinHeight(0).Padding(0, 12)
+						_, y, over := table.PointerPosition()
+						pointerY, pointerOver = table.Bounds().Y+y, over
+						if table.Submitted() && tab.selected >= 0 {
+							a.openCommitDiff(tab, tab.selected)
+						}
+					})
+					a.commitScrollTopButton(c, tab)
 				})
 				a.commitTableFooter(c, tab)
 			})
@@ -279,23 +283,58 @@ func (a *app) commitScrollTopButton(c *ui.Context, tab *repoTab) {
 		return
 	}
 	t := c.Theme()
+	trFade := fadeEnter()
+	trFade.Colors = true
+	trFade.Shadows = true
 	b := ui.ButtonBase(c.Key(fmt.Sprintf("commit-scroll-top-%d", tab.id))).
 		Label(tr("回到顶部")).Tooltip(tr("回到顶部")).
-		Size(26, 26).Radius(13).Center().Shrink(0).
-		Cursor(ui.CursorPointer).Transition(fadeEnter())
+		Absolute().Right(18).Bottom(14).ZIndex(5).
+		Size(30, 30).Radius(15).Center().Shrink(0).
+		Cursor(ui.CursorPointer).Transition(trFade)
+	if t.Dark {
+		b.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.34)).
+			InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.08))
+	} else {
+		b.Shadow(0, 2, 8, 0, ui.RGBA(15, 23, 42, 0.12)).
+			InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.85))
+	}
 	fg := t.TextMuted
 	switch {
 	case b.Pressed():
-		b.Background(t.SurfacePressed).Border(1, t.Border.Alpha(0.8))
+		b.Background(t.SurfacePressed).Border(1, t.Border)
 		fg = t.Text
 	case b.Hovered():
-		b.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.4))
+		b.Background(t.SurfaceHover).Border(1, t.Accent.Alpha(0.55))
 		fg = t.Accent
 	default:
-		b.Background(t.Surface).Border(1, t.Border.Alpha(0.65))
+		bg := t.Background
+		if t.Dark {
+			bg = t.Surface
+		}
+		b.Background(bg).Border(1, t.Border)
 	}
 	b.Children(func() {
-		ui.Icon(c, iconScrollTop).Size(14, 14).TextColor(fg)
+		ui.Icon(c, iconScrollTop).Size(15, 15).TextColor(fg)
+	})
+	// 悬浮胶囊是表格的兄弟节点，接管落在其上的滚轮输入以保持列表可滚。
+	b.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll || ev.DY == 0 || tab.rows() == 0 {
+			return false
+		}
+		cur, _ := tab.list.Visible()
+		step := int(math.Round(float64(ev.DY) / 28))
+		if step == 0 {
+			if ev.DY > 0 {
+				step = 1
+			} else {
+				step = -1
+			}
+		}
+		target := max(0, min(tab.rows()-1, cur+step))
+		if target != cur {
+			tab.list.ScrollTo(target, ui.Start)
+		}
+		return true
 	})
 	b.OnClick(func() {
 		tab.list.ScrollTo(0, ui.Start)

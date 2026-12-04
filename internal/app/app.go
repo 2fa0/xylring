@@ -754,7 +754,6 @@ func (a *app) chrome(c *ui.Context) {
 			} else {
 				ui.Box(c).Grow(1).MinWidth(8)
 			}
-			a.commitScrollTopButton(c, tab)
 			container := isDockerRepoPath(tab.path)
 			remoteBusy := tab.remoteBusy()
 			remoteDisabled := container || tab.unavailable || tab.loading || a.write.busy || tab.commitBusy || remoteBusy
