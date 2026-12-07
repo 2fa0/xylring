@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -94,6 +95,47 @@ func TestAppearancePersistsAcrossLaunches(t *testing.T) {
 		}
 		if got := newApp().themeMode; got != want {
 			t.Fatalf("restored mode=%q want=%q", got, want)
+		}
+	}
+}
+
+func TestAppearanceSyncsNativeThemeSource(t *testing.T) {
+	var got []mygo.ThemeSource
+	prev := setNativeThemeSource
+	setNativeThemeSource = func(source mygo.ThemeSource) {
+		got = append(got, source)
+	}
+	defer func() { setNativeThemeSource = prev }()
+
+	a := &app{themeMode: "light"}
+	a.syncNativeTheme()
+	if len(got) != 1 || got[0] != mygo.ThemeLight {
+		t.Fatalf("startup sync got=%v want=[%q]", got, mygo.ThemeLight)
+	}
+
+	// Headless tests without a live window should not mutate global native theme state.
+	got = nil
+	a.setThemeMode("dark")
+	if a.themeMode != "dark" || len(got) != 0 {
+		t.Fatalf("headless setThemeMode: mode=%q calls=%v", a.themeMode, got)
+	}
+
+	// With a window attached, switching appearance updates the native theme source so
+	// Windows titlebar controls and native menus stay in sync with the UI theme.
+	a.win = &mygo.Window{}
+	for _, tc := range []struct {
+		mode string
+		want mygo.ThemeSource
+	}{
+		{"light", mygo.ThemeLight},
+		{"dark", mygo.ThemeDark},
+		{"", mygo.ThemeSystem},
+		{"unknown", mygo.ThemeSystem},
+	} {
+		got = nil
+		a.setThemeMode(tc.mode)
+		if len(got) != 1 || got[0] != tc.want {
+			t.Fatalf("mode=%q: got=%v want=[%q]", tc.mode, got, tc.want)
 		}
 	}
 }

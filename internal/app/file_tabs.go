@@ -670,6 +670,7 @@ func (a *app) fullFileTabPane(c *ui.Context, t *repoTab, tab *fileDiffTab) {
 			})
 			return
 		}
+		tab.fullContent.Font.Family = a.effectiveMonoFont()
 		tab.fullContent.Label = tab.file.path + " (" + tr(tab.fullRev) + ")"
 		tab.fullContent.RenderFindBar = renderFindBar
 		editor.View(c.Key(fmt.Sprintf("full-editor-%d", tab.id)), &tab.fullContent).Grow(1).MinHeight(0)

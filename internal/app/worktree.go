@@ -751,7 +751,7 @@ func (a *app) discardModal(c *ui.Context) {
 	theme := c.Theme()
 	f := a.discard.file
 	appModal(c.Key("discard-confirm-modal"), &a.showDiscard, tr("确定丢弃文件修改？"), 420, false, func() {
-		ui.Text(c, f.path).FontSize(12).Font("monospace").TextColor(theme.TextMuted)
+		ui.Text(c, f.path).FontSize(12).Font(currentMonoFont()).TextColor(theme.TextMuted)
 		if f.extra == "未跟踪" {
 			ui.Text(c, tr("此文件为未跟踪文件，丢弃将永久删除该文件，无法恢复。")).FontSize(12).TextColor(theme.Danger)
 		} else {
@@ -807,7 +807,7 @@ func (a *app) worktreeStageCheckbox(c *ui.Context, t *repoTab, f fileChange, key
 			Size(14, 14).Radius(3).
 			Background(theme.Danger.Alpha(0.15)).Border(1, theme.Danger.Alpha(0.5)).
 			Shrink(0).Center().Tooltip(tr("存在合并冲突")).Children(func() {
-			ui.Text(c, "!").Font("monospace").FontSize(10).Bold().TextColor(theme.Danger)
+			ui.Text(c, "!").Font(currentMonoFont()).FontSize(10).Bold().TextColor(theme.Danger)
 		})
 		return
 	}

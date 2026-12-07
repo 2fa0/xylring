@@ -236,7 +236,7 @@ func (a *app) noteInputBar(c *ui.Context, t *repoTab) {
 		Background(theme.Surface).BorderWidth(1, 0, 0, 0).BorderColor(theme.Border).Transition(fadeEnter()).
 		OnShortcut(commandModifier(), ui.KeyEnter, save).OnShortcut(0, ui.KeyEscape, cancel)
 	bar.Children(func() {
-		ui.Text(c, fmt.Sprintf("L%d", n.Line)).Font("monospace").FontSize(11).TextColor(theme.TextMuted).Shrink(0)
+		ui.Text(c, fmt.Sprintf("L%d", n.Line)).Font(currentMonoFont()).FontSize(11).TextColor(theme.TextMuted).Shrink(0)
 		input = ui.TextInput(c.Key("diff-note-input"), &n.Text).Label(tr("笔记")).Placeholder(tr("写一条笔记")).Grow(1).MinWidth(80).AutoFocus()
 		if ui.PrimaryButton(c.Key("diff-note-save"), tr("保存")).Shrink(0).Disabled(strings.TrimSpace(n.Text) == "").Clicked() || input.Submitted() {
 			save()
@@ -264,7 +264,7 @@ func (a *app) commitSummaryCard(c *ui.Context, t *repoTab) {
 			ui.Text(c, "·").FontSize(12).TextColor(theme.TextMuted)
 			ui.Text(c, item.whenText()).FontSize(12).FontFeatures("tnum").TextColor(theme.TextMuted).SingleLine()
 			ui.Text(c, "·").FontSize(12).TextColor(theme.TextMuted)
-			ui.Text(c, shortHash(item.hash)).Font("monospace").FontSize(12).FontFeatures("tnum").TextColor(theme.TextMuted).SingleLine()
+			ui.Text(c, shortHash(item.hash)).Font(currentMonoFont()).FontSize(12).FontFeatures("tnum").TextColor(theme.TextMuted).SingleLine()
 			copyIconButton(c, "copy-commit-hash", "复制哈希", hashHex(item.hash))
 			label := "完整信息"
 			if t.detailsOpen {
@@ -302,7 +302,7 @@ func (a *app) commitSummaryCard(c *ui.Context, t *repoTab) {
 					tBtn.Background(bg).Border(1, border)
 					tBtn.Children(func() {
 						ui.Icon(c, iconKanban).Size(11, 11).TextColor(stCol).Shrink(0)
-						ui.Text(c, taskCopy.ID).Font("monospace").FontSize(11).FontWeight(600).TextColor(stCol).SingleLine()
+						ui.Text(c, taskCopy.ID).Font(currentMonoFont()).FontSize(11).FontWeight(600).TextColor(stCol).SingleLine()
 					})
 					if tBtn.Clicked() {
 						a.openBoard()
@@ -379,7 +379,7 @@ func (a *app) mergeParentBar(c *ui.Context, t *repoTab) {
 						fg = theme.Text
 						weight = 600
 					}
-					ui.Text(c, label).Font("monospace").FontSize(11.5).FontFeatures("tnum").FontWeight(weight).TextColor(fg).SingleLine().ZIndex(1)
+					ui.Text(c, label).Font(currentMonoFont()).FontSize(11.5).FontFeatures("tnum").FontWeight(weight).TextColor(fg).SingleLine().ZIndex(1)
 				})
 			}
 		})
@@ -387,7 +387,7 @@ func (a *app) mergeParentBar(c *ui.Context, t *repoTab) {
 			a.switchInspectParent(t, item, selected)
 		}
 		ui.Text(c, "→").FontSize(11.5).TextColor(theme.TextMuted).Shrink(0)
-		ui.Text(c, shortHash(item.hash)).Font("monospace").FontSize(11.5).FontFeatures("tnum").TextColor(theme.TextMuted).SingleLine().Shrink(0)
+		ui.Text(c, shortHash(item.hash)).Font(currentMonoFont()).FontSize(11.5).FontFeatures("tnum").TextColor(theme.TextMuted).SingleLine().Shrink(0)
 	})
 }
 
@@ -567,6 +567,7 @@ func (a *app) currentDiffLayout() editor.DiffLayout {
 func (a *app) prepareDiffState(d *editor.DiffState) {
 	d.Wrap = a.diffWrap
 	d.Layout = a.currentDiffLayout()
+	d.Font.Family = a.effectiveMonoFont()
 	d.Bindings = append(editor.DefaultBindings(),
 		editor.Binding{Key: ui.KeyJ, Command: editor.NextHunk},
 		editor.Binding{Key: ui.KeyK, Command: editor.PreviousHunk},
@@ -790,9 +791,9 @@ func (a *app) comparisonBanner(c *ui.Context, tab *repoTab) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
 			ui.Text(c, tr("对比模式")).Bold().FontSize(12).TextColor(t.Accent).Shrink(0)
 			ui.Text(c, "·").TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, fromText).Font("monospace").FontSize(12).Bold().TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, fromText).Font(currentMonoFont()).FontSize(12).Bold().TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
 			ui.Text(c, "⇄").FontSize(13).Bold().TextColor(t.Accent).Shrink(0)
-			ui.Text(c, toText).Font("monospace").FontSize(12).Bold().TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, toText).Font(currentMonoFont()).FontSize(12).Bold().TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
 			if cmp.threeDot {
 				ui.Text(c, tr("(三点)")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
 			}
@@ -826,9 +827,9 @@ func (a *app) fileListTitle(c *ui.Context, t *repoTab) {
 		if t.comparison.threeDot {
 			sep = "..."
 		}
-		ui.Text(c, from).Font("monospace").SingleLine().Shrink(0)
+		ui.Text(c, from).Font(currentMonoFont()).SingleLine().Shrink(0)
 		ui.Text(c, sep).TextColor(theme.TextMuted).Shrink(0)
-		ui.Text(c, to).Font("monospace").SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, to).Font(currentMonoFont()).SingleLine().Grow(1).MinWidth(0)
 	default:
 		text := tr("提交")
 		idx := t.indexOf(t.inspecting)

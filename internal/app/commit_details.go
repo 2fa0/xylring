@@ -162,7 +162,7 @@ func (a *app) commitDetailsInline(c *ui.Context, t *repoTab) {
 				}
 				ui.TextArea(c.Key(fmt.Sprintf("commit-info-%d", t.id)), &t.details.viewText).
 					Label(tr("完整提交信息")).
-					Font("monospace").FontSize(12).LineHeight(1.42).
+					Font(currentMonoFont()).FontSize(12).LineHeight(1.42).
 					ReadOnly(true).FillWidth().Height(panelH).MinHeight(0)
 			})
 		}

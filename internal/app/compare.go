@@ -1088,14 +1088,14 @@ func statusTip(f fileChange) string {
 func fileStatusMark(c *ui.Context, f fileChange) {
 	theme := c.Theme()
 	if f.extra == "未跟踪" {
-		ui.Text(c, "U").Font("monospace").FontSize(12).FontWeight(600).TextColor(theme.Success).TextAlign(ui.End).MinWidth(16).Shrink(0).Tooltip(tr(statusTip(f)))
+		ui.Text(c, "U").Font(currentMonoFont()).FontSize(12).FontWeight(600).TextColor(theme.Success).TextAlign(ui.End).MinWidth(16).Shrink(0).Tooltip(tr(statusTip(f)))
 		return
 	}
 	mark := statusLetter(f.status)
 	if mark == "" || mark == "?" {
 		return
 	}
-	ui.Text(c, mark).Font("monospace").FontSize(12).FontWeight(600).TextColor(statusColor(theme, f.status)).TextAlign(ui.End).MinWidth(16).Shrink(0).Tooltip(tr(statusTip(f)))
+	ui.Text(c, mark).Font(currentMonoFont()).FontSize(12).FontWeight(600).TextColor(statusColor(theme, f.status)).TextAlign(ui.End).MinWidth(16).Shrink(0).Tooltip(tr(statusTip(f)))
 }
 
 func takeScrollMove(s *ui.ScrollState, last *float32) bool {
@@ -1140,9 +1140,9 @@ func fileLineStats(c *ui.Context, f fileChange) {
 	muted := theme.TextMuted
 	ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Tooltip(fmt.Sprintf(tr("新增 %d 行，删除 %d 行"), f.added, f.deleted)).Children(func() {
 		ui.Text(c, "(").FontSize(12).TextColor(muted).Shrink(0)
-		ui.Text(c, fmt.Sprintf("+%d", f.added)).Font("monospace").FontSize(12).TextColor(theme.Success).Shrink(0)
+		ui.Text(c, fmt.Sprintf("+%d", f.added)).Font(currentMonoFont()).FontSize(12).TextColor(theme.Success).Shrink(0)
 		ui.Text(c, "|").FontSize(12).TextColor(muted).Shrink(0)
-		ui.Text(c, fmt.Sprintf("-%d", f.deleted)).Font("monospace").FontSize(12).TextColor(theme.Danger).Shrink(0)
+		ui.Text(c, fmt.Sprintf("-%d", f.deleted)).Font(currentMonoFont()).FontSize(12).TextColor(theme.Danger).Shrink(0)
 		ui.Text(c, ")").FontSize(12).TextColor(muted).Shrink(0)
 	})
 }
@@ -1551,6 +1551,9 @@ func (a *app) fileDiffContent(c *ui.Context, diff *editor.DiffState, simple *sim
 			ui.Text(c, trMessage(note)).TextColor(theme.TextMuted)
 		})
 	case simple != nil:
+		mono := a.effectiveMonoFont()
+		simple.old.Font.Family = mono
+		simple.new.Font.Family = mono
 		simple.old.Label = tr("原版本")
 		simple.new.Label = tr("新版本")
 		simple.old.RenderFindBar = renderFindBar

@@ -105,7 +105,7 @@ func (a *app) gitLogList(c *ui.Context, entries []gitCall) {
 		}
 		row.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-				ui.Text(c, call.Command).Font("monospace").FontSize(12).TextColor(color).
+				ui.Text(c, call.Command).Font(currentMonoFont()).FontSize(12).TextColor(color).
 					SingleLine().MinWidth(0).Tooltip(call.Command)
 				if open {
 					a.gitLogDetails(c, call)
@@ -170,6 +170,6 @@ func (a *app) gitLogOutput(c *ui.Context, call gitCall, part, title string, out 
 		}
 	})
 	ui.Scroll(c.Key(key)).MaxHeight(160).FillWidth().Padding(6, 8).Radius(t.Radius).Background(t.Background).Children(func() {
-		ui.Text(c, text).Font("monospace").FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, text).Font(currentMonoFont()).FontSize(11).TextColor(t.TextMuted)
 	})
 }

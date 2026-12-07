@@ -235,10 +235,10 @@ func (a *app) operationModal(c *ui.Context) {
 			ui.Text(c, tr(operationDisplayName(d.state))+tr(" 进行中")).TextColor(c.Theme().Warning)
 		}
 		if d.target != "" {
-			ui.Text(c, d.target).Font("monospace").FontSize(11).TextColor(c.Theme().TextMuted).SingleLine()
+			ui.Text(c, d.target).Font(currentMonoFont()).FontSize(11).TextColor(c.Theme().TextMuted).SingleLine()
 		}
 		if d.path != "" && d.action != "克隆仓库" && d.action != "初始化仓库" {
-			ui.Text(c, d.path).Font("monospace").FontSize(11).TextColor(c.Theme().TextMuted).SingleLine().Tooltip(d.path)
+			ui.Text(c, d.path).Font(currentMonoFont()).FontSize(11).TextColor(c.Theme().TextMuted).SingleLine().Tooltip(d.path)
 		}
 		switch {
 		case d.hub == "Stash" || d.action == "Stash":
@@ -336,7 +336,7 @@ func (a *app) operationModal(c *ui.Context) {
 			if d.action == "设置身份" {
 				height = 120
 			}
-			ui.TextArea(c.Key("op-output"), &d.output).Font("monospace").FontSize(12).ReadOnly(true).Height(height).FillWidth()
+			ui.TextArea(c.Key("op-output"), &d.output).Font(currentMonoFont()).FontSize(12).ReadOnly(true).Height(height).FillWidth()
 		}
 		if d.err != "" {
 			ui.Text(c, trMessage(d.err)).TextColor(c.Theme().Danger)

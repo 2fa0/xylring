@@ -60,6 +60,8 @@ type app struct {
 	repoAutoFetch   map[string]string
 	themeMode       string
 	language        string
+	uiFont          string
+	monoFont        string
 	win             *mygo.Window
 	menu            *mygo.Menu
 	dispatch        func(func())
@@ -168,12 +170,40 @@ type pushDialog struct {
 	upstream string
 }
 
+func normalizeThemeMode(mode string) string {
+	if mode != "light" && mode != "dark" {
+		return ""
+	}
+	return mode
+}
+
+func themeSourceForMode(mode string) mygo.ThemeSource {
+	switch normalizeThemeMode(mode) {
+	case "light":
+		return mygo.ThemeLight
+	case "dark":
+		return mygo.ThemeDark
+	default:
+		return mygo.ThemeSystem
+	}
+}
+
+var setNativeThemeSource = mygo.Theme.SetSource
+
+func (a *app) syncNativeTheme() {
+	setNativeThemeSource(themeSourceForMode(a.themeMode))
+}
+
+func (a *app) setThemeMode(mode string) {
+	a.themeMode = normalizeThemeMode(mode)
+	if a.win != nil {
+		a.syncNativeTheme()
+	}
+}
+
 func newApp() *app {
 	session := loadSession()
-	mode := session.ThemeMode
-	if mode != "light" && mode != "dark" {
-		mode = ""
-	}
+	mode := normalizeThemeMode(session.ThemeMode)
 	a := &app{
 		themeMode:      mode,
 		recent:         loadRecent(),
@@ -194,6 +224,8 @@ func newApp() *app {
 		}
 		a.gitExecutable = strings.TrimSpace(p.GitExecutable)
 		a.externalEditor = strings.TrimSpace(p.ExternalEditor)
+		a.uiFont = normalizeFontName(p.UIFont)
+		a.monoFont = normalizeFontName(p.MonoFont)
 		if a.fileView != 1 {
 			a.fileView = 0
 		}
@@ -216,6 +248,7 @@ func newApp() *app {
 			delete(a.repoColors, path)
 		}
 	}
+	a.syncMonoFont()
 	a.initDockerWrites()
 	return a
 }
@@ -227,6 +260,12 @@ func (a *app) view(c *ui.Context) {
 		c.SetTheme(ui.LightTheme())
 	case "dark":
 		c.SetTheme(ui.DarkTheme())
+	}
+	a.syncMonoFont()
+	if font := a.effectiveUIFont(); font != "" {
+		theme := *c.Theme()
+		theme.Font = font
+		c.SetTheme(&theme)
 	}
 	defer a.queueSession()
 	if !a.settings.open {
@@ -840,7 +879,7 @@ func (a *app) globalAlertBanner(c *ui.Context, tab *repoTab) {
 		ui.Column(c.Key("global-alert-text")).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, trMessage(a.banner)).FontSize(13).TextColor(t.Danger).MinWidth(0)
 			if location != "" {
-				ui.Text(c, location).FontSize(11.5).Font("monospace").TextColor(t.Danger.Alpha(0.75)).SingleLine().MinWidth(0).Tooltip(repoLocationTooltip(a.bannerPath))
+				ui.Text(c, location).FontSize(11.5).Font(currentMonoFont()).TextColor(t.Danger.Alpha(0.75)).SingleLine().MinWidth(0).Tooltip(repoLocationTooltip(a.bannerPath))
 			}
 		})
 		a.gitLogBannerButton(c)
@@ -973,6 +1012,7 @@ func Run(assets Assets) {
 
 	mygo.App.WhenReady(func() {
 		a.configureLanguages()
+		a.syncNativeTheme()
 		a.installMenu()
 		a.watchUpdates()
 		a.win = mygo.NewWindow(mygo.WindowOptions{

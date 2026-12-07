@@ -782,7 +782,7 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 				if copied {
 					ui.Icon(c, iconCheck).Size(11, 11).TextColor(t.Success).Shrink(0)
 				}
-				ui.Text(c, shortHash(item.hash)).Font("monospace").FontFeatures("tnum").SingleLine().TextColor(hashFg)
+				ui.Text(c, shortHash(item.hash)).Font(currentMonoFont()).FontFeatures("tnum").SingleLine().TextColor(hashFg)
 			})
 		}
 	})

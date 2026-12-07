@@ -1009,7 +1009,7 @@ func (a *app) boardShelfRow(c *ui.Context, task boardTask, isDone bool) {
 		if a.board.repoFilter == "" && len(repos) > 0 {
 			boardRepoDot(c, repos[0], 6)
 		}
-		ui.Text(c, task.ID).Font("monospace").FontSize(11.5).TextColor(t.TextMuted.Alpha(0.85)).SingleLine().Shrink(0)
+		ui.Text(c, task.ID).Font(currentMonoFont()).FontSize(11.5).TextColor(t.TextMuted.Alpha(0.85)).SingleLine().Shrink(0)
 		titleCol := t.TextMuted
 		if !isDone {
 			titleCol = t.Text.Alpha(0.88)
@@ -1340,7 +1340,7 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 						}
 						ui.Text(c, repoText).FontSize(11.5).FontWeight(500).TextColor(mutedText).SingleLine().MinWidth(0)
 					}
-					ui.Text(c, task.ID).Font("monospace").FontSize(11.5).TextColor(mutedText.Alpha(0.85)).SingleLine().Shrink(0)
+					ui.Text(c, task.ID).Font(currentMonoFont()).FontSize(11.5).TextColor(mutedText.Alpha(0.85)).SingleLine().Shrink(0)
 					if hero {
 						if chosen, branch := a.boardCardBranch(repos); branch != "" {
 							label := branch
@@ -1593,7 +1593,7 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 						}
 						cBtn.Children(func() {
 							ui.Icon(c, iconGitCommit).Size(12, 12).TextColor(mutedText).Shrink(0)
-							ui.Text(c, short).Font("monospace").FontSize(11).TextColor(mutedText).SingleLine().Shrink(0)
+							ui.Text(c, short).Font(currentMonoFont()).FontSize(11).TextColor(mutedText).SingleLine().Shrink(0)
 							if link.Subject != "" {
 								ui.Text(c, link.Subject).FontSize(11.5).TextColor(primaryText.Alpha(0.9)).SingleLine().Grow(1).MinWidth(0)
 							} else {

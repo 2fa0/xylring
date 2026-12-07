@@ -1558,7 +1558,7 @@ func (a *app) worktreeRemoveModal(c *ui.Context) {
 
 	appModal(c.Key("worktree-remove-modal"), &a.showWorktreeRemove, title, 440, d.busy, func() {
 		ui.Text(c, worktreeRowLabel(wt)).FontSize(13).Bold().TextColor(theme.Text)
-		ui.Text(c, wt.path).FontSize(12).Font("monospace").TextColor(theme.TextMuted)
+		ui.Text(c, wt.path).FontSize(12).Font(currentMonoFont()).TextColor(theme.TextMuted)
 		if d.check.checking {
 			ui.Text(c, tr("正在检查工作树状态…")).FontSize(12).TextColor(theme.TextMuted)
 		} else if wt.locked != "" {

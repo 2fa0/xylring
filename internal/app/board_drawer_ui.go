@@ -47,7 +47,7 @@ func (a *app) boardDetailDrawer(c *ui.Context) {
 			LinearGradient(ui.LinearGradient{From: bandCol.Alpha(0.09), To: ui.Transparent, Angle: 180, Oklab: true}).
 			BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(0.65)).Shrink(0).Children(func() {
 			ui.Row(c.Key("board-drawer-id")).Padding(3, 8).Radius(5).Background(t.Surface).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, task.ID).Font("monospace").FontSize(14).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, task.ID).Font(currentMonoFont()).FontSize(14).FontWeight(600).TextColor(t.TextMuted).SingleLine()
 			})
 			copyIconButton(c, "board-drawer-copy-id", tr("复制任务编号"), task.ID)
 			if task.Archived {
@@ -610,7 +610,7 @@ func (a *app) boardCommitChipRow(c *ui.Context, task boardTask, link boardCommit
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					boardRepoDot(c, link.Repo, 7)
 					ui.Text(c, repoTitle(link.Repo)).FontSize(14).FontWeight(600).TextColor(t.Text).SingleLine().Shrink(0)
-					ui.Text(c, short).Font("monospace").FontSize(13.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
+					ui.Text(c, short).Font(currentMonoFont()).FontSize(13.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
 					ui.Box(c).Grow(1)
 					if link.Agent != "" {
 						boardAgentTag(c, "board-commit-agent-"+link.Repo+"-"+link.Hash, link.Agent)

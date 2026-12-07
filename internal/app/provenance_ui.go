@@ -325,7 +325,7 @@ func renderRuleDiff(c *ui.Context, diff string, th *ui.Theme) {
 		}
 		spans = append(spans, ui.Span{Text: line, Color: color})
 	}
-	ui.RichText(c, spans...).Font("monospace").FontSize(11).LineHeight(1.45)
+	ui.RichText(c, spans...).Font(currentMonoFont()).FontSize(11).LineHeight(1.45)
 }
 
 func findRuleStatus(statuses []ruleFileStatus, target string) ruleFileStatus {
@@ -447,7 +447,7 @@ func (a *app) ringModal(c *ui.Context) {
 				}
 				row.Children(func() {
 					ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, target).Font("monospace").FontSize(12).FontWeight(500).TextColor(th.Text).SingleLine().MinWidth(0).Tooltip(target)
+						ui.Text(c, target).Font(currentMonoFont()).FontSize(12).FontWeight(500).TextColor(th.Text).SingleLine().MinWidth(0).Tooltip(target)
 						switch {
 						case st.HasRule && !st.Outdated:
 							chipSoft(c, "rule-status-"+target, tr("已写入"), th.Success, false)

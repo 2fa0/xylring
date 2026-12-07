@@ -206,7 +206,7 @@ func (a *app) pushModal(c *ui.Context) {
 	}
 	appModal(c.Key("push-confirm-modal"), &a.showPush, tr("推送当前分支？"), 420, false, func() {
 		ui.Text(c, displayBranch(a.push.branch)+" → "+a.push.upstream).
-			FontSize(12).Font("monospace").TextColor(c.Theme().TextMuted)
+			FontSize(12).Font(currentMonoFont()).TextColor(c.Theme().TextMuted)
 	}, func() {
 		if ui.Button(c.Key("push-cancel"), tr("取消")).Clicked() {
 			a.showPush = false

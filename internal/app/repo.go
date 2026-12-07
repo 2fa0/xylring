@@ -511,7 +511,7 @@ func (a *app) folderImportModal(c *ui.Context) {
 	switch d.kind {
 	case folderImportInit:
 		appModal(c.Key("folder-import-init-modal"), &d.open, tr("当前目录不是 Git 仓库"), 460, d.busy, func() {
-			ui.Text(c, d.dir).FontSize(12).Font("monospace").TextColor(theme.TextMuted)
+			ui.Text(c, d.dir).FontSize(12).Font(currentMonoFont()).TextColor(theme.TextMuted)
 			if d.err != "" {
 				ui.Text(c, trMessage(d.err)).FontSize(12).TextColor(theme.Danger)
 			}

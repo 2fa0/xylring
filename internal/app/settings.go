@@ -23,6 +23,8 @@ type appPreferences struct {
 	AutoFetch        string `json:"auto_fetch,omitempty"`
 	GitExecutable    string `json:"git_executable,omitempty"`
 	ExternalEditor   string `json:"external_editor,omitempty"`
+	UIFont           string `json:"ui_font,omitempty"`
+	MonoFont         string `json:"mono_font,omitempty"`
 }
 
 const (
@@ -47,7 +49,7 @@ type settingsState struct {
 var autoFetchOptions = []configOption{{"off", "关闭"}, {"2", "每 2 分钟"}, {"5", "每 5 分钟"}, {"10", "每 10 分钟"}, {"15", "每 15 分钟"}}
 
 func (a *app) preferences() appPreferences {
-	return appPreferences{RestoreDisabled: a.restoreDisabled, FileView: a.fileView, DiffLayout: a.diffLayout, RefsInline: a.refsInline, IgnoreWhitespace: a.diffIgnoreWhitespace, Wrap: a.diffWrap, AutoFetch: a.autoFetch, Language: a.language, GitExecutable: a.gitExecutable, ExternalEditor: a.externalEditor}
+	return appPreferences{RestoreDisabled: a.restoreDisabled, FileView: a.fileView, DiffLayout: a.diffLayout, RefsInline: a.refsInline, IgnoreWhitespace: a.diffIgnoreWhitespace, Wrap: a.diffWrap, AutoFetch: a.autoFetch, Language: a.language, GitExecutable: a.gitExecutable, ExternalEditor: a.externalEditor, UIFont: a.uiFont, MonoFont: a.monoFont}
 }
 func (a *app) autoFetchDelay(path string) time.Duration {
 	value := a.autoFetch
@@ -390,7 +392,7 @@ func (a *app) settingsModal(c *ui.Context) {
 }
 
 func (a *app) generalSettings(c *ui.Context) {
-	settingsSection(c, "settings-appearance", "界面",
+	appearanceRows := []func(){
 		func() {
 			settingsChoiceRow(c, "settings-language", "界面语言", "", a.language,
 				[]configOption{{"", "跟随系统"}, {"zh-Hans", "简体中文"}, {"en", "English"}}, a.setLanguage)
@@ -398,9 +400,20 @@ func (a *app) generalSettings(c *ui.Context) {
 		func() {
 			settingsChoiceRow(c, "settings-theme", "外观", "", a.themeMode,
 				[]configOption{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}},
-				func(v string) { a.themeMode = v })
+				a.setThemeMode)
 		},
-	)
+	}
+	if fontSettingsEnabled() {
+		appearanceRows = append(appearanceRows,
+			func() {
+				settingsFontRow(c, "settings-ui-font", "界面字体", a.uiFont, false, a.setUIFont)
+			},
+			func() {
+				settingsFontRow(c, "settings-mono-font", "等宽字体", a.monoFont, true, a.setMonoFont)
+			},
+		)
+	}
+	settingsSection(c, "settings-appearance", "界面", appearanceRows...)
 	startupRows := []func(){
 		func() {
 			restore := !a.restoreDisabled

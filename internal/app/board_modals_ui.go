@@ -365,7 +365,7 @@ func (a *app) linkCommitRecentPicker(c *ui.Context) {
 							hashFg = t.Accent
 						}
 						ui.Row(c).Padding(1, 6).Radius(4).Background(hashBg).Shrink(0).Children(func() {
-							ht := ui.Text(c, short).Font("monospace").FontSize(11.5).TextColor(hashFg).SingleLine()
+							ht := ui.Text(c, short).Font(currentMonoFont()).FontSize(11.5).TextColor(hashFg).SingleLine()
 							if selected {
 								ht.FontWeight(600)
 							}
@@ -446,7 +446,7 @@ func (a *app) boardSnippetModal(c *ui.Context) {
 	snippet := boardRuleSnippet()
 	appModal(c.Key("board-snippet-modal"), &a.board.showSnippet, tr("Agent 看板协作规则"), 560, false, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.TextArea(c.Key("board-snippet-text"), &snippet).Font("monospace").FontSize(12).ReadOnly(true).Height(210).FillWidth()
+			ui.TextArea(c.Key("board-snippet-text"), &snippet).Font(currentMonoFont()).FontSize(12).ReadOnly(true).Height(210).FillWidth()
 		})
 	}, func() {
 		copyTextButton(c, "board-snippet-copy", "复制规则", snippet)
