@@ -872,6 +872,7 @@
   "确定丢弃文件修改？": "Discard file changes?",
   "确定删除本地分支 ": "Delete local branch ",
   "确定删除本地标签 ": "Delete local tag ",
+  "确认关闭主窗口？": "Close the main window?",
   "确认写入": "Apply",
   "确认删除": "Delete",
   "确认删除、弹出或覆盖类操作": "Confirm deletion, pop, or overwrite",

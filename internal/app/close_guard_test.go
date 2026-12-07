@@ -107,12 +107,56 @@ func TestCloseGuardLetsIdleWindowsClose(t *testing.T) {
 	a := &app{fetch: fetchDialog{busy: true}}
 
 	e := &mygo.CloseEvent{}
-	a.closeGuardHook(e)
+	a.closeGuardHookForOS(e, "darwin")
 	if e.DefaultPrevented() {
-		t.Fatal("a fetch alone must not hold the window")
+		t.Fatal("a fetch alone must not hold the window on non-Windows")
 	}
 	if a.quitGuard.open {
-		t.Fatal("nothing to confirm without a write")
+		t.Fatal("nothing to confirm without a write on non-Windows")
+	}
+
+	winEvent := &mygo.CloseEvent{}
+	a.closeGuardHookForOS(winEvent, "windows")
+	if !winEvent.DefaultPrevented() {
+		t.Fatal("closing the main window on Windows must ask for confirmation")
+	}
+	if !a.quitGuard.open || !a.quitGuard.idle {
+		t.Fatalf("expected idle close guard to open on Windows, got %+v", a.quitGuard)
+	}
+
+	a.quitGuard.allow = true
+	confirmed := &mygo.CloseEvent{}
+	a.closeGuardHookForOS(confirmed, "windows")
+	if confirmed.DefaultPrevented() {
+		t.Fatal("a confirmed quit on Windows must not be blocked again")
+	}
+}
+
+func TestCloseGuardDialogConfirmIdleClose(t *testing.T) {
+	a := &app{quitGuard: closeGuardState{open: true, idle: true}}
+
+	tt := ui.NewTester(a.closeGuardModal, 900, 700)
+	defer retireTester(tt)
+	tt.Frame()
+	if !tt.HasText("确认关闭主窗口？") {
+		t.Fatalf("missing idle close confirmation prompt: %v", tt.Texts())
+	}
+	if err := tt.Click("先不退出"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.quitGuard.open || a.quitGuard.idle || a.quitGuard.allow {
+		t.Fatalf("staying must reset dialog state without allowing quit: %+v", a.quitGuard)
+	}
+
+	a.quitGuard = closeGuardState{open: true, idle: true}
+	tt.Frame()
+	if err := tt.Click("仍要退出"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.quitGuard.allow || a.quitGuard.open || a.quitGuard.idle {
+		t.Fatalf("quitting anyway must release the guard: %+v", a.quitGuard)
 	}
 }
 

@@ -53,6 +53,9 @@ func TestEnglishDialogsAndStoredErrorsContainNoChinese(t *testing.T) {
 			a.startGitWrite("正在提交")
 			a.quitGuard = closeGuardState{open: true}
 		}, (*app).closeGuardModal},
+		{"close-guard-idle", func(a *app) {
+			a.quitGuard = closeGuardState{open: true, idle: true}
+		}, (*app).closeGuardModal},
 		{"folder-import-init", func(a *app) {
 			a.openFolderImportInit("/work/empty-dir")
 		}, (*app).folderImportModal},

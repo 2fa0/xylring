@@ -2,16 +2,18 @@ package app
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
 // closeGuardState 是退出前唯一一次确认。allow 一旦置上，窗口就按用户的意愿关掉：
-// 这条路径只通向退出，所以不需要复位。
+// 这条路径只通向退出，所以不需要复位。idle 区分「空闲时确认关闭」与「有写操作在跑」。
 type closeGuardState struct {
 	open  bool
 	allow bool
+	idle  bool
 }
 
 // 正在跑的写操作记在 app 上，而不是仓库标签上：关掉仓库不会停下已经发起的 Git，
@@ -41,15 +43,22 @@ func (a *app) quitBusy() string {
 	return label
 }
 
-// closeGuardHook 挂在窗口关上之前：有写操作在跑就先拦住，问一句再退。
+// closeGuardHook 挂在窗口关上之前：有写操作在跑，或 Windows 上关闭主窗口时先拦住问一句再退。
+// Windows 关闭按钮在右上角且紧邻 diff 视图关闭按钮，空闲时也做一次二次确认防止误关。
 // 关窗口和 ⌘Q 都会走到这里，退出也是关窗口；系统注销、关机时 mygo 会忽略拦截，
 // 那已经不是用户还能决定的事。
 func (a *app) closeGuardHook(e *mygo.CloseEvent) {
-	if a.quitGuard.allow || a.quitBusy() == "" {
+	a.closeGuardHookForOS(e, runtime.GOOS)
+}
+
+func (a *app) closeGuardHookForOS(e *mygo.CloseEvent, goos string) {
+	busy := a.quitBusy()
+	if a.quitGuard.allow || (busy == "" && goos != "windows") {
 		return
 	}
 	e.PreventDefault()
 	a.quitGuard.open = true
+	a.quitGuard.idle = busy == ""
 	// OnClose 跑在原生关闭回调里，得自己把这一帧要回来，窗口才不会停在关了一半的样子。
 	if a.win != nil {
 		a.win.Invalidate()
@@ -58,12 +67,15 @@ func (a *app) closeGuardHook(e *mygo.CloseEvent) {
 
 // closeGuardText 是确认框里那一句：说清正在做什么，以及退出的真实后果。退出只是关窗口，
 // 已经交给 Git 的子进程不会被取消，所以不能说「退出会中断」。操作在确认期间结束时这句话
-// 跟着变，不放着一个已经不成立的旧操作名。
-func closeGuardText(busy string) string {
-	if busy == "" {
-		return tr("操作已完成。")
+// 跟着变，不放着一个已经不成立的旧操作名；若本就是空闲时触发的关闭确认，则直接提示确认关闭。
+func closeGuardText(busy string, idle bool) string {
+	if busy != "" {
+		return fmt.Sprintf(tr("%s，退出不会取消这次操作。"), trMessage(busy))
 	}
-	return fmt.Sprintf(tr("%s，退出不会取消这次操作。"), trMessage(busy))
+	if idle {
+		return tr("确认关闭主窗口？")
+	}
+	return tr("操作已完成。")
 }
 
 func (a *app) closeGuardModal(c *ui.Context) {
@@ -72,13 +84,15 @@ func (a *app) closeGuardModal(c *ui.Context) {
 		return
 	}
 	appModal(c.Key("close-guard-modal"), &d.open, tr("退出 Xylring？"), 420, false, func() {
-		ui.Text(c, closeGuardText(a.quitBusy())).FontSize(13).TextColor(c.Theme().Text)
+		ui.Text(c, closeGuardText(a.quitBusy(), d.idle)).FontSize(13).TextColor(c.Theme().Text)
 	}, func() {
 		if ui.Button(c.Key("close-guard-stay"), tr("先不退出")).Clicked() {
 			d.open = false
+			d.idle = false
 		}
 		if dangerButton(c, "close-guard-quit", tr("仍要退出")).Clicked() {
 			d.open = false
+			d.idle = false
 			d.allow = true
 			if a.win != nil {
 				a.win.Close()
