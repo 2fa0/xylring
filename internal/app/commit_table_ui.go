@@ -148,16 +148,17 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 	tab.list.CellMenu = func(m *ui.Menu, row, col int) {
 		a.commitRowMenu(c, m, tab, row)
 	}
-	columns := a.commitColumns(c, tab)
-	if tab.query.filePath != "" {
-		columns = slices.DeleteFunc(columns, func(col ui.TableColumn) bool {
-			return col.ID == "graph"
-		})
+	tab.list.HeaderMenu = func(m *ui.Menu, _ int) {
+		a.commitHeaderMenu(c, m, tab)
 	}
+	columns := a.commitColumns(c, tab)
 	mainW := a.workspaceMainWidth(c)
 	tableMainW := mainW - a.rightInspectorWidth(tab, mainW)
 	syncCommitTableFlex(tab, tableMainW, columns)
 	subjectColW := a.subjectColumnWidth(c, columns)
+	hasRefsCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
+		return col.ID == "refs"
+	})
 	hasProvCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
 		return col.ID == "provenance"
 	})
@@ -182,7 +183,7 @@ func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
 				ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 					ui.Themed(c.Key("commit-selection-theme"), listTheme(c)).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 						table := ui.Table(c.Key(fmt.Sprintf("commits-%d", tab.id)), &tab.list, columns, tab.rows(), func(row, col int) {
-							a.commitCell(c, tab, row, columns[col].ID, subjectColW, hasProvCol, rowHovered)
+							a.commitCell(c, tab, row, columns[col].ID, subjectColW, hasRefsCol, hasProvCol, rowHovered)
 						}).Grow(1).MinHeight(0).Padding(0, 12)
 						_, y, over := table.PointerPosition()
 						pointerY, pointerOver = table.Bounds().Y+y, over
@@ -624,7 +625,28 @@ func (a *app) renderProvenancePill(c *ui.Context, tab *repoTab, item *commit, se
 	})
 }
 
-func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subjectColW float32, hasProvCol bool, rowHovered func(ui.Rect) bool) {
+func (a *app) commitHeaderMenu(c *ui.Context, m *ui.Menu, tab *repoTab) {
+	specs := a.commitColumnSpecs(c, tab)
+	for _, spec := range specs {
+		id := spec.col.ID
+		visible := a.commitColumnVisible(id, spec.defaultVisible)
+		item := m.Item(spec.col.Title).Checked(visible)
+		if id == "subject" {
+			item.Disabled(true)
+			continue
+		}
+		if item.Chosen() {
+			a.setCommitColumnVisible(id, !visible)
+		}
+	}
+	m.Separator()
+	canReset := len(a.commitColVisibility) > 0 || (tab != nil && (len(tab.list.Columns.Widths) > 0 || len(tab.list.Columns.Order) > 0))
+	if m.Item(tr("恢复默认列")).Disabled(!canReset).Chosen() {
+		a.resetCommitColumns(tab)
+	}
+}
+
+func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subjectColW float32, hasRefsCol, hasProvCol bool, rowHovered func(ui.Rect) bool) {
 	t := c.Theme()
 	item := tab.rowData(i)
 	if item == nil {
@@ -652,7 +674,7 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 				paintWorktreeCommit(p, full, item, bg)
 				return
 			}
-			if !a.refsInline && item.nodeCol > 0 && commitHasRefs(tab, item) {
+			if hasRefsCol && item.nodeCol > 0 && commitHasRefs(tab, item) {
 				paintGuideLeft(p, full, laneCenter(full, item.nodeCol), commitRadius(item)+3, nil, item.nodeColor)
 			}
 			paintCommit(p, full, item, tab.worktreeConnectsFromTop(i), nil, bg, tab.provenance.Get(item.prov).Attribution == "inferred")
@@ -725,7 +747,7 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 			} else if tab.incoming[item.hash] {
 				iconBadge(c, "sync-in-"+hashHex(item.hash), iconDownload, t.TextMuted, tr("远端独有"))
 			}
-			if !hasProvCol {
+			if !hasProvCol && !a.isCommitColumnExplicitlyHidden("provenance") {
 				a.renderProvenancePill(c, tab, item, selected, 220)
 			}
 			text := item.subject

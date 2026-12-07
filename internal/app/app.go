@@ -114,6 +114,7 @@ type app struct {
 	fileView             int // 0 list, 1 tree
 	diffLayout           int // 0 split, 1 unified
 	refsInline           bool
+	commitColVisibility  map[string]bool
 	diffIgnoreWhitespace bool
 	diffWrap             bool
 
@@ -236,6 +237,7 @@ func newApp() *app {
 	a.repoAutoFetch = session.RepoAutoFetch
 	a.repoColors = session.RepoColors
 	a.repoGroupByColor = session.RepoGroupByColor
+	a.commitColVisibility = sanitizeCommitColumnVisibility(session.CommitColumns)
 	a.gitExecutable = setGitExecutablePath(a.gitExecutable)
 	a.gitPathDraft = a.gitExecutable
 	for path, value := range a.repoAutoFetch {

@@ -540,6 +540,7 @@
   "恢复继承": "Restore inheritance",
   "恢复自动备份": "Restore automatic backup",
   "恢复默认": "Reset to default",
+  "恢复默认列": "Reset default columns",
   "或从近期提交选择": "Or pick from recent commits",
   "截止日期": "Due date",
   "所选 Stash 已变化，请重新打开列表": "The selected stash has changed. Reopen the list.",

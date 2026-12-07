@@ -34,6 +34,7 @@ type savedSession struct {
 	RepoAutoFetch    map[string]string `json:"repo_auto_fetch,omitempty"`
 	RepoColors       map[string]string `json:"repo_colors,omitempty"`
 	RepoGroupByColor bool              `json:"repo_group_by_color,omitempty"`
+	CommitColumns    map[string]bool   `json:"commit_columns,omitempty"`
 	ThemeMode        string            `json:"theme_mode,omitempty"`
 	RingSkipNotice   bool              `json:"ring_skip_notice,omitempty"`
 	RecentProvenance []savedProvenance `json:"recent_provenance,omitempty"`
@@ -116,6 +117,7 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 		RepoAutoFetch:    a.repoAutoFetch,
 		RepoColors:       a.repoColors,
 		RepoGroupByColor: a.repoGroupByColor,
+		CommitColumns:    a.commitColVisibility,
 		ThemeMode:        a.themeMode,
 		RingSkipNotice:   a.ringSkipNotice,
 		Repos:            make([]savedRepo, 0, len(a.tabs)),
@@ -154,6 +156,7 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	}
 	s.RepoAutoFetch = maps.Clone(s.RepoAutoFetch)
 	s.RepoColors = maps.Clone(s.RepoColors)
+	s.CommitColumns = maps.Clone(s.CommitColumns)
 	s.RepoOrder = slices.Clone(s.RepoOrder)
 	s.Found = slices.Clone(s.Found)
 	a.lastSession = &s
@@ -176,6 +179,7 @@ func (a *app) sessionStateChanged(prefs appPreferences) bool {
 		last.FoundFrom != foundFrom || !slices.Equal(last.Found, found) ||
 		!slices.Equal(last.RepoOrder, a.repoOrder) ||
 		!maps.Equal(last.RepoAutoFetch, a.repoAutoFetch) || !maps.Equal(last.RepoColors, a.repoColors) ||
+		!maps.Equal(last.CommitColumns, a.commitColVisibility) ||
 		last.RepoGroupByColor != a.repoGroupByColor ||
 		!slices.Equal(last.RecoveredDrafts, a.recoveredDrafts) ||
 		len(last.RecentProvenance) != len(a.recentProvenance) {

@@ -25,85 +25,162 @@ func parsePalette(s string) ([]ui.Color, error) {
 	return colors, nil
 }
 
-func (a *app) commitColumns(c *ui.Context, tab *repoTab) []ui.TableColumn {
+type commitColumnSpec struct {
+	col            ui.TableColumn
+	defaultVisible bool
+}
+
+func validCommitColumnID(id string) bool {
+	switch id {
+	case "refs", "graph", "provenance", "date", "author", "hash":
+		return true
+	default:
+		return false
+	}
+}
+
+func sanitizeCommitColumnVisibility(src map[string]bool) map[string]bool {
+	if len(src) == 0 {
+		return nil
+	}
+	var out map[string]bool
+	for id, visible := range src {
+		if !validCommitColumnID(id) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]bool, len(src))
+		}
+		out[id] = visible
+	}
+	return out
+}
+
+func (a *app) commitColumnVisible(id string, defaultVisible bool) bool {
+	if id == "subject" {
+		return true
+	}
+	if v, ok := a.commitColVisibility[id]; ok {
+		return v
+	}
+	return defaultVisible
+}
+
+func (a *app) isCommitColumnExplicitlyHidden(id string) bool {
+	v, ok := a.commitColVisibility[id]
+	return ok && !v
+}
+
+func (a *app) setCommitColumnVisible(id string, visible bool) {
+	if !validCommitColumnID(id) {
+		return
+	}
+	if a.commitColVisibility == nil {
+		a.commitColVisibility = make(map[string]bool)
+	}
+	a.commitColVisibility[id] = visible
+	a.sessionDirty = true
+}
+
+func (a *app) resetCommitColumns(tab *repoTab) {
+	a.commitColVisibility = nil
+	if tab != nil {
+		tab.list.Columns = ui.TableLayout{}
+	}
+	a.sessionDirty = true
+}
+
+func (a *app) commitColumnSpecs(c *ui.Context, tab *repoTab) []commitColumnSpec {
 	mainW := a.commitTableWidth(c, tab)
 	narrow := mainW > 0 && mainW < 700
 	hideHash := mainW > 0 && mainW < 560
 	hideAuthor := mainW > 0 && mainW < 480
 	hideDate := mainW > 0 && mainW < 390
-	filterCols := func(cols []ui.TableColumn) []ui.TableColumn {
-		if !hideHash && !hideAuthor && !hideDate {
-			return cols
-		}
-		out := make([]ui.TableColumn, 0, len(cols))
-		for _, col := range cols {
-			if (hideHash && col.ID == "hash") ||
-				(hideAuthor && col.ID == "author") ||
-				(hideDate && col.ID == "date") {
-				continue
-			}
-			out = append(out, col)
-		}
-		return out
+	showProv := tab != nil && tab.provenance.HasAny()
+	showGraph := tab == nil || tab.query.filePath == ""
+	lanes := 1
+	if tab != nil {
+		lanes = tab.graph.lanes()
 	}
+
+	specs := make([]commitColumnSpec, 0, 7)
+	add := func(col ui.TableColumn, defaultVisible bool) {
+		specs = append(specs, commitColumnSpec{col: col, defaultVisible: defaultVisible})
+	}
+
 	if narrow {
 		if a.refsInline {
-			return filterCols([]ui.TableColumn{
-				{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
-				{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 160},
-				{ID: "date", Title: tr("日期"), Width: 128, MinWidth: 100},
-				{ID: "author", Title: tr("作者"), Width: 96, MinWidth: 60},
-				{ID: "hash", Title: tr("哈希"), Width: 84, MinWidth: 70},
-			})
-		}
-		return filterCols([]ui.TableColumn{
-			{ID: "refs", Title: tr("引用"), Width: 132, MinWidth: 128},
-			{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
-			{ID: "subject", Title: tr("描述"), MinWidth: 116},
-			{ID: "date", Title: tr("日期"), Width: 112, MinWidth: 92},
-			{ID: "author", Title: tr("作者"), Width: 72, MinWidth: 56},
-			{ID: "hash", Title: tr("哈希"), Width: 72, MinWidth: 64},
-		})
-	}
-	showProv := tab != nil && tab.provenance.HasAny()
-	if a.refsInline {
-		if showProv {
-			return []ui.TableColumn{
-				{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
-				{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 200},
-				{ID: "provenance", Title: tr("年轮"), Width: 228, MinWidth: 130},
-				{ID: "date", Title: tr("日期"), Width: 144, MinWidth: 120},
-				{ID: "author", Title: tr("作者"), Width: 108, MinWidth: 80},
-				{ID: "hash", Title: tr("哈希"), Width: 112, MinWidth: 88},
+			if showGraph {
+				add(ui.TableColumn{ID: "graph", Title: tr("图谱"), Width: graphWidth(lanes), MinWidth: 56}, true)
 			}
+			add(ui.TableColumn{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 160}, true)
+			if showProv {
+				add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 156, MinWidth: 110}, false)
+			}
+			add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 128, MinWidth: 100}, !hideDate)
+			add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 96, MinWidth: 60}, !hideAuthor)
+			add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 84, MinWidth: 70}, !hideHash)
+			return specs
 		}
-		return []ui.TableColumn{
-			{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
-			{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 200},
-			{ID: "date", Title: tr("日期"), Width: 172, MinWidth: 128},
-			{ID: "author", Title: tr("作者"), Width: 156, MinWidth: 96},
-			{ID: "hash", Title: tr("哈希"), Width: 120, MinWidth: 96},
+		add(ui.TableColumn{ID: "refs", Title: tr("引用"), Width: 132, MinWidth: 128}, true)
+		if showGraph {
+			add(ui.TableColumn{ID: "graph", Title: tr("图谱"), Width: graphWidth(lanes), MinWidth: 56}, true)
 		}
+		add(ui.TableColumn{ID: "subject", Title: tr("描述"), MinWidth: 116}, true)
+		if showProv {
+			add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 156, MinWidth: 110}, false)
+		}
+		add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 112, MinWidth: 92}, !hideDate)
+		add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 72, MinWidth: 56}, !hideAuthor)
+		add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 72, MinWidth: 64}, !hideHash)
+		return specs
 	}
+
+	if a.refsInline {
+		if showGraph {
+			add(ui.TableColumn{ID: "graph", Title: tr("图谱"), Width: graphWidth(lanes), MinWidth: 56}, true)
+		}
+		add(ui.TableColumn{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 200}, true)
+		if showProv {
+			add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 228, MinWidth: 130}, true)
+			add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 144, MinWidth: 120}, true)
+			add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 108, MinWidth: 80}, true)
+			add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 112, MinWidth: 88}, true)
+			return specs
+		}
+		add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 172, MinWidth: 128}, true)
+		add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 156, MinWidth: 96}, true)
+		add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 120, MinWidth: 96}, true)
+		return specs
+	}
+
+	add(ui.TableColumn{ID: "refs", Title: tr("引用"), Width: 168, MinWidth: 128}, true)
+	if showGraph {
+		add(ui.TableColumn{ID: "graph", Title: tr("图谱"), Width: graphWidth(lanes), MinWidth: 56}, true)
+	}
+	add(ui.TableColumn{ID: "subject", Title: tr("描述"), MinWidth: 160}, true)
 	if showProv {
-		return []ui.TableColumn{
-			{ID: "refs", Title: tr("引用"), Width: 168, MinWidth: 128},
-			{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
-			{ID: "subject", Title: tr("描述"), MinWidth: 160},
-			{ID: "provenance", Title: tr("年轮"), Width: 216, MinWidth: 120},
-			{ID: "date", Title: tr("日期"), Width: 140, MinWidth: 112},
-			{ID: "author", Title: tr("作者"), Width: 104, MinWidth: 76},
-			{ID: "hash", Title: tr("哈希"), Width: 96, MinWidth: 76},
+		add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 216, MinWidth: 120}, true)
+		add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 140, MinWidth: 112}, true)
+		add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 104, MinWidth: 76}, true)
+		add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 96, MinWidth: 76}, true)
+		return specs
+	}
+	add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 144, MinWidth: 116}, true)
+	add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 108, MinWidth: 80}, true)
+	add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 84, MinWidth: 72}, true)
+	return specs
+}
+
+func (a *app) commitColumns(c *ui.Context, tab *repoTab) []ui.TableColumn {
+	specs := a.commitColumnSpecs(c, tab)
+	cols := make([]ui.TableColumn, 0, len(specs))
+	for _, spec := range specs {
+		if a.commitColumnVisible(spec.col.ID, spec.defaultVisible) {
+			cols = append(cols, spec.col)
 		}
 	}
-	return []ui.TableColumn{
-		{ID: "refs", Title: tr("引用"), Width: 168, MinWidth: 128},
-		{ID: "graph", Title: tr("图谱"), Width: graphWidth(tab.graph.lanes()), MinWidth: 56},
-		{ID: "subject", Title: tr("描述"), MinWidth: 160},
-		{ID: "date", Title: tr("日期"), Width: 144, MinWidth: 116},
-		{ID: "author", Title: tr("作者"), Width: 108, MinWidth: 80},
-		{ID: "hash", Title: tr("哈希"), Width: 84, MinWidth: 72},
-	}
+	return cols
 }
 
 func graphWidth(lanes int) float32 {
