@@ -37,13 +37,14 @@ func TestBuildFileTreeCompact(t *testing.T) {
 	if tree.children("LICENSE") != nil {
 		t.Fatal("file should be a leaf")
 	}
-	var open ui.Selection[string]
+	// TODO(mygo 1.0): ui.Selection is gone: a multiple selection is a *ui.Set[K] (ui.NewSet[K]()) given to the collection's .SelectMany, one row a *ui.Signal[K] given to .Select
+	open := ui.NewSet[string]()
 	for k, n := range tree.nodes {
 		if n.dir {
 			open.Add(k)
 		}
 	}
-	if row := tree.rowOf("cmd/xylring-main/compare.go", &open); row != 3 {
+	if row := tree.rowOf("cmd/xylring-main/compare.go", open); row != 3 {
 		t.Fatalf("compare.go row %d", row)
 	}
 }
@@ -65,7 +66,7 @@ func TestFileTreeKeepsFileDirectoryReplacements(t *testing.T) {
 			tree := tab.prepareFileTree()
 			for i, f := range files {
 				n, ok := tree.nodes[f.path]
-				if !ok || n.dir || n.file != i || tree.rowOf(f.path, &tab.fileOutline.Open) < 0 {
+				if !ok || n.dir || n.file != i || tree.rowOf(f.path, tab.fileOutline.Open) < 0 {
 					t.Fatalf("file missing from tree: %q nodes=%+v", f.path, tree.nodes)
 				}
 			}
@@ -168,7 +169,7 @@ func TestFileHoverShowsActionsOnThatRow(t *testing.T) {
 	if !tt.HasText("+381") || !tt.HasText("-545") || !tt.HasText("+2") {
 		t.Fatalf("悬停前缺少行数: %q", tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	if !tt.HasText("在新标签页打开") || !tt.HasText("文件历史") || !tt.HasText("复制路径") {
 		t.Fatalf("悬停文件后没有操作按钮: %q", tt.Texts())
 	}
@@ -194,7 +195,7 @@ func TestFileHoverShowsActionsOnThatRow(t *testing.T) {
 	if !ok {
 		t.Fatal("missing LICENSE")
 	}
-	tt.Move(lic.X+lic.W/2, lic.Y+lic.H/2)
+	tt.MoveTo(ui.Point{X: lic.X + lic.W/2, Y: lic.Y + lic.H/2})
 	if err := tt.Click("在新标签页打开"); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestFileHoverShowsActionsOnThatRow(t *testing.T) {
 	}
 	tab.contentTab = 0
 	tt.Frame()
-	tt.Move(8, 8)
+	tt.MoveTo(ui.Point{X: 8, Y: 8})
 	if tt.HasText("在新标签页打开") || tt.HasText("文件历史") || tt.HasText("复制路径") {
 		t.Fatalf("离开后仍显示文件操作: %q", tt.Texts())
 	}

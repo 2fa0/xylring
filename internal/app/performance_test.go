@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -260,7 +261,9 @@ func TestLargeDiffUsesReadablePlainViews(t *testing.T) {
 	tab := newTab(1, "/unused")
 	tab.diff, tab.simpleDiff = d, simple
 	a := &app{}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { a.fileDiffPane(c, tab) }) }, 1100, 720)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.fileDiffPane(tab) })
+	}, 1100, 720)
 	for _, label := range []string{"原版本", "新版本"} {
 		r, ok := tt.Find(label)
 		if !ok || r.W < 100 || r.H < 100 {

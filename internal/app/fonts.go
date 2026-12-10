@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -167,38 +168,39 @@ func buildFontMenuGroups(families []ui.FontFamily, mono bool) fontMenuGroups {
 	return out
 }
 
-func settingsFontRow(c *ui.Context, key, label, value string, mono bool, choose func(string)) {
-	settingsRow(c, key, func() {
-		settingsName(c, label)
+func settingsFontRow(key, label, value string, mono bool, choose func(string)) {
+	settingsRow(key, func() {
+		settingsName(label)
 	}, func() {
 		selected := normalizeFontName(value)
 		display := selected
 		if display == "" {
 			display = tr("默认")
 		}
-		ui.MenuButton(c.Key(key+"-menu"), display, func(m *ui.Menu) {
-			if m.Item(tr("默认")).Checked(selected == "").Chosen() {
+		ui.MenuButton(display, func(m *ui.Menu) {
+			m.Item(tr("默认")).Checked(selected == "").OnClick(func() {
 				choose("")
-			}
+			})
 			groups := buildFontMenuGroups(listFontFamilies(), mono)
 			if len(groups.recommended) > 0 {
 				m.Separator()
 				for _, name := range groups.recommended {
-					if m.Item(name).Checked(strings.EqualFold(selected, name)).Chosen() {
+					m.Item(name).Checked(strings.EqualFold(selected, name)).OnClick(func() {
 						choose(name)
-					}
+					})
 				}
 			}
 			if len(groups.others) > 0 {
 				m.Separator()
 				m.Submenu(tr("其他字体"), func(sub *ui.Menu) {
 					for _, name := range groups.others {
-						if sub.Item(name).Checked(strings.EqualFold(selected, name)).Chosen() {
+						sub.Item(name).Checked(strings.EqualFold(selected, name)).OnClick(func() {
 							choose(name)
-						}
+						})
 					}
 				})
 			}
-		}).Label(tr(label)).Shrink(0).Width(settingsControlWidth(c))
+		}).Key(key+"-menu").
+			Label(tr(label)).Style(s.NoShrink(true), s.Width(settingsControlWidth()))
 	})
 }

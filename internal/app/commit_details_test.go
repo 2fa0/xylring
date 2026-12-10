@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -42,9 +43,11 @@ func TestCommitDetailsAndClipboard(t *testing.T) {
 		t.Fatalf("wrong path: %q", tt.Clipboard())
 	}
 	hoverSelectedFile(t, tt, tab)
-	if err := tt.ClickWith(ui.Alt, "复制路径"); err != nil {
+	tt.HoldModifiers(ui.Alt)
+	if err := tt.Click("复制路径"); err != nil {
 		t.Fatal(err)
 	}
+	tt.HoldModifiers(0)
 	wantAbs, err := filepath.Abs(filepath.Join(dir, "说明.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +70,8 @@ func TestCommitDetailsAndClipboard(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	// The card clips away as it closes.
+	tt.Advance(250 * time.Millisecond)
 	if tt.HasText("复制完整信息") || tab.detailsOpen {
 		t.Fatal("metadata remained open")
 	}

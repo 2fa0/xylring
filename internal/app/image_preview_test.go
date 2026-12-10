@@ -177,9 +177,11 @@ func TestImageDiffUIRendering(t *testing.T) {
 		t.Fatalf("viewMode 应该为 1，实际: %d", tab.imageViewMode)
 	}
 
-	// 测试新增单图渲染
+	// 测试新增单图渲染：视图按当时的数据建成，换一份数据就重新挂载。
 	tab.imageDiff = &imageDiff{new: newInfo}
 	tab.compareFiles[0].status = "A"
+	tt.Close()
+	tt = ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if !tt.HasText("新增图片") || !tt.HasText("新增") {
 		t.Fatalf("新增图片应该显示新增标签，当前文本: %q", tt.Texts())
@@ -196,6 +198,8 @@ func TestImageDiffUIRendering(t *testing.T) {
 		},
 	}
 	tab.contentTab = 1
+	tt.Close()
+	tt = ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if !tt.HasText("logo.png") || !tt.HasText("HEAD") {
 		t.Fatalf("完整文件标签页应显示文件名与版本，当前文本: %q", tt.Texts())

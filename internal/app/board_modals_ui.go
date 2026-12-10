@@ -9,105 +9,120 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) boardModals(c *ui.Context) {
-	a.newBoardTaskModal(c)
-	a.linkBoardCommitModal(c)
-	a.boardSnippetModal(c)
-	a.boardDeleteTaskModal(c)
-	a.boardDeleteNoteModal(c)
-	a.boardImportModal(c)
-	a.boardBackupRestoreModal(c)
-	a.boardStorageModal(c)
-	a.boardSwitchDirModal(c)
+func (a *app) boardModals() {
+	a.newBoardTaskModal()
+	a.linkBoardCommitModal()
+	a.boardSnippetModal()
+	a.boardDeleteTaskModal()
+	a.boardDeleteNoteModal()
+	a.boardImportModal()
+	a.boardBackupRestoreModal()
+	a.boardStorageModal()
+	a.boardSwitchDirModal()
 }
 
-func (a *app) newBoardTaskModal(c *ui.Context) {
-	t := c.Theme()
-	appModal(c.Key("board-new-task-modal"), &a.board.showNewModal, tr("新建看板任务"), 480, a.board.newSaving, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Text(c, tr("标题")).FontSize(13).TextColor(t.TextMuted)
-			titleInput := ui.TextInput(c.Key("board-new-title"), &a.board.newTitle).
-				Placeholder(tr("一句话描述需要完成的任务")).
-				FontSize(13.5).
-				FillWidth().AutoFocus()
+func (a *app) newBoardTaskModal() {
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-new-task-modal", &a.board.showNewModal, tr("新建看板任务"), 480, a.board.newSaving, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+			ui.Text(tr("标题")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.board.newTitle in a *ui.Signal and pass it
+			ui.TextInput(draftSignal(&a.board.newTitle)).
+				Placeholder(tr("一句话描述需要完成的任务")).OnSubmit(a.submitNewBoardTask).Key("board-new-title").
+				Style(style.FontSize(13.5), style.Width(style.Fill)).AutoFocus()
 
-			ui.Text(c, tr("状态")).FontSize(13).TextColor(t.TextMuted)
-			if boardStatusSegmented(c, "board-new-status-seg", &a.board.newStatusIdx, 12.5).Track.Changed() {
-				a.board.newStatus = boardStatuses[a.board.newStatusIdx]
-			}
+			ui.Text(tr("状态")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+			newStatusSeg, newStatusIdx := boardStatusSegmented("board-new-status-seg", &a.board.newStatusIdx, 12.5)
+			newStatusSeg.Group.OnChange(func() {
+				a.board.newStatus = boardStatuses[newStatusIdx.Peek()]
+			})
 
-			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-					ui.Text(c, tr("重要紧急")).FontSize(13).TextColor(t.TextMuted)
-					boardPriorityPicker(c, "board-new-priority", a.board.newPriority, &a.board.newPriorityOpen, true, func(p boardPriority) {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(6)).Children(func() {
+					ui.Text(tr("重要紧急")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+					boardPriorityPicker("board-new-priority", a.board.newPriority, &a.board.newPriorityOpen, true, func(p boardPriority) {
 						a.board.newPriority = p
 					})
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-					ui.Text(c, tr("截止日期")).FontSize(13).TextColor(t.TextMuted)
-					boardDueDatePicker(c, "board-new-due", a.board.newDueDate, false, &a.board.newDueOpen, &a.board.newDuePicker, true, func(d string) {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(6)).Children(func() {
+					ui.Text(tr("截止日期")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+					boardDueDatePicker("board-new-due", a.board.newDueDate, false, &a.board.newDueOpen, &a.board.newDuePicker, true, func(d string) {
 						a.board.newDueDate = d
 					})
 				})
 			})
 
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if known := a.boardKnownRepos(); len(known) > 0 {
-				ui.Text(c, tr("关联项目（可选）")).FontSize(13).TextColor(t.TextMuted)
-				ui.Row(c).Wrap().Gap(6).Children(func() {
+				ui.Text(tr("关联项目（可选）")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+				ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
 					for _, rp := range known {
 						repoPath := rp
 						selected := slices.Contains(a.board.newRepos, repoPath)
-						btn := ui.ButtonBase(c.Key("board-new-repo-"+repoPath)).
-							Label(repoTitle(repoPath)).Padding(4, 9).Radius(5).Cursor(ui.CursorPointer).Transition(colorMotion())
+						// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+						btn := ui.ButtonBase().Key("board-new-repo-"+repoPath).
+							Label(repoTitle(repoPath)).Style(style.Padding(4, 9), style.Radius(5), style.Cursor(style.CursorPointer)).Style(colorMotion())
 						if selected {
-							btn.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.5))
+							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+							btn.Style(style.Background(style.Palette.Accent.Alpha(0.12))).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.5)))
 						} else {
-							btn.Background(t.Surface.Alpha(0.6)).Border(1, t.Border.Alpha(0.7))
+							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+							btn.Style(style.Background(style.Palette.Surface.Alpha(0.6))).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.7)))
 						}
 						btn.Children(func() {
-							ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-								boardRepoDot(c, repoPath, 7)
-								lbl := ui.Text(c, repoTitle(repoPath)).FontSize(12.5).SingleLine()
+							ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+								boardRepoDot(repoPath, 7)
+								lbl := ui.Text(repoTitle(repoPath)).Style(style.FontSize(12.5), style.SingleLine(true))
 								if selected {
-									lbl.TextColor(t.Accent).FontWeight(600)
+									// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+									// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+									lbl.Style(style.TextColor(style.Palette.Accent)).Style(style.FontWeight(600))
 								} else {
-									lbl.TextColor(t.TextMuted)
+									// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+									lbl.Style(style.TextColor(style.Palette.TextMuted))
 								}
 							})
 						})
-						if btn.Clicked() {
+						// TODO(mygo 1.0): this handler changes a.board.newRepos, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+						btn.OnClick(func() {
 							if selected {
 								a.board.newRepos = slices.DeleteFunc(a.board.newRepos, func(s string) bool { return s == repoPath })
 							} else {
 								a.board.newRepos = append(a.board.newRepos, repoPath)
 							}
-						}
+						})
 					}
 				})
 			}
 
-			ui.Text(c, tr("任务描述（可选）")).FontSize(12).TextColor(t.TextMuted)
-			ui.TextArea(c.Key("board-new-desc"), &a.board.newDesc).
-				Placeholder(tr("补充任务背景、目标或验收标准…")).
-				Height(80).FillWidth()
+			ui.Text(tr("任务描述（可选）")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			// TODO(mygo 1.0): ui.TextArea takes a signal in 1.0, not a pointer: keep a.board.newDesc in a *ui.Signal and pass it
+			ui.TextArea(draftSignal(&a.board.newDesc)).
+				Placeholder(tr("补充任务背景、目标或验收标准…")).Key("board-new-desc").
+				Style(style.Height(80), style.Width(style.Fill))
 
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.board.newErr != "" {
-				ui.Text(c, trMessage(a.board.newErr)).FontSize(12).TextColor(t.Danger)
-			}
-			if titleInput.Submitted() {
-				a.submitNewBoardTask()
+				ui.Text(trMessage(a.board.newErr)).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 			}
 		})
 	}, func() {
-		if ui.Button(c.Key("board-new-cancel"), tr("取消")).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.board.showNewModal, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("board-new-cancel").OnClick(func() {
 			a.board.showNewModal = false
-		}
-		if ui.PrimaryButton(c.Key("board-new-submit"), tr("创建")).Disabled(a.board.newSaving || strings.TrimSpace(a.board.newTitle) == "").Clicked() {
+		})
+		ui.PrimaryButton(tr("创建")).Key("board-new-submit").Disabled(func() bool {
+			a.live()
+			return a.board.newSaving || strings.TrimSpace(a.board.newTitle) == ""
+		}).OnClick(func() {
 			a.submitNewBoardTask()
-		}
+		})
 	})
 }
 
@@ -133,49 +148,66 @@ func (a *app) submitNewBoardTask() {
 	})
 }
 
-func (a *app) linkBoardCommitModal(c *ui.Context) {
+func (a *app) linkBoardCommitModal() {
+	c := ui.Current()
 	t := c.Theme()
-	appModal(c.Key("board-link-commit-modal"), &a.board.showLinkModal, tr("关联提交到任务"), 540, a.board.linkBusy, func() {
-		ui.Column(c).FillWidth().Gap(14).Children(func() {
-			a.linkCommitRepoField(c)
-			refEl := a.linkCommitRefField(c)
-			a.linkCommitRecentPicker(c)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-link-commit-modal", &a.board.showLinkModal, tr("关联提交到任务"), 540, a.board.linkBusy, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
+			a.linkCommitRepoField()
+			refEl := a.linkCommitRefField()
+			a.linkCommitRecentPicker()
 
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.board.linkErr != "" {
-				ui.Row(c.Key("board-link-err")).FillWidth().Padding(8, 10).Gap(6).AlignItems(ui.Center).
-					Radius(t.Radius).Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
-					ui.Icon(c, iconAlertCircle).Size(14, 14).TextColor(t.Danger).Shrink(0)
-					ui.Text(c, trMessage(a.board.linkErr)).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
+				// TODO(mygo 1.0): .Background(style.Palette.Danger.Alpha(0.08)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Border(style.Palette.Danger.Alpha(0.3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Key("board-link-err").Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(6), style.Align(style.Center), style.Radius(t.Radius), style.Background(style.Palette.
+					Danger.Alpha(0.08)), style.BorderWidth(1), style.BorderColor(style.Palette.
+					Danger.Alpha(0.3))).Children(func() {
+					ui.Icon(iconAlertCircle).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.Danger), style.NoShrink(true))
+					ui.Text(trMessage(a.board.linkErr)).Style(style.FontSize(12), style.TextColor(style.Palette.Danger), style.Grow(1), style.MinWidth(0))
 				})
 			}
 			if a.board.linkBusy {
-				busyRow(c, "board-link-busy", tr("正在读取提交信息…"), "")
+				busyRow("board-link-busy", tr("正在读取提交信息…"), "")
 			}
-			if refEl.Submitted() && !a.board.linkBusy {
-				a.submitBoardLinkCommit()
-			}
+			// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
+			refEl.OnShortcut(0, ui.KeyEnter, func() {
+				if !a.board.linkBusy {
+					a.submitBoardLinkCommit()
+				}
+			})
 		})
 	}, func() {
-		if ui.Button(c.Key("board-link-cancel"), tr("取消")).Disabled(a.board.linkBusy).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.board.showLinkModal, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("board-link-cancel").Disabled(a.board.linkBusy).OnClick(func() {
 			a.board.showLinkModal = false
-		}
-		canSubmit := !a.board.linkBusy && a.board.linkRepo != "" && strings.TrimSpace(a.board.linkRef) != ""
-		if ui.PrimaryButton(c.Key("board-link-submit"), tr("关联")).Disabled(!canSubmit).Clicked() {
+		})
+		ui.PrimaryButton(tr("关联")).Key("board-link-submit").Disabled(func() bool {
+			a.live()
+			return a.board.linkBusy || a.board.linkRepo == "" || strings.TrimSpace(a.board.linkRef) == ""
+		}).OnClick(func() {
 			a.submitBoardLinkCommit()
-		}
+		})
 	})
 }
 
-func (a *app) linkCommitRepoField(c *ui.Context) {
+func (a *app) linkCommitRepoField() {
+	c := ui.Current()
 	t := c.Theme()
 	known := a.boardKnownRepos()
-	ui.Column(c.Key("board-link-repo-sec")).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, tr("选择仓库")).FontSize(12.5).FontWeight(500).TextColor(t.TextMuted)
+	ui.Column().Key("board-link-repo-sec").Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+		ui.Text(tr("选择仓库")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(known) == 0 {
-			ui.Row(c).FillWidth().Padding(8, 10).Gap(8).AlignItems(ui.Center).
-				Radius(t.Radius).Background(t.Surface.Alpha(0.5)).Border(1, t.Border.Alpha(0.6)).Children(func() {
-				ui.Icon(c, iconFolderGit).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-				ui.Text(c, tr("请先打开至少一个 Git 仓库")).FontSize(12.5).TextColor(t.TextMuted)
+			// TODO(mygo 1.0): .Background(style.Palette.Surface.Alpha(0.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(style.Palette.Border.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(8), style.Align(style.Center), style.Radius(t.Radius), style.Background(style.Palette.
+				Surface.Alpha(0.5)), style.BorderWidth(1), style.BorderColor(style.Palette.
+				Border.Alpha(0.6))).Children(func() {
+				ui.Icon(iconFolderGit).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				ui.Text(tr("请先打开至少一个 Git 仓库")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
 			})
 			return
 		}
@@ -183,92 +215,95 @@ func (a *app) linkCommitRepoField(c *ui.Context) {
 		if a.board.linkRepo != "" {
 			repoLabel = repoTitle(a.board.linkRepo) + " (" + homePath(a.board.linkRepo) + ")"
 		}
-		repoBtn := ui.ButtonBase(c.Key("board-link-repo-btn")).
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		repoBtn := ui.ButtonBase().Key("board-link-repo-btn").
 			Label(repoLabel).
-			FillWidth().Padding(8, 10).Radius(t.Radius).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Transition(colorMotion()).Disabled(a.board.linkBusy)
+			Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion()).Disabled(a.board.linkBusy)
 		if a.board.linkRepo != "" {
 			repoBtn.Tooltip(homePath(a.board.linkRepo))
 		}
-		bg := t.Surface
-		border := t.Border
-		switch {
-		case repoBtn.Pressed():
-			bg = t.SurfacePressed
-		case repoBtn.Hovered():
-			bg = t.SurfaceHover
-			border = t.TextMuted.Alpha(0.55)
-		}
-		repoBtn.Background(bg).Border(1, border)
+		repoBtn.Style(style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+			style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderColor(style.Palette.TextMuted.Alpha(0.55))),
+			style.Pressed(style.Background(style.Palette.SurfacePressed)))
 		repoBtn.Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.board.linkRepo != "" {
-					boardRepoDot(c, a.board.linkRepo, 8)
-					ui.Text(c, repoTitle(a.board.linkRepo)).FontSize(13).FontWeight(500).TextColor(t.Text).SingleLine().Shrink(0)
-					ui.Text(c, homePath(a.board.linkRepo)).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+					boardRepoDot(a.board.linkRepo, 8)
+					ui.Text(repoTitle(a.board.linkRepo)).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
+					ui.Text(homePath(a.board.linkRepo)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				} else {
-					ui.Icon(c, iconFolderGit).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-					ui.Text(c, tr("选择仓库")).FontSize(13).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+					ui.Icon(iconFolderGit).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					ui.Text(tr("选择仓库")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				}
-				ui.Icon(c, iconChevronDown).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+				ui.Icon(iconChevronDown).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 			})
 		})
 		repoBtn.Menu(func(m *ui.Menu) {
 			for _, rp := range known {
 				repoPath := rp
-				if m.Item(repoTitle(repoPath) + " (" + homePath(repoPath) + ")").Checked(a.board.linkRepo == repoPath).Chosen() {
+				// TODO(mygo 1.0): this handler changes a.board.linkRepo, a.board.linkErr, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				m.Item(repoTitle(repoPath) + " (" + homePath(repoPath) + ")").Checked(a.board.linkRepo == repoPath).OnClick(func() {
 					a.board.linkRepo = repoPath
 					a.board.linkErr = ""
-				}
+				})
 			}
 		})
 	})
 }
 
-func (a *app) linkCommitRefField(c *ui.Context) ui.Element {
+func (a *app) linkCommitRefField() ui.Element {
+	c := ui.Current()
 	t := c.Theme()
 	var refEl ui.Element
-	ui.Column(c.Key("board-link-ref-sec")).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, tr("输入提交哈希或引用")).FontSize(12.5).FontWeight(500).TextColor(t.TextMuted)
-		box := ui.Row(c.Key("board-link-ref-box")).FillWidth().Height(34).Padding(0, 6, 0, 10).Gap(6).
-			AlignItems(ui.Center).Radius(t.Radius).Background(t.Background).Transition(colorMotion())
+	ui.Column().Key("board-link-ref-sec").Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+		ui.Text(tr("输入提交哈希或引用")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		box := ui.Row().Key("board-link-ref-box").Style(style.Width(style.Fill), style.Height(34), style.Padding(0, 6, 0, 10), style.Gap(6), style.Align(style.Center), style.Radius(t.Radius), style.Background(style.Palette.
+			Background)).Style(colorMotion())
 		box.Children(func() {
-			ui.Icon(c, iconGitCommit).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-			refEl = ui.TextInputBase(c.Key("board-link-ref"), &a.board.linkRef).
-				Label(tr("输入提交哈希或引用")).
-				Placeholder(tr("例如 HEAD、main 或提交哈希前缀")).
-				Bind(&a.board.linkInput).
-				FontSize(13).
-				Disabled(a.board.linkBusy).
-				Grow(1).MinWidth(0).FocusRing(false).AutoFocus()
-			if refEl.Changed() {
-				a.board.linkErr = ""
+			ui.Icon(iconGitCommit).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+			if a.board.linkRefSig == nil {
+				a.board.linkRefSig = draftSignal(&a.board.linkRef)
 			}
-			if a.board.linkRef != "" && !a.board.linkBusy {
-				if closeIconButton(c, "board-link-ref-clear", tr("清空")).Clicked() {
+			refEl = ui.TextInputBase(a.board.linkRefSig).
+				Placeholder(tr("例如 HEAD、main 或提交哈希前缀")).Key("board-link-ref").
+				Label(tr("输入提交哈希或引用")).
+				Ref(&a.board.linkInput).
+				Style(style.FontSize(13), style.Grow(1), style.MinWidth(0)).Disabled(a.board.linkBusy).
+				FocusRing(false).AutoFocus()
+			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+			refEl.OnChange(func() {
+				a.board.linkErr = ""
+			})
+			ui.Show(func() bool {
+				return a.board.linkRefSig.Get() != "" && !a.board.linkBusy
+			}, func() {
+				closeIconButton("board-link-ref-clear", tr("清空")).OnClick(func() {
 					a.board.linkRef = ""
+					a.board.linkRefSig.Set("")
 					a.board.linkErr = ""
 					refEl.Focus()
-				}
-			}
+				})
+			})
 		})
-		border := t.Border
+		border := style.Palette.Border
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		switch {
 		case a.board.linkErr != "":
-			border = t.Danger
+			border = style.Palette.Danger
 		case refEl.Focused():
-			border = t.Accent
-			box.Shadow(0, 0, 0, 2, t.Accent.Alpha(0.15))
-		case box.Hovered():
-			border = t.TextMuted.Alpha(0.6)
+			border = style.Palette.Accent
+			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+			box.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: style.Palette.Accent.Alpha(0.15)}))
 		}
-		box.Border(1, border)
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		box.Style(style.BorderWidth(1), style.BorderColor(border), style.Hover(style.BorderColor(style.Palette.TextMuted.Alpha(0.6))))
 	})
 	return refEl
 }
 
-func (a *app) linkCommitRecentPicker(c *ui.Context) {
-	t := c.Theme()
+func (a *app) linkCommitRecentPicker() {
 	var matchedTab *repoTab
 	for _, tab := range a.tabs {
 		if normalizeBoardRepo(tab.path) == normalizeBoardRepo(a.board.linkRepo) {
@@ -304,20 +339,22 @@ func (a *app) linkCommitRecentPicker(c *ui.Context) {
 	}
 	trimmedRef := strings.ToLower(strings.TrimSpace(a.board.linkRef))
 
-	ui.Column(c.Key("board-link-recent-sec")).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("或从近期提交选择")).FontSize(12.5).FontWeight(500).TextColor(t.TextMuted)
-			ui.Box(c).Grow(1)
+	ui.Column().Key("board-link-recent-sec").Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Text(tr("或从近期提交选择")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+			ui.Box().Style(style.Grow(1))
 			if matchedTab.branch != "" {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Icon(c, iconGitBranch).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
-					ui.Text(c, matchedTab.branch).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Icon(iconGitBranch).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					ui.Text(matchedTab.branch).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				})
 			}
 		})
 
-		ui.Column(c.Key("board-link-recent-list")).FillWidth().Padding(4).Gap(2).
-			Radius(8).Background(t.Surface.Alpha(0.45)).Border(1, t.Border).Children(func() {
+		// TODO(mygo 1.0): .Background(style.Palette.Surface.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Key("board-link-recent-list").Style(style.Width(style.Fill), style.Padding(4), style.Gap(2), style.Radius(8), style.Background(style.Palette.
+			Surface.Alpha(0.45)), style.BorderWidth(1), style.BorderColor(style.Palette.
+			Border)).Children(func() {
 			for _, cm := range recent {
 				hexStr := hashHex(cm.hash)
 				short := hexStr[:7]
@@ -340,59 +377,62 @@ func (a *app) linkCommitRecentPicker(c *ui.Context) {
 					tip += "\n" + tr("已关联到此任务")
 				}
 
-				row := ui.ButtonBase(c.Key("board-link-pick-"+hexStr)).
+				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+				row := ui.ButtonBase().Key("board-link-pick-"+hexStr).
 					Label(short+" "+subj).
 					Tooltip(tip).
-					FillWidth().Padding(6, 8).Radius(6).Justify(ui.Start).
-					Cursor(ui.CursorPointer).Transition(colorMotion()).Disabled(a.board.linkBusy)
-				switch {
-				case selected:
-					row.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.4))
-				case row.Pressed():
-					row.Background(t.SurfacePressed).Border(1, ui.Transparent)
-				case row.Hovered():
-					row.Background(t.SurfaceHover).Border(1, ui.Transparent)
-				default:
-					row.Border(1, ui.Transparent)
-				}
+					Style(style.Width(style.Fill), style.Padding(6, 8), style.Radius(6), style.Justify(style.Start), style.Cursor(style.CursorPointer)).Style(colorMotion()).Disabled(a.board.linkBusy)
+				// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+				row.Style(style.BorderWidth(1), style.BorderColor(style.Transparent), style.When(func() bool { return selected }, style.Background(style.Palette.Accent.Alpha(0.12)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4))), style.When(func() bool { return !(selected) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderWidth(1), style.BorderColor(style.Transparent))), style.When(func() bool { return !(selected) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.BorderWidth(1), style.BorderColor(style.Transparent))))
 
 				row.Children(func() {
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						hashBg := t.SurfaceHover
-						hashFg := t.TextMuted
+					ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+						hashBg := style.Palette.SurfaceHover
+						hashFg := style.Palette.TextMuted
 						if selected {
-							hashBg = t.Accent.Alpha(0.16)
-							hashFg = t.Accent
+							hashBg = style.Palette.Accent.Alpha(0.16)
+							hashFg = style.Palette.Accent
 						}
-						ui.Row(c).Padding(1, 6).Radius(4).Background(hashBg).Shrink(0).Children(func() {
-							ht := ui.Text(c, short).Font(currentMonoFont()).FontSize(11.5).TextColor(hashFg).SingleLine()
+						ui.Row().Style(style.Padding(1, 6), style.Radius(4), style.Background(hashBg), style.NoShrink(true)).Children(func() {
+							ht := ui.Text(short).Style(style.Font(currentMonoFont()), style.FontSize(11.5), style.TextColor(hashFg), style.SingleLine(true))
 							if selected {
-								ht.FontWeight(600)
+								// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+								ht.Style(style.FontWeight(600))
 							}
 						})
-						subEl := ui.Text(c, subj).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
+						subEl := ui.Text(subj).Style(style.FontSize(12.5), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 						switch {
 						case selected:
-							subEl.FontWeight(500).TextColor(t.Text)
+							// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+							subEl.Style(style.FontWeight(500)).Style(style.TextColor(style.Palette.Text))
 						case alreadyLinked:
-							subEl.TextColor(t.TextMuted)
+							// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+							subEl.Style(style.TextColor(style.Palette.TextMuted))
 						default:
-							subEl.TextColor(t.Text)
+							// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+							subEl.Style(style.TextColor(style.Palette.Text))
 						}
+						// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						switch {
 						case selected:
-							ui.Icon(c, iconCheck).Size(14, 14).TextColor(t.Accent).Shrink(0)
+							ui.Icon(iconCheck).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.Accent), style.NoShrink(true))
 						case alreadyLinked:
-							ui.Icon(c, iconLink).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+							ui.Icon(iconLink).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 						case cm.when > 0:
-							ui.Text(c, time.Unix(cm.when, 0).Local().Format("01-02")).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(0)
+							ui.Text(time.Unix(cm.when, 0).Local().Format("01-02")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 						}
 					})
 				})
-				if row.Clicked() {
+				// TODO(mygo 1.0): this handler changes a.board.linkRef, a.board.linkErr, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				row.OnClick(func() {
 					a.board.linkRef = hexStr
+					if a.board.linkRefSig != nil {
+						a.board.linkRefSig.Set(hexStr)
+					}
 					a.board.linkErr = ""
-				}
+				})
 			}
 		})
 	})
@@ -442,45 +482,49 @@ func (a *app) submitBoardLinkCommit() {
 	}()
 }
 
-func (a *app) boardSnippetModal(c *ui.Context) {
+func (a *app) boardSnippetModal() {
 	snippet := boardRuleSnippet()
-	appModal(c.Key("board-snippet-modal"), &a.board.showSnippet, tr("Agent 看板协作规则"), 560, false, func() {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.TextArea(c.Key("board-snippet-text"), &snippet).Font(currentMonoFont()).FontSize(12).ReadOnly(true).Height(210).FillWidth()
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-snippet-modal", &a.board.showSnippet, tr("Agent 看板协作规则"), 560, false, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+			// TODO(mygo 1.0): ui.TextArea takes a signal in 1.0, not a pointer: keep snippet in a *ui.Signal and pass it
+			ui.TextArea(draftSignal(&snippet)).Key("board-snippet-text").Style(style.Font(currentMonoFont()), style.FontSize(12), style.Height(210), style.Width(style.Fill)).ReadOnly(true)
 		})
 	}, func() {
-		copyTextButton(c, "board-snippet-copy", "复制规则", snippet)
-		if ui.PrimaryButton(c.Key("board-snippet-close"), tr("完成")).Clicked() {
+		copyTextButton("board-snippet-copy", "复制规则", snippet)
+		// TODO(mygo 1.0): this handler changes a.board.showSnippet, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.PrimaryButton(tr("完成")).Key("board-snippet-close").OnClick(func() {
 			a.board.showSnippet = false
-		}
+		})
 	})
 }
 
 // boardDeleteTaskModal asks before a task and everything linked to it disappears;
 // there is no undo, so one click in the card menu or drawer must not be enough.
-func (a *app) boardDeleteTaskModal(c *ui.Context) {
+func (a *app) boardDeleteTaskModal() {
 	open := a.board.deleteTaskID != ""
 	if !open {
 		return
 	}
 	id := a.board.deleteTaskID
-	t := c.Theme()
+
 	task, ok := boardTaskByID(a.board.file.Tasks, id)
 	label := id
 	if ok {
 		label = task.ID + " " + task.Title
 	}
-	appModal(c.Key("board-delete-task-modal"), &open, tr("删除看板任务"), 420, false, func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(t.Text)
-			ui.Text(c, tr("任务和它的关联提交、备注会一起删除，无法恢复。")).FontSize(12.5).TextColor(t.TextMuted)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-delete-task-modal", &open, tr("删除看板任务"), 420, false, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+			ui.Text(label).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text))
+			ui.Text(tr("任务和它的关联提交、备注会一起删除，无法恢复。")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
 		})
 	}, func() {
-		if ui.Button(c.Key("board-delete-cancel"), tr("取消")).Clicked() {
-			open = false
-		}
-		if dangerButton(c, "board-delete-confirm", tr("确认删除")).Clicked() {
-			open = false
+		ui.Button(tr("取消")).Key("board-delete-cancel").OnClick(func() {
+			a.board.deleteTaskID = ""
+		})
+		dangerButton("board-delete-confirm", tr("确认删除")).OnClick(func() {
+			a.board.deleteTaskID = ""
 			a.changeBoard(func(path boardWriteTarget) (boardFile, error) { return boardDeleteTask(id, path) }, func(err error) {
 				if err != nil {
 					a.setBanner(err.Error(), "")
@@ -488,16 +532,13 @@ func (a *app) boardDeleteTaskModal(c *ui.Context) {
 					a.forgetBoardTaskDraft(id)
 				}
 			})
-		}
+		})
 	})
-	if !open {
-		a.board.deleteTaskID = ""
-	}
 }
 
 // boardDeleteNoteModal asks before removing a note from a task; notes have no
 // undo, so clicking the trash icon opens a confirmation dialog first.
-func (a *app) boardDeleteNoteModal(c *ui.Context) {
+func (a *app) boardDeleteNoteModal() {
 	open := a.board.deleteNoteTaskID != "" && a.board.deleteNoteID != ""
 	if !open {
 		return
@@ -521,24 +562,25 @@ func (a *app) boardDeleteNoteModal(c *ui.Context) {
 		a.board.deleteNoteID = ""
 		return
 	}
-	t := c.Theme()
+
 	preview := strings.Join(strings.Fields(note.Text), " ")
 	if runes := []rune(preview); len(runes) > 120 {
 		preview = string(runes[:120]) + "…"
 	}
-	appModal(c.Key("board-delete-note-modal"), &open, tr("删除备注"), 420, false, func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-delete-note-modal", &open, tr("删除备注"), 420, false, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
 			if preview != "" {
-				ui.Text(c, preview).FontSize(13).FontWeight(500).TextColor(t.Text)
+				ui.Text(preview).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text))
 			}
-			ui.Text(c, tr("备注删除后无法恢复。")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(tr("备注删除后无法恢复。")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
 		})
 	}, func() {
-		if ui.Button(c.Key("board-delete-note-cancel"), tr("取消")).Clicked() {
-			open = false
-		}
-		if dangerButton(c, "board-delete-note-confirm", tr("确认删除")).Clicked() {
-			open = false
+		ui.Button(tr("取消")).Key("board-delete-note-cancel").OnClick(func() {
+			a.board.deleteNoteTaskID, a.board.deleteNoteID = "", ""
+		})
+		dangerButton("board-delete-note-confirm", tr("确认删除")).OnClick(func() {
+			a.board.deleteNoteTaskID, a.board.deleteNoteID = "", ""
 			a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
 				bf, _, err := boardDeleteNote(taskID, noteID, path)
 				return bf, err
@@ -549,12 +591,8 @@ func (a *app) boardDeleteNoteModal(c *ui.Context) {
 					a.board.editingNoteID, a.board.editingNoteText = "", ""
 				}
 			})
-		}
+		})
 	})
-	if !open {
-		a.board.deleteNoteTaskID = ""
-		a.board.deleteNoteID = ""
-	}
 }
 
 func (a *app) linkCommitToBoardTask(tab *repoTab, cm commit, taskID string) {
@@ -752,7 +790,8 @@ func (a *app) executeBoardImport() {
 			return
 		}
 		a.resetBoardAfterReplace()
-		a.applyBoardFile(bf, nil)
+		// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+		a.applyBoardFile(bf)
 		a.board.loaded = true
 		if len(warnings) > 0 {
 			a.setBanner(warnings[0], "")
@@ -793,6 +832,7 @@ func (a *app) pickRemapRepoDir(idx int) {
 }
 
 func (a *app) openBoardBackupsModal() {
+	defer a.updateWindowPage()
 	items, err := listBoardBackups()
 	if err != nil {
 		a.board.backups = nil
@@ -828,7 +868,8 @@ func (a *app) restoreBoardFromBackup(backupPath string) {
 			return
 		}
 		a.resetBoardAfterReplace()
-		a.applyBoardFile(bf, nil)
+		// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+		a.applyBoardFile(bf)
 		a.board.loaded = true
 		if len(warnings) > 0 {
 			a.setBanner(warnings[0], "")
@@ -839,6 +880,7 @@ func (a *app) restoreBoardFromBackup(backupPath string) {
 }
 
 func (a *app) openBoardStorageModal() {
+	defer a.updateWindowPage()
 	a.refreshBoardStorageInfo()
 	a.board.storageErr = ""
 	a.board.showStorageModal = true
@@ -948,7 +990,8 @@ func (a *app) applySwitchBoardDir(targetDir string, strategy boardDirSwitchStrat
 			a.resetBoardAfterReplace()
 		}
 		a.board.loadedPath = targetPath
-		a.applyBoardFile(bf, nil)
+		// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+		a.applyBoardFile(bf)
 		a.board.loaded = true
 		if keepDraft {
 			a.commitBoardDrafts()
@@ -957,27 +1000,31 @@ func (a *app) applySwitchBoardDir(targetDir string, strategy boardDirSwitchStrat
 	})
 }
 
-func (a *app) boardImportModal(c *ui.Context) {
+func (a *app) boardImportModal() {
+	c := ui.Current()
 	if !a.board.showImportModal {
 		return
 	}
 	t := c.Theme()
 	plan := &a.board.importPlan
-	appModal(c.Key("board-import-modal"), &a.board.showImportModal, tr("导入看板备份"), 520, a.board.importBusy, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconFileText).Size(15, 15).TextColor(t.TextMuted).Shrink(0)
-				ui.Text(c, filepath.Base(plan.SourcePath)).FontSize(13).FontWeight(500).TextColor(t.Text).
-					SingleLine().Grow(1).MinWidth(0).Tooltip(plan.SourcePath)
-				ui.Text(c, fmt.Sprintf(tr("%d 个任务"), plan.TotalTasks)).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-import-modal", &a.board.showImportModal, tr("导入看板备份"), 520, a.board.importBusy, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Icon(iconFileText).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				ui.Text(filepath.Base(plan.SourcePath)).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(plan.SourcePath)
+				ui.Textf(tr("%d 个任务"), plan.TotalTasks).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 			})
-			ui.Segmented(c.Key("board-import-mode"), &a.board.importModeIdx, tr("合并到现有看板"), tr("覆盖现有看板")).FillWidth()
+			// TODO(mygo 1.0): ui.Segmented takes a signal in 1.0, not a pointer: keep a.board.importModeIdx in a *ui.Signal and pass it
+			ui.Segmented(draftSignal(&a.board.importModeIdx), tr("合并到现有看板"), tr("覆盖现有看板")).Key("board-import-mode").Style(style.Width(style.Fill))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.board.importModeIdx == 0 && len(plan.ConflictIDs) > 0 {
-				ui.Text(c, fmt.Sprintf(tr("%d 个任务编号冲突，导入时将自动重新编号。"), len(plan.ConflictIDs))).
-					FontSize(12.5).TextColor(t.TextMuted)
+				ui.Textf(tr("%d 个任务编号冲突，导入时将自动重新编号。"), len(plan.ConflictIDs)).
+					Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.board.importModeIdx == 1 {
-				ui.Text(c, tr("覆盖将替换当前所有任务，操作前会自动备份。")).FontSize(12.5).TextColor(t.Danger)
+				ui.Text(tr("覆盖将替换当前所有任务，操作前会自动备份。")).Style(style.FontSize(12.5), style.TextColor(style.Palette.Danger))
 			}
 			hasUnmatched := false
 			for _, m := range plan.RepoMappings {
@@ -987,165 +1034,185 @@ func (a *app) boardImportModal(c *ui.Context) {
 				}
 			}
 			if hasUnmatched {
-				ui.Divider(c)
-				ui.Text(c, tr("仓库路径映射")).FontSize(12.5).FontWeight(500).TextColor(t.Text)
+				ui.Divider()
+				ui.Text(tr("仓库路径映射")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text))
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for i := range plan.RepoMappings {
 					idx := i
 					m := plan.RepoMappings[idx]
 					if m.Status == "matched" {
 						continue
 					}
-					ui.Row(c.Key(fmt.Sprintf("remap-repo-%d", idx))).FillWidth().Padding(8, 10).Gap(8).
-						AlignItems(ui.Center).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, repoTitle(m.OldPath)).FontSize(12.5).FontWeight(500).TextColor(t.Text).SingleLine()
+					ui.Row().Key(fmt.Sprintf("remap-repo-%d", idx)).Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(8), style.Align(style.Center), style.Radius(t.Radius), style.Background(style.Palette.
+						Surface), style.BorderWidth(1), style.BorderColor(style.Palette.
+						Border)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								ui.Text(repoTitle(m.OldPath)).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
 								if m.Status == "suggested" {
-									chip(c, "suggested", tr("已自动匹配"), chipStyle{Text: t.Accent, Background: t.Accent.Alpha(0.12), FontSize: 10})
+									chip("suggested", tr("已自动匹配"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
 								} else {
-									chip(c, "missing", tr("未在本机找到"), chipStyle{Text: t.Warning, Background: t.Warning.Alpha(0.12), FontSize: 10})
+									chip("missing", tr("未在本机找到"), chipStyle{Text: style.Palette.Warning, Background: style.Palette.Warning.Alpha(0.12), FontSize: 10})
 								}
 							})
 							sub := m.OldPath
 							if m.ChosenPath != "" {
 								sub = homePath(m.ChosenPath)
 							}
-							ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Tooltip(sub)
+							ui.Text(sub).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(sub)
 						})
-						if ui.Button(c.Key(fmt.Sprintf("remap-pick-%d", idx)), tr("选择目录…")).Padding(3, 8).FontSize(12).Disabled(a.picking).Clicked() {
+						ui.Button(tr("选择目录…")).Key(fmt.Sprintf("remap-pick-%d", idx)).Style(style.Padding(3, 8), style.FontSize(12)).Disabled(a.picking).OnClick(func() {
 							a.pickRemapRepoDir(idx)
-						}
+						})
 					})
 				}
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.board.importErr != "" {
-				ui.Text(c, trMessage(a.board.importErr)).FontSize(12).TextColor(t.Danger)
+				ui.Text(trMessage(a.board.importErr)).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 			}
 		})
 	}, func() {
-		if ui.Button(c.Key("board-import-cancel"), tr("取消")).Disabled(a.board.importBusy).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.board.showImportModal, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("board-import-cancel").Disabled(a.board.importBusy).OnClick(func() {
 			a.board.showImportModal = false
-		}
+		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.board.importModeIdx == 1 {
-			if dangerButton(c, "board-import-confirm", tr("确认覆盖")).Disabled(a.board.importBusy).Clicked() {
+			dangerButton("board-import-confirm", tr("确认覆盖")).Disabled(a.board.importBusy).OnClick(func() {
 				a.executeBoardImport()
-			}
+			})
 		} else {
-			if ui.PrimaryButton(c.Key("board-import-confirm"), tr("确认导入")).Disabled(a.board.importBusy).Clicked() {
+			ui.PrimaryButton(tr("确认导入")).Key("board-import-confirm").Disabled(a.board.importBusy).OnClick(func() {
 				a.executeBoardImport()
-			}
+			})
 		}
 	})
 }
 
-func (a *app) boardBackupRestoreModal(c *ui.Context) {
+func (a *app) boardBackupRestoreModal() {
+	c := ui.Current()
 	if !a.board.showBackupsModal {
 		return
 	}
 	t := c.Theme()
-	appModal(c.Key("board-backups-modal"), &a.board.showBackupsModal, tr("恢复自动备份"), 500, a.board.storageBusy, func() {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-backups-modal", &a.board.showBackupsModal, tr("恢复自动备份"), 500, a.board.storageBusy, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.board.backupsErr != "" {
-				ui.Text(c, trMessage(a.board.backupsErr)).FontSize(12).TextColor(t.Danger)
+				ui.Text(trMessage(a.board.backupsErr)).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if len(a.board.backups) == 0 {
-				ui.Column(c).FillWidth().Padding(18).Center().Children(func() {
-					ui.Text(c, tr("暂无自动备份")).FontSize(13).TextColor(t.TextMuted)
+				ui.Column().Style(style.Width(style.Fill), style.Padding(18), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Text(tr("暂无自动备份")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 				})
 				return
 			}
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for i, b := range a.board.backups {
 				backup := b
-				ui.Row(c.Key(fmt.Sprintf("backup-item-%d", i))).FillWidth().Padding(9, 12).Gap(10).
-					AlignItems(ui.Center).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, backup.CreatedAt.Local().Format("2006-01-02 15:04:05")).FontSize(13).FontWeight(500).TextColor(t.Text)
-							chip(c, "reason", boardBackupReasonLabel(backup.Reason), chipStyle{Text: t.TextMuted, Background: t.Border.Alpha(0.4), FontSize: 10})
+				ui.Row().Key(fmt.Sprintf("backup-item-%d", i)).Style(style.Width(style.Fill), style.Padding(9, 12), style.Gap(10), style.Align(style.Center), style.Radius(t.Radius), style.Background(style.Palette.
+					Surface), style.BorderWidth(1), style.BorderColor(style.Palette.
+					Border)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+							ui.Text(backup.CreatedAt.Local().Format("2006-01-02 15:04:05")).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text))
+							chip("reason", boardBackupReasonLabel(backup.Reason), chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 10})
 						})
-						ui.Text(c, fmt.Sprintf(tr("%d 个任务"), backup.TaskCount)).FontSize(12).TextColor(t.TextMuted)
+						ui.Textf(tr("%d 个任务"), backup.TaskCount).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 					})
-					if ui.Button(c.Key(fmt.Sprintf("backup-restore-%d", i)), tr("恢复")).Padding(4, 10).FontSize(12).Clicked() {
+					ui.Button(tr("恢复")).Key(fmt.Sprintf("backup-restore-%d", i)).Style(style.Padding(4, 10), style.FontSize(12)).OnClick(func() {
 						a.restoreBoardFromBackup(backup.Path)
-					}
+					})
 				})
 			}
 		})
 	}, func() {
-		if ui.Button(c.Key("board-backups-close"), tr("完成")).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.board.showBackupsModal, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("完成")).Key("board-backups-close").OnClick(func() {
 			a.board.showBackupsModal = false
-		}
+		})
 	})
 }
 
-func (a *app) boardStorageModal(c *ui.Context) {
+func (a *app) boardStorageModal() {
+	c := ui.Current()
 	if !a.board.showStorageModal {
 		return
 	}
 	t := c.Theme()
 	info := a.currentBoardStorageInfo()
-	appModal(c.Key("board-storage-modal"), &a.board.showStorageModal, tr("看板数据目录"), 480, false, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).
-				Radius(t.Radius).Background(t.Surface).Border(1, t.Border).Children(func() {
-				ui.Icon(c, iconFolder).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-				ui.Text(c, homePath(info.ActiveDir)).FontSize(12.5).TextColor(t.Text).
-					SingleLine().Grow(1).MinWidth(0).Tooltip(info.ActiveDir)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-storage-modal", &a.board.showStorageModal, tr("看板数据目录"), 480, false, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(8), style.Align(style.Center), style.Radius(t.Radius), style.Background(style.Palette.
+				Surface), style.BorderWidth(1), style.BorderColor(style.Palette.
+				Border)).Children(func() {
+				ui.Icon(iconFolder).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				ui.Text(homePath(info.ActiveDir)).Style(style.FontSize(12.5), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(info.ActiveDir)
 				if info.IsCustom {
-					chip(c, "custom", tr("自定义"), chipStyle{Text: t.Accent, Background: t.Accent.Alpha(0.12), FontSize: 10})
+					chip("custom", tr("自定义"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
 				}
 			})
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if info.FromEnv {
-				ui.Text(c, tr("当前通过环境变量 XYLRING_BOARD_DIR 指定目录。")).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(tr("当前通过环境变量 XYLRING_BOARD_DIR 指定目录。")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.board.storageErr != "" {
-				ui.Text(c, trMessage(a.board.storageErr)).FontSize(12).TextColor(t.Danger)
+				ui.Text(trMessage(a.board.storageErr)).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 			}
 		})
 	}, func() {
-		if ui.Button(c.Key("board-storage-open"), tr("打开目录")).Clicked() {
+		ui.Button(tr("打开目录")).Key("board-storage-open").OnClick(func() {
 			a.openBoardFolder()
-		}
+		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if info.IsCustom {
-			if ui.Button(c.Key("board-storage-reset"), tr("恢复默认")).Disabled(info.FromEnv || a.picking).Clicked() {
+			ui.Button(tr("恢复默认")).Key("board-storage-reset").Disabled(info.FromEnv || a.picking).OnClick(func() {
 				a.beginSwitchBoardDir(info.DefaultDir)
-			}
+			})
 		}
-		if ui.PrimaryButton(c.Key("board-storage-change"), tr("更改目录…")).Disabled(info.FromEnv || a.picking).Clicked() {
+		ui.PrimaryButton(tr("更改目录…")).Key("board-storage-change").Disabled(info.FromEnv || a.picking).OnClick(func() {
 			a.pickBoardStorageDir()
-		}
+		})
 	})
 }
 
-func (a *app) boardSwitchDirModal(c *ui.Context) {
+func (a *app) boardSwitchDirModal() {
 	if !a.board.showSwitchDirModal {
 		return
 	}
-	t := c.Theme()
-	appModal(c.Key("board-switch-dir-modal"), &a.board.showSwitchDirModal, tr("目标目录已有看板数据"), 480, a.board.storageBusy, func() {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, homePath(a.board.switchTargetDir)).FontSize(12.5).FontWeight(500).TextColor(t.Text).
-				SingleLine().Tooltip(a.board.switchTargetDir)
-			ui.Text(c, fmt.Sprintf(tr("该目录中已有 %d 个任务，请选择处理方式。"), a.board.switchTargetCount)).
-				FontSize(12.5).TextColor(t.TextMuted)
+
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("board-switch-dir-modal", &a.board.showSwitchDirModal, tr("目标目录已有看板数据"), 480, a.board.storageBusy, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+			ui.Text(homePath(a.board.switchTargetDir)).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true)).Tooltip(a.board.switchTargetDir)
+			ui.Textf(tr("该目录中已有 %d 个任务，请选择处理方式。"), a.board.switchTargetCount).
+				Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.board.switchDirErr != "" {
-				ui.Text(c, trMessage(a.board.switchDirErr)).FontSize(12).TextColor(t.Danger)
+				ui.Text(trMessage(a.board.switchDirErr)).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 			}
 		})
 	}, func() {
-		if ui.Button(c.Key("board-switch-cancel"), tr("取消")).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.board.showSwitchDirModal, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("board-switch-cancel").OnClick(func() {
 			a.board.showSwitchDirModal = false
-		}
+		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !a.board.storageNeedsRepair {
-			if dangerButton(c, "board-switch-overwrite", tr("覆盖目标")).Clicked() {
+			dangerButton("board-switch-overwrite", tr("覆盖目标")).OnClick(func() {
 				a.applySwitchBoardDir(a.board.switchTargetDir, boardSwitchOverwriteTarget)
-			}
-			if ui.Button(c.Key("board-switch-merge"), tr("合并过去")).Clicked() {
+			})
+			ui.Button(tr("合并过去")).Key("board-switch-merge").OnClick(func() {
 				a.applySwitchBoardDir(a.board.switchTargetDir, boardSwitchMergeTarget)
-			}
+			})
 		}
-		if ui.PrimaryButton(c.Key("board-switch-use"), tr("使用目标数据")).Clicked() {
+		ui.PrimaryButton(tr("使用目标数据")).Key("board-switch-use").OnClick(func() {
 			a.applySwitchBoardDir(a.board.switchTargetDir, boardSwitchUseTarget)
-		}
+		})
 	})
 }

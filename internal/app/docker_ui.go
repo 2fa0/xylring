@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,6 +33,7 @@ func dockerReposSupported() bool {
 }
 
 func (a *app) openDockerRepoDialog() {
+	defer a.updateWindowPage()
 	if !dockerReposSupported() {
 		a.setBanner(tr("Windows 暂不支持容器仓库"), "")
 		return
@@ -138,101 +140,112 @@ func (a *app) submitDockerRepo() {
 	}()
 }
 
-func (a *app) dockerRepoModal(c *ui.Context) {
+func (a *app) dockerRepoModal() {
+	c := ui.Current()
 	d := &a.docker
 	if !d.open {
 		return
 	}
 	theme := c.Theme()
-	appModal(c.Key("docker-repo-modal"), &d.open, tr("打开容器仓库"), 560, d.busy, func() {
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("docker-repo-modal", &d.open, tr("打开容器仓库"), 560, d.busy, func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !dockerReposSupported() {
-			ui.Text(c, tr("Windows 暂不支持容器仓库")).FontSize(12).TextColor(theme.Danger)
+			ui.Text(tr("Windows 暂不支持容器仓库")).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 			return
 		}
 		if d.busy && len(d.containers) == 0 && d.err == "" {
-			busyRow(c, "docker-loading", tr("正在读取容器列表…"), "")
+			busyRow("docker-loading", tr("正在读取容器列表…"), "")
 			return
 		}
 		if d.err != "" {
-			settingsNotice(c, "docker-error", d.err, theme.Danger)
+			settingsNotice("docker-error", d.err, s.Palette.Danger)
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.context.Name != "" {
-			ui.Row(c.Key("docker-context")).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconContainer).Size(13, 13).TextColor(theme.TextMuted).Shrink(0)
-				ui.Text(c, dockerContextLabel(d.context)).FontSize(11.5).TextColor(theme.TextMuted).SingleLine().MinWidth(0)
+			ui.Row().Key("docker-context").Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconContainer).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(dockerContextLabel(d.context)).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
 			})
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(d.containers) == 0 && !d.busy {
-			emptyHint(c, "docker-no-containers", emptyHintProps{
+			emptyHint("docker-no-containers", emptyHintProps{
 				Icon:  iconContainer,
 				Title: tr("没有运行中的容器"),
 			})
 		} else {
-			ui.Text(c, tr("运行中的容器")).FontSize(12).TextColor(theme.TextMuted)
-			ui.Column(c.Key("docker-container-list")).FillWidth().Gap(2).Children(func() {
+			ui.Text(tr("运行中的容器")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Column().Key("docker-container-list").Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				for i, container := range d.containers {
 					selected := i == d.selected
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("docker-container-%d", i))).
-						FillWidth().Padding(8, 10).Gap(10).Radius(theme.Radius).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorMotion()).
+					// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+					row := ui.ButtonBase().Key(fmt.Sprintf("docker-container-%d", i)).
+						Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Radius(theme.Radius), s.Align(s.Center), s.Cursor(s.CursorPointer)).Style(colorMotion()).
 						Tooltip(container.ID).Disabled(d.busy)
-					switch {
-					case selected:
-						row.Background(theme.Accent.Alpha(0.14)).Border(1, theme.Accent.Alpha(0.5))
-					case row.Hovered():
-						row.Background(theme.SurfaceHover)
-					}
+					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+					row.Style(s.When(func() bool { return selected }, s.Background(s.Palette.Accent.Alpha(0.14)), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.5))), s.When(func() bool { return !(selected) }, s.Hover(s.Background(s.Palette.SurfaceHover))))
 					row.Children(func() {
-						ui.Icon(c, iconContainer).Size(16, 16).TextColor(theme.TextMuted).Shrink(0)
+						ui.Icon(iconContainer).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 						// 一行只放主文案和一个类型标记：镜像说明这是哪类容器。
-						ui.Text(c, container.Name).FontSize(13).FontWeight(600).SingleLine().MinWidth(0).Grow(1)
-						ui.Text(c, container.Image).FontSize(11.5).TextColor(theme.TextMuted).SingleLine().MaxWidthPercent(45).Shrink(0)
+						ui.Text(container.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true), s.MinWidth(0), s.Grow(1))
+						ui.Text(container.Image).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MaxWidth(s.Percent(45)), s.NoShrink(true))
 						if selected {
-							ui.Icon(c, iconCheck).Size(13, 13).TextColor(theme.Accent).Shrink(0)
+							ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent), s.NoShrink(true))
 						}
 					})
-					if row.Clicked() {
+					row.OnClick(func() {
 						a.selectDockerContainer(i)
-					}
+					})
 				}
 			})
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.selected >= 0 && d.selected < len(d.containers) {
 			if candidate := a.dockerDraftCandidate(d.containers[d.selected]); candidate != nil {
-				ui.Checkbox(c.Key("docker-carry-draft"), &d.carryDraft, tr("带入旧容器的提交草稿")).Tooltip(candidate.Repo)
+				// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.carryDraft in a *ui.Signal and pass it
+				ui.Checkbox(draftSignal(&d.carryDraft), tr("带入旧容器的提交草稿")).Key("docker-carry-draft").Tooltip(candidate.Repo)
 			} else {
 				d.carryDraft = false
 			}
 		}
-		input := ui.TextInput(c.Key("docker-repo-path"), &d.path).
+		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.path in a *ui.Signal and pass it
+		input := ui.TextInput(draftSignal(&d.path)).
+			Placeholder("/workspace/api").Key("docker-repo-path").
 			Label(tr("容器内仓库路径")).
-			Placeholder("/workspace/api").
-			FillWidth().Disabled(d.busy)
-		ui.Row(c.Key("docker-path-suggestions")).Wrap().Gap(6).Children(func() {
+			Style(s.Width(s.Fill)).Disabled(d.busy)
+		ui.Row().Key("docker-path-suggestions").Style(s.Wrap(true), s.Gap(6)).Children(func() {
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, suggestion := range d.suggestions {
 				p := suggestion
 				if p == d.path {
 					continue
 				}
-				if ui.Button(c.Key("docker-path-"+p), p).MaxWidthPercent(100).Tooltip(p).Disabled(d.busy).Clicked() {
+				// TODO(mygo 1.0): this handler changes d.path, d.pathEdited, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				ui.Button(p).Key("docker-path-" + p).Style(s.MaxWidth(s.Percent(100))).Tooltip(p).Disabled(d.busy).OnClick(func() {
 					d.path = p
 					d.pathEdited = true
-				}
+				})
 			}
 		})
-		if input.Changed() {
+		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+		input.OnChange(func() {
 			d.pathEdited = true
-		}
-		if input.Submitted() && !d.busy {
-			a.submitDockerRepo()
-		}
+		})
+		// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
+		input.OnShortcut(0, ui.KeyEnter, func() {
+			if !d.busy {
+				a.submitDockerRepo()
+			}
+		})
 	}, func() {
-		if ui.Button(c.Key("docker-cancel"), tr("取消")).Disabled(d.busy).Clicked() {
+		// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("docker-cancel").Disabled(d.busy).OnClick(func() {
 			d.open = false
-		}
-		if ui.PrimaryButton(c.Key("docker-open"), tr("打开")).Disabled(d.busy || d.selected < 0 || strings.TrimSpace(d.path) == "").Clicked() {
+		})
+		ui.PrimaryButton(tr("打开")).Key("docker-open").Disabled(d.busy || d.selected < 0 || strings.TrimSpace(d.path) == "").OnClick(func() {
 			a.submitDockerRepo()
-		}
+		})
 	})
 }
 

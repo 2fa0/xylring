@@ -93,6 +93,19 @@ func (a *app) installMenu() {
 			mygo.Separator(), &mygo.MenuItem{Role: mygo.RoleQuit})
 		items = append([]*mygo.MenuItem{{Role: mygo.RoleAppMenu, Submenu: appMenu}}, items...)
 	}
+	var refreshAfterClick func([]*mygo.MenuItem)
+	refreshAfterClick = func(items []*mygo.MenuItem) {
+		for _, item := range items {
+			if action := item.Click; action != nil {
+				item.Click = func(item *mygo.MenuItem, window *mygo.Window) {
+					action(item, window)
+					a.updateWindowPage()
+				}
+			}
+			refreshAfterClick(item.Submenu)
+		}
+	}
+	refreshAfterClick(items)
 	a.menu = mygo.NewMenu(items)
 	mygo.App.SetMenu(a.menu)
 }

@@ -67,7 +67,7 @@ func TestSettingsUpdateSectionSaysWhyItCannotUpdate(t *testing.T) {
 		t.Fatal("an unregistered updater reported itself usable")
 	}
 	a := &app{}
-	tt := ui.NewTester(func(c *ui.Context) { a.updateSettings(c) }, 760, 260)
+	tt := ui.NewTester(func() { a.updateSettings() }, 760, 260)
 	defer retireTester(tt)
 	tt.Frame()
 	for _, label := range []string{"更新", "自动检查更新", "当前版本 " + defaultVersion, "这个构建不能自更新", "检查更新"} {

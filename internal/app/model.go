@@ -55,6 +55,11 @@ const (
 	worktreeMarkPrunable = "prunable"
 )
 
+// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
+// TODO(mygo 1.0): ui.Selection is gone: a multiple selection is a *ui.Set[K] (ui.NewSet[K]()) given to the collection's .SelectMany, one row a *ui.Signal[K] given to .Select
+// TODO(mygo 1.0): ui.Element is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
+// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
+// TODO(mygo 1.0): ui.OutlineState is gone: ui.Tree and ui.OutlineTable take the items, a key and their children; what is open is .Expanded(set), a *ui.Set of keys
 // repoTab 是一个已导入的仓库。当前只保留读历史和画图谱需要的状态。
 type repoTab struct {
 	dockerProbing     bool
@@ -136,20 +141,20 @@ type repoTab struct {
 	hasMore           bool
 	authors           map[string]string
 
-	list               ui.ListState
+	list               commitListState
 	commitTableMainW   float32
 	commitTableColMask uint8
-	selection          ui.Selection[any]
+	selection          *ui.Set[[20]byte]
 	selected           int
 
-	inspecting    [20]byte
-	inspectParent int
+	inspecting        [20]byte
+	inspectParent     int
 	inspectSplit      float32
 	diffOpen          bool
 	diffMaximized     bool
 	diffSidebarPinned bool
 	diffFrom          [20]byte
-	diffTo        [20]byte
+	diffTo            [20]byte
 
 	focusFileList           bool
 	rightInspectorClickFile string
@@ -165,13 +170,30 @@ type repoTab struct {
 	branchFilter      string
 	searchText        string
 	searchKind        string
-	searchInput       ui.Handle
+	searchInput       ui.Element
 	searchSuggestOpen bool
 	historyBack       *historyLocation
 	fileBack          *historyLocation
 	restore           *historyLocation
 	restoreFile       string
-	restoreDiff       *historyLocation
+	// searchQuery is the text of the search field, which its suggestions
+	// follow as it is typed.
+	searchQuery *ui.Signal[string]
+	// commitMsgSig is the commit message box's text, which the card's
+	// expansion follows as it is typed or set.
+	commitMsgSig *ui.Signal[string]
+	// detailsSig drives the inline commit details card, so opening and
+	// closing it animates without remaking the card.
+	detailsSig *ui.Signal[bool]
+	// reviewRev moves as files are marked read, so the list and its
+	// header count follow.
+	reviewRev *ui.Signal[uint64]
+	// focusSearch asks the next build of the search field to take the focus,
+	// as a remade toolbar drops the focus a shortcut gave.
+	focusSearch bool
+	// anchorTop is the commit kept at the list's top across a reload.
+	anchorTop   [20]byte
+	restoreDiff *historyLocation
 
 	worktree           bool
 	worktreeCount      int
@@ -190,18 +212,15 @@ type repoTab struct {
 	compareErr           string
 	compareGen           int
 	compareCancel        context.CancelFunc
-	fileList             ui.ListState
-	fileListScroll       ui.ScrollState
-	fileListScrollY      float32
+	fileList             fileListState
+	fileListScroll       *ui.ScrollState
+	fileListRevision     *ui.Signal[uint64]
 	fileSel              int
 	fileFilter           string
-	fileFilterInput      ui.Handle
-	fileOutline          ui.OutlineState[string]
-	fileTreeScroll       ui.ScrollState
-	fileTreeScrollY      float32
-	fileHover            ui.Handle
-	fileHoverID          string
-	fileHoverY           float32
+	fileFilterText       *ui.Signal[string]
+	fileFilterInput      ui.Element
+	fileOutline          fileOutlineState
+	fileTreeScroll       *ui.ScrollState
 	fileOutlineSel       int
 	fileTreeKey          string
 	fileTreeFilter       string
@@ -224,7 +243,7 @@ type repoTab struct {
 	pendingFileTabKey    string
 	pendingFileTabGen    int
 	fileTabs             []*fileDiffTab
-	fileTabsScroll       ui.ScrollState
+	fileTabsScroll       *ui.ScrollState
 	fileTabsScrollTarget float32
 	contentTab           int // 0 is history; the remaining tabs are file snapshots.
 	nextFileTabID        int
@@ -272,15 +291,18 @@ func (n diffNote) noteLabel() string {
 
 func newTab(id int, path string) *repoTab {
 	return &repoTab{
-		id:             id,
-		path:           path,
-		title:          repoTitle(path),
-		selected:       -1,
-		fileSel:        -1,
-		fileOutlineSel: -1,
-		authors:        map[string]string{},
-		refs:           map[[20]byte][]refInfo{},
-		searchKind:     "说明",
+		id:               id,
+		path:             path,
+		title:            repoTitle(path),
+		selected:         -1,
+		selection:        ui.NewSet[[20]byte](),
+		fileSel:          -1,
+		fileListRevision: ui.NewSignal(uint64(0)),
+		fileOutline:      newFileOutlineState(),
+		fileOutlineSel:   -1,
+		authors:          map[string]string{},
+		refs:             map[[20]byte][]refInfo{},
+		searchKind:       "说明",
 	}
 }
 

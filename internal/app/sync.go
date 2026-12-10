@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -195,7 +196,7 @@ func (a *app) requestPush(tab *repoTab) {
 	a.showPush = true
 }
 
-func (a *app) pushModal(c *ui.Context) {
+func (a *app) pushModal() {
 	if !a.showPush {
 		return
 	}
@@ -204,16 +205,18 @@ func (a *app) pushModal(c *ui.Context) {
 		a.showPush = false
 		return
 	}
-	appModal(c.Key("push-confirm-modal"), &a.showPush, tr("推送当前分支？"), 420, false, func() {
-		ui.Text(c, displayBranch(a.push.branch)+" → "+a.push.upstream).
-			FontSize(12).Font(currentMonoFont()).TextColor(c.Theme().TextMuted)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("push-confirm-modal", &a.showPush, tr("推送当前分支？"), 420, false, func() {
+		ui.Text(displayBranch(a.push.branch)+" → "+a.push.upstream).
+			Style(style.FontSize(12), style.Font(currentMonoFont()), style.TextColor(style.Palette.TextMuted))
 	}, func() {
-		if ui.Button(c.Key("push-cancel"), tr("取消")).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.showPush, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("push-cancel").OnClick(func() {
 			a.showPush = false
-		}
-		if ui.PrimaryButton(c.Key("push-confirm"), tr("推送")).Clicked() {
+		})
+		ui.PrimaryButton(tr("推送")).Key("push-confirm").OnClick(func() {
 			a.showPush = false
 			a.quickPush(tab)
-		}
+		})
 	})
 }

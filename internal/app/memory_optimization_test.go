@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -184,12 +185,12 @@ func TestFileTreeCacheInvalidatesOnReplacementAndFilter(t *testing.T) {
 	tab := newTab(1, "/unused")
 	tab.compareFiles = []fileChange{{path: "dir/one.go"}, {path: "dir/two.go"}}
 	tab.prepareFileTree()
-	tab.fileFilter = "two"
+	tab.setFileFilter("two")
 	if tree := tab.prepareFileTree(); len(tree.nodes) != 2 {
 		t.Fatalf("filter did not invalidate tree: %+v", tree.nodes)
 	}
 	tab.compareFiles = []fileChange{{path: "dir/new.go"}, {path: "dir/another.go"}}
-	tab.fileFilter = "new"
+	tab.setFileFilter("new")
 	if tree := tab.prepareFileTree(); tree.nodes["dir/new.go"].dir || len(tree.nodes) != 2 {
 		t.Fatal("replacement did not invalidate tree")
 	}
@@ -200,8 +201,14 @@ func TestSidebarSummaryBatchOnlyChecksVisibleRepos(t *testing.T) {
 	for i := range 500 {
 		a.found = append(a.found, fmt.Sprintf("/repo/%d", i))
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.List(c, &a.repoListState, len(a.found), func(i int) { ui.Text(c, a.found[i]) }).FillHeight()
+	tt := ui.NewTester(func() {
+		// TODO(mygo 1.0): ui.List takes the items and a key in 1.0, not a *ListState: ui.List(items, func(it T) K { … }, func(it T, r ui.ListRow) { … }); what ListState held are the list's methods (.Select, .SelectMany, .FollowEnd, .RowHeight…)
+		rows := make([]sidebarRow, len(a.found))
+		for i, path := range a.found {
+			rows[i].path = path
+		}
+		a.repoListState.view = ui.List(rows, func(row sidebarRow) string { return row.path }, func(row sidebarRow, _ ui.ListRow) { ui.Text(row.path) })
+		a.repoListState.view.Style(s.Height(s.Fill))
 	}, 300, 200)
 	tt.Frame()
 	paths := a.visibleRepoPaths()
@@ -260,8 +267,8 @@ func TestFileTabViewRestoresEvictedSnapshotOnce(t *testing.T) {
 			repo.fileTabs, repo.contentTab = []*fileDiffTab{snapshot}, 1
 			updates := make(chan func(), 8)
 			a := &app{tabs: []*repoTab{repo}, dispatch: func(fn func()) { updates <- fn }}
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Children(func() { a.fileTabPane(c, repo, snapshot) })
+			tt := ui.NewTester(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { a.fileTabPane(repo, snapshot) })
 			}, 1100, 720)
 			gen := snapshot.loadGen
 			tt.Frame()

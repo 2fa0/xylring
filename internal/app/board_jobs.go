@@ -55,7 +55,7 @@ func (a *app) changeBoard(work func(boardWriteTarget) (boardFile, error), done f
 	var err error
 	a.runBoardJob(func() { bf, err = work(target) }, func() {
 		if err == nil {
-			a.applyBoardFile(bf, nil)
+			a.applyBoardFile(bf)
 		}
 		finish(err)
 	})

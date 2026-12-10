@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -61,7 +62,8 @@ func testGraphLinesMeetAcrossRows(t *testing.T, dark bool) {
 			if !s.bot {
 				continue
 			}
-			x := header.X + laneGap/2 + float32(s.a)*laneGap
+			// 表头格子从列的左边缘量起，图谱列的内容从 lanePad 处开始画。
+			x := header.X + lanePad + laneGap/2 + float32(s.a)*laneGap
 			if s.bend == 1 {
 				x += float32(s.b-s.a) * laneGap / 2
 			}
@@ -87,13 +89,13 @@ func TestGraphLaneBendsAreSmooth(t *testing.T) {
 				if reverse {
 					a, b = b, a
 				}
-				tt := ui.NewTester(func(c *ui.Context) {
-					ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-						p.Fill(r, ui.RGB(255, 255, 255), 0)
+				tt := ui.NewTester(func() {
+					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+						p.Fill(r, style.RGB(255, 255, 255), 0)
 						for half := uint8(1); half <= 2; half++ {
 							row := ui.Rect{Y: float32(half-1) * 40, W: r.W, H: 40}
 							path := lanePath(row, seg{a: a, b: b, bend: half})
-							p.Clip(row, 0, func() { p.StrokePath(&path, graphStroke, ui.RGB(0, 0, 0)) })
+							p.Clip(row, 0, func() { p.StrokePath(&path, graphStroke, style.RGB(0, 0, 0)) })
 						}
 					})
 				}, 110, 80)
@@ -166,10 +168,12 @@ func TestGraphReleaseRendering(t *testing.T) {
 func TestGraphCrossingsAndNodeHalos(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dark=%t", dark), func(t *testing.T) {
-			var background ui.Color
-			tt := ui.NewTester(func(c *ui.Context) {
-				background = c.Theme().Background
-				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+			var background style.Color
+			tt := ui.NewTester(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+					// 主题色在绘制时才解析：style.Palette 是跟随主题的 token，
+					// 直接读它的 R/G/B 得到的是 0。
+					background = p.Theme().Background
 					p.Fill(r, background, 0)
 					for half := uint8(1); half <= 2; half++ {
 						row := ui.Rect{Y: float32(half-1) * 40, W: r.W, H: 40}
@@ -189,7 +193,7 @@ func TestGraphCrossingsAndNodeHalos(t *testing.T) {
 			tt.SetDark(dark)
 			tt.Frame()
 			img := tt.Image()
-			near := func(x, y int, color ui.Color) bool {
+			near := func(x, y int, color style.Color) bool {
 				r, g, b, _ := img.At(x, y).RGBA()
 				delta := func(a, b int) int { return max(a-b, b-a) }
 				return delta(int(r>>8), int(color.R)) < 25 && delta(int(g>>8), int(color.G)) < 25 && delta(int(b>>8), int(color.B)) < 25
@@ -252,10 +256,10 @@ func TestGraphSidebarClosedSpacing(t *testing.T) {
 
 // 节点往右的引导点线要淡、要断；父提交缺席时的短桩必须是虚线。
 func TestGraphGuideLineAndBoundaryStub(t *testing.T) {
-	var background ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		background = c.Theme().Background
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+	var background style.Color
+	tt := ui.NewTester(func() {
+		background = style.Palette.Background
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(r, background, 0)
 			item := commit{nodeCol: 0, segs: []seg{
 				{a: 0, b: 0, dash: true},
@@ -392,15 +396,17 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	if !ok {
 		t.Fatal("未找到日期列头")
 	}
-	dragX, dragY := dateHdr.X-12, dateHdr.Y+dateHdr.H/2
-	tt.Press(dragX, dragY)
-	tt.Move(dragX-46, dragY)
-	tt.Release(dragX-46, dragY)
+	// 表头格子的左边缘就是它所在列的左边缘，拖拽点落在条目列右边缘 8px 宽的
+	// 缩放热区内。
+	dragX, dragY := dateHdr.X-4, dateHdr.Y+dateHdr.H/2
+	tt.Press(ui.Point{X: dragX, Y: dragY}, 0)
+	tt.MoveTo(ui.Point{X: dragX - 46, Y: dragY})
+	tt.Release(ui.Point{X: dragX - 46, Y: dragY})
 	tt.Frame()
 
-	provW, ok := tab.list.Columns.Widths["provenance"]
+	provW, ok := tab.list.columnLayout().Widths["provenance"]
 	if !ok || provW >= 220 {
-		t.Fatalf("拖动后年轮列宽未生效: widths=%v", tab.list.Columns.Widths)
+		t.Fatalf("拖动后年轮列宽未生效: widths=%v", tab.list.columnLayout().Widths)
 	}
 
 	if err := tt.Click("关闭详情"); err != nil {
@@ -410,10 +416,10 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
-	if _, frozen := tab.list.Columns.Widths["subject"]; frozen {
-		t.Fatalf("关闭右侧详情栏后 subject 仍被定宽锁死: widths=%v", tab.list.Columns.Widths)
+	if _, frozen := tab.list.columnLayout().Widths["subject"]; frozen {
+		t.Fatalf("关闭右侧详情栏后 subject 仍被定宽锁死: widths=%v", tab.list.columnLayout().Widths)
 	}
-	if got := tab.list.Columns.Widths["provenance"]; got != provW {
+	if got := tab.list.columnLayout().Widths["provenance"]; got != provW {
 		t.Fatalf("用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
 	}
 	closedHashHdr, ok := tt.Find("哈希")
@@ -430,15 +436,15 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	if !ok {
 		t.Fatal("关闭详情后未找到日期列头")
 	}
-	dragX2, dragY2 := closedDateHdr.X-12, closedDateHdr.Y+closedDateHdr.H/2
-	tt.Press(dragX2, dragY2)
-	tt.Move(dragX2+20, dragY2)
-	tt.Release(dragX2+20, dragY2)
+	dragX2, dragY2 := closedDateHdr.X-4, closedDateHdr.Y+closedDateHdr.H/2
+	tt.Press(ui.Point{X: dragX2, Y: dragY2}, 0)
+	tt.MoveTo(ui.Point{X: dragX2 + 20, Y: dragY2})
+	tt.Release(ui.Point{X: dragX2 + 20, Y: dragY2})
 	tt.Frame()
-	if _, frozen := tab.list.Columns.Widths["subject"]; !frozen {
-		t.Fatalf("关闭详情后拖动年轮列未记录 subject 宽度: widths=%v", tab.list.Columns.Widths)
+	if _, frozen := tab.list.columnLayout().Widths["subject"]; !frozen {
+		t.Fatalf("关闭详情后拖动年轮列未记录 subject 宽度: widths=%v", tab.list.columnLayout().Widths)
 	}
-	provW2 := tab.list.Columns.Widths["provenance"]
+	provW2 := tab.list.columnLayout().Widths["provenance"]
 
 	if err := tt.Click("modify document"); err != nil {
 		t.Fatal(err)
@@ -446,10 +452,10 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if _, frozen := tab.list.Columns.Widths["subject"]; frozen {
-		t.Fatalf("再次打开右侧详情栏后 subject 仍被定宽锁死: widths=%v", tab.list.Columns.Widths)
+	if _, frozen := tab.list.columnLayout().Widths["subject"]; frozen {
+		t.Fatalf("再次打开右侧详情栏后 subject 仍被定宽锁死: widths=%v", tab.list.columnLayout().Widths)
 	}
-	if got := tab.list.Columns.Widths["provenance"]; got != provW2 {
+	if got := tab.list.columnLayout().Widths["provenance"]; got != provW2 {
 		t.Fatalf("再次打开详情后用户调整过的年轮列宽丢失: got=%v want=%v", got, provW2)
 	}
 	reopenedHashHdr, ok := tt.Find("哈希")

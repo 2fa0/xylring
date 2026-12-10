@@ -219,13 +219,13 @@ func (a *app) reconnectDockerRepo(t *repoTab) {
 	}()
 }
 
-func (a *app) dockerReconnectButton(c *ui.Context, t *repoTab) {
+func (a *app) dockerReconnectButton(t *repoTab) {
 	if t.dockerReplacement == "" {
 		return
 	}
-	if ui.PrimaryButton(c.Key("docker-reconnect"), tr("切换到同名新容器并保留草稿")).Disabled(t.dockerProbing || a.write.busy || t.commitBusy || t.anySyncBusy()).Clicked() {
+	ui.PrimaryButton(tr("切换到同名新容器并保留草稿")).Key("docker-reconnect").Disabled(t.dockerProbing || a.write.busy || t.commitBusy || t.anySyncBusy()).OnClick(func() {
 		a.reconnectDockerRepo(t)
-	}
+	})
 }
 
 func shellQuoteDocker(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
@@ -275,9 +275,9 @@ func (a *app) dockerTerminalMenu(m *ui.Menu, repo string) {
 	if !isDockerRepoPath(repo) {
 		return
 	}
-	if m.Item(tr("进入容器终端")).Chosen() {
+	m.Item(tr("进入容器终端")).OnClick(func() {
 		a.enterDockerTerminal(repo)
-	}
+	})
 }
 
 func (a *app) enterDockerTerminal(repo string) {

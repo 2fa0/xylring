@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,7 +39,8 @@ type commitWrite struct {
 	gen         int
 }
 
-func (a *app) commitRowMenu(c *ui.Context, m *ui.Menu, tab *repoTab, row int) {
+func (a *app) commitRowMenu(m *ui.Menu, tab *repoTab, row int) {
+	c := ui.Current()
 	item := tab.rowData(row)
 	if item == nil || item.hash == worktreeHash {
 		return
@@ -46,53 +48,54 @@ func (a *app) commitRowMenu(c *ui.Context, m *ui.Menu, tab *repoTab, row int) {
 	commit := *item
 	refs := tab.refs[commit.hash]
 	if tab.query.term != "" || tab.query.filePath != "" {
-		if m.Item(tr("在图谱中定位")).Chosen() {
+		m.Item(tr("在图谱中定位")).OnClick(func() {
 			a.locateCommitInGraph(tab, commit.hash)
-		}
+		})
 		m.Separator()
 	}
 	for _, ref := range refs {
 		if ref.kind == refBranch {
 			branchName := ref.name
 			isCurrent := tab != nil && tab.branch == branchName
-			if m.Item(tr("检出分支 ") + branchName).Disabled(isCurrent).Chosen() {
+			m.Item(tr("检出分支 ") + branchName).Disabled(isCurrent).OnClick(func() {
 				a.runCheckoutBranch(tab, branchName)
-			}
+			})
 		}
 	}
-	if m.Item(tr("检出此提交")).Chosen() {
+	m.Item(tr("检出此提交")).OnClick(func() {
 		a.runCheckoutCommit(tab, commit.hash)
-	}
-	if m.Item(tr("新建分支…")).Chosen() {
+	})
+	m.Item(tr("新建分支…")).OnClick(func() {
 		a.openCommitWrite(tab, writeBranch, commit)
-	}
+	})
 	m.Submenu(tr("比较"), func(sm *ui.Menu) {
 		if tab.comparison != nil {
-			if sm.Item(tr("检视此提交")).Chosen() {
+			sm.Item(tr("检视此提交")).OnClick(func() {
 				a.selectCommit(tab, row)
-			}
+			})
 		}
 		if tab.inspecting != zeroHash && tab.inspecting != commit.hash {
-			if sm.Item(tr("与当前选中提交比较")).Chosen() {
+			sm.Item(tr("与当前选中提交比较")).OnClick(func() {
 				a.compareCommitPair(tab, tab.inspecting, commit.hash)
-			}
+			})
 		}
 		if tab.head != zeroHash && tab.head != commit.hash {
-			if sm.Item(tr("与 HEAD 比较")).Chosen() {
+			sm.Item(tr("与 HEAD 比较")).OnClick(func() {
 				a.compareCommitPair(tab, commit.hash, tab.head)
-			}
+			})
 		}
-		if sm.Item(tr("以此提交进行比较…")).Chosen() {
+		sm.Item(tr("以此提交进行比较…")).OnClick(func() {
 			a.openCompareModalWith(tab, hashHex(commit.hash), "")
-		}
+		})
 	})
-	if m.Item(tr("复制哈希")).Chosen() {
-		c.Services().WriteClipboard(hashHex(commit.hash))
+	m.Item(tr("复制哈希")).OnClick(func() {
+		// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+		c.WriteClipboard(hashHex(commit.hash))
 		c.Toast(tr("已复制哈希"))
-	}
-	if m.Item(tr("复制提交信息")).Chosen() {
-		a.copyCommitInfo(c, tab, commit.hash)
-	}
+	})
+	m.Item(tr("复制提交信息")).OnClick(func() {
+		a.copyCommitInfo(tab, commit.hash)
+	})
 	m.Submenu(tr("关联到看板任务"), func(sm *ui.Menu) {
 		a.ensureBoardLoaded()
 		var active []boardTask
@@ -103,98 +106,102 @@ func (a *app) commitRowMenu(c *ui.Context, m *ui.Menu, tab *repoTab, row int) {
 		}
 		for _, bt := range active {
 			taskID := bt.ID
-			if sm.Item(bt.ID + " · " + bt.Title).Chosen() {
+			sm.Item(bt.ID + " · " + bt.Title).OnClick(func() {
 				a.linkCommitToBoardTask(tab, commit, taskID)
-			}
+			})
 		}
 		if len(active) > 0 {
 			sm.Separator()
 		}
-		if sm.Item(tr("新建任务并关联…")).Chosen() {
+		sm.Item(tr("新建任务并关联…")).OnClick(func() {
 			a.createBoardTaskWithCommit(tab, commit)
-		}
+		})
 	})
 	m.Separator()
-	if m.Item(tr("添加标签…")).Chosen() {
+	m.Item(tr("添加标签…")).OnClick(func() {
 		a.openCommitWrite(tab, writeTag, commit)
-	}
-	if m.Item(tr("修改说明…")).Chosen() {
+	})
+	m.Item(tr("修改说明…")).OnClick(func() {
 		a.openCommitWrite(tab, writeMessage, commit)
-	}
+	})
 	for _, ref := range refs {
 		switch ref.kind {
 		case refBranch:
 			branchName := ref.name
-			if m.Item(tr("重命名分支 ") + branchName + "…").Chosen() {
+			m.Item(tr("重命名分支 ") + branchName + "…").OnClick(func() {
 				a.openRefWrite(tab, writeRenameBranch, commit, branchName)
-			}
-			if m.Item(tr("删除分支 ") + branchName + "…").Chosen() {
+			})
+			m.Item(tr("删除分支 ") + branchName + "…").OnClick(func() {
 				a.openRefWrite(tab, writeDeleteBranch, commit, branchName)
-			}
+			})
 		case refTag:
 			tagName := ref.name
-			if m.Item(tr("删除标签 ") + tagName + "…").Chosen() {
+			m.Item(tr("删除标签 ") + tagName + "…").OnClick(func() {
 				a.openRefWrite(tab, writeDeleteTag, commit, tagName)
-			}
+			})
 		}
 	}
 	m.Submenu(tr("应用到当前分支"), func(sm *ui.Menu) {
 		for _, action := range []string{"合并", "变基", "拣选", "撤销提交"} {
-			if sm.Item(tr(action) + "…").Chosen() {
+			sm.Item(tr(action) + "…").OnClick(func() {
 				a.openOperation(action, hashHex(commit.hash), "")
-			}
+			})
 		}
 	})
 	m.Separator()
 	m.Submenu(tr("重置当前分支"), func(sm *ui.Menu) {
 		for _, action := range []string{"软重置", "混合重置", "硬重置"} {
-			if sm.Item(tr(action) + "…").Chosen() {
+			sm.Item(tr(action) + "…").OnClick(func() {
 				a.openOperation(action, hashHex(commit.hash), "")
-			}
+			})
 		}
 	})
 }
 
-func (a *app) branchBadgeMenu(c *ui.Context, m *ui.Menu, tab *repoTab, item commit, branchName string) {
+func (a *app) branchBadgeMenu(m *ui.Menu, tab *repoTab, item commit, branchName string) {
+	c := ui.Current()
 	isCurrent := tab != nil && tab.branch == branchName
-	if m.Item(tr("检出分支 ") + branchName).Disabled(isCurrent).Chosen() {
+	m.Item(tr("检出分支 ") + branchName).Disabled(isCurrent).OnClick(func() {
 		a.runCheckoutBranch(tab, branchName)
-	}
-	if m.Item(tr("重命名分支…")).Chosen() {
+	})
+	m.Item(tr("重命名分支…")).OnClick(func() {
 		a.openRefWrite(tab, writeRenameBranch, item, branchName)
-	}
-	if m.Item(tr("删除分支…")).Chosen() {
+	})
+	m.Item(tr("删除分支…")).OnClick(func() {
 		a.openRefWrite(tab, writeDeleteBranch, item, branchName)
-	}
+	})
 	m.Separator()
 	curBranch := tab.branch
 	if curBranch == "" || strings.HasPrefix(curBranch, "分离头指针") || curBranch == "尚无提交" {
 		curBranch = "HEAD"
 	}
 	if branchName != curBranch {
-		if m.Item(tr("与当前分支 (") + curBranch + tr(") 比较")).Chosen() {
+		m.Item(tr("与当前分支 (") + curBranch + tr(") 比较")).OnClick(func() {
 			a.compareRefs(tab, curBranch, branchName, true)
-		}
+		})
 	} else {
-		if m.Item(tr("与 HEAD 比较")).Chosen() {
+		m.Item(tr("与 HEAD 比较")).OnClick(func() {
 			a.compareRefs(tab, "HEAD", branchName, true)
-		}
+		})
 	}
-	if m.Item(tr("以此分支进行比较…")).Chosen() {
+	m.Item(tr("以此分支进行比较…")).OnClick(func() {
 		a.openCompareModalWith(tab, branchName, "")
-	}
+	})
 	m.Separator()
-	if m.Item(tr("基于此提交新建分支…")).Chosen() {
+	m.Item(tr("基于此提交新建分支…")).OnClick(func() {
 		a.openCommitWrite(tab, writeBranch, item)
-	}
-	if m.Item(tr("复制分支名")).Chosen() {
-		c.Services().WriteClipboard(branchName)
+	})
+	m.Item(tr("复制分支名")).OnClick(func() {
+		// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+		c.WriteClipboard(branchName)
 		c.Toast(tr("已复制分支名"))
-	}
+	})
 }
 
-func (a *app) remoteBadgeMenu(c *ui.Context, m *ui.Menu, tab *repoTab, item commit, remoteName string) {
-	if m.Item(tr("检出并跟踪 ") + remoteName + "…").Chosen() {
+func (a *app) remoteBadgeMenu(m *ui.Menu, tab *repoTab, item commit, remoteName string) {
+	c := ui.Current()
+	// TODO(mygo 1.0): this handler changes a.write.track, a.write.trackRemote, a.write.name, a.write.checkout, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	m.Item(tr("检出并跟踪 ") + remoteName + "…").OnClick(func() {
 		a.openCommitWrite(tab, writeBranch, item)
 		a.write.track = true
 		a.write.trackRemote = remoteName
@@ -202,48 +209,51 @@ func (a *app) remoteBadgeMenu(c *ui.Context, m *ui.Menu, tab *repoTab, item comm
 			a.write.name = local
 		}
 		a.write.checkout = true
-	}
+	})
 	m.Separator()
 	curBranch := tab.branch
 	if curBranch == "" || strings.HasPrefix(curBranch, "分离头指针") || curBranch == "尚无提交" {
 		curBranch = "HEAD"
 	}
-	if m.Item(tr("与当前分支 (") + curBranch + tr(") 比较")).Chosen() {
+	m.Item(tr("与当前分支 (") + curBranch + tr(") 比较")).OnClick(func() {
 		a.compareRefs(tab, curBranch, remoteName, true)
-	}
-	if m.Item(tr("以此分支进行比较…")).Chosen() {
+	})
+	m.Item(tr("以此分支进行比较…")).OnClick(func() {
 		a.openCompareModalWith(tab, remoteName, "")
-	}
+	})
 	m.Separator()
-	if m.Item(tr("复制远程分支名")).Chosen() {
-		c.Services().WriteClipboard(remoteName)
+	m.Item(tr("复制远程分支名")).OnClick(func() {
+		// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+		c.WriteClipboard(remoteName)
 		c.Toast(tr("已复制远程分支名"))
-	}
+	})
 }
 
-func (a *app) tagBadgeMenu(c *ui.Context, m *ui.Menu, tab *repoTab, item commit, tagName string) {
-	if m.Item(tr("检出此标签提交")).Chosen() {
+func (a *app) tagBadgeMenu(m *ui.Menu, tab *repoTab, item commit, tagName string) {
+	c := ui.Current()
+	m.Item(tr("检出此标签提交")).OnClick(func() {
 		a.runCheckoutCommit(tab, item.hash)
-	}
-	if m.Item(tr("删除标签…")).Chosen() {
+	})
+	m.Item(tr("删除标签…")).OnClick(func() {
 		a.openRefWrite(tab, writeDeleteTag, item, tagName)
-	}
+	})
 	m.Separator()
 	curBranch := tab.branch
 	if curBranch == "" || strings.HasPrefix(curBranch, "分离头指针") || curBranch == "尚无提交" {
 		curBranch = "HEAD"
 	}
-	if m.Item(tr("与当前分支 (") + curBranch + tr(") 比较")).Chosen() {
+	m.Item(tr("与当前分支 (") + curBranch + tr(") 比较")).OnClick(func() {
 		a.compareRefs(tab, curBranch, tagName, true)
-	}
-	if m.Item(tr("以此标签进行比较…")).Chosen() {
+	})
+	m.Item(tr("以此标签进行比较…")).OnClick(func() {
 		a.openCompareModalWith(tab, tagName, "")
-	}
+	})
 	m.Separator()
-	if m.Item(tr("复制标签名")).Chosen() {
-		c.Services().WriteClipboard(tagName)
+	m.Item(tr("复制标签名")).OnClick(func() {
+		// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+		c.WriteClipboard(tagName)
 		c.Toast(tr("已复制标签名"))
-	}
+	})
 }
 
 func (a *app) runCheckoutBranch(tab *repoTab, name string) {
@@ -347,13 +357,14 @@ func (a *app) openRefWrite(tab *repoTab, kind string, item commit, refName strin
 	a.showWrite, a.write.err = true, ""
 }
 
-func (a *app) copyCommitInfo(c *ui.Context, tab *repoTab, hash [20]byte) {
+func (a *app) copyCommitInfo(tab *repoTab, hash [20]byte) {
+	c := ui.Current()
 	if d := tab.details; d != nil && (d.hash == hashHex(hash) || tab.inspecting == hash) {
-		c.Services().WriteClipboard(d.text())
+		// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+		c.WriteClipboard(d.text())
 		c.Toast(tr("已复制提交信息"))
 		return
 	}
-	svc := c.Services()
 	path := tab.path
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -364,7 +375,7 @@ func (a *app) copyCommitInfo(c *ui.Context, tab *repoTab, hash [20]byte) {
 				a.setBanner(err.Error(), path)
 				return
 			}
-			svc.WriteClipboard(details.text())
+			c.WriteClipboard(details.text())
 			if t := a.tabByPath(path); t != nil {
 				a.notifySuccess(t, "已复制提交信息")
 			}
@@ -459,86 +470,112 @@ func writeTitle(kind string) string {
 	}
 }
 
-func (a *app) commitWriteModal(c *ui.Context) {
+func (a *app) commitWriteModal() {
 	wasOpen := a.showWrite
 	d := &a.write
 	disabled := d.preparing || d.busy
-	appModal(c.Key("commit-write-modal"), &a.showWrite, writeTitle(d.kind), 500, d.busy, func() {
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("commit-write-modal", &a.showWrite, writeTitle(d.kind), 500, d.busy, func() {
 		summary := shortHash(d.hash)
 		if d.subject != "" {
 			summary += "  " + d.subject
 		}
-		ui.Text(c, summary).FontSize(12).SingleLine().TextColor(c.Theme().TextMuted).Tooltip(hashHex(d.hash) + "\n" + d.subject)
+		ui.Text(summary).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(s.Palette.TextMuted)).Tooltip(hashHex(d.hash) + "\n" + d.subject)
+		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch d.kind {
 		case writeBranch:
 			var input ui.Element
-			ui.Field(c, tr("分支名"), func() {
-				input = ui.TextInput(c.Key("write-branch-name"), &d.name).Placeholder("feature/fix").Disabled(disabled).AutoFocus()
+			ui.Field(tr("分支名"), func() {
+				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.name in a *ui.Signal and pass it
+				input = ui.TextInput(draftSignal(&d.name)).Placeholder("feature/fix").Key("write-branch-name").Disabled(disabled).AutoFocus()
 			})
 			if len(d.remotes) > 0 {
 				label := "跟踪远程分支"
 				if d.trackRemote != "" {
 					label = tr("跟踪 ") + d.trackRemote
 				}
-				ui.Checkbox(c.Key("write-track"), &d.track, tr(label)).Disabled(disabled)
+				// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.track in a *ui.Signal and pass it
+				ui.Checkbox(draftSignal(&d.track), tr(label)).Key("write-track").Disabled(disabled)
 				if d.track && len(d.remotes) > 1 {
-					ui.Select(c.Key("write-track-remote"), &d.trackRemote, d.remotes).Disabled(disabled)
+					// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep d.trackRemote in a *ui.Signal and pass it
+					ui.Select(draftSignal(&d.trackRemote), d.remotes).Key("write-track-remote").Disabled(disabled)
 				}
 			}
-			ui.Checkbox(c.Key("write-checkout"), &d.checkout, tr("创建后检出")).Disabled(disabled)
-			ui.Checkbox(c.Key("write-overwrite-branch"), &d.overwrite, tr("覆盖已有同名分支")).Disabled(disabled)
-			if input.Submitted() && !disabled {
-				a.runCommitWrite()
-			}
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.checkout in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.checkout), tr("创建后检出")).Key("write-checkout").Disabled(disabled)
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.overwrite in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.overwrite), tr("覆盖已有同名分支")).Key("write-overwrite-branch").Disabled(disabled)
+			// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
+			input.OnShortcut(0, ui.KeyEnter, func() {
+				if !disabled {
+					a.runCommitWrite()
+				}
+			})
 		case writeRenameBranch:
 			var input ui.Element
-			ui.Field(c, tr("新分支名"), func() {
-				input = ui.TextInput(c.Key("write-rename-branch"), &d.name).Placeholder(d.oldName).Disabled(disabled).AutoFocus()
+			ui.Field(tr("新分支名"), func() {
+				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.name in a *ui.Signal and pass it
+				input = ui.TextInput(draftSignal(&d.name)).Placeholder(d.oldName).Key("write-rename-branch").Disabled(disabled).AutoFocus()
 			})
-			ui.Checkbox(c.Key("write-overwrite-rename"), &d.overwrite, tr("覆盖已有同名分支")).Disabled(disabled)
-			if input.Submitted() && !disabled {
-				a.runCommitWrite()
-			}
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.overwrite in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.overwrite), tr("覆盖已有同名分支")).Key("write-overwrite-rename").Disabled(disabled)
+			// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
+			input.OnShortcut(0, ui.KeyEnter, func() {
+				if !disabled {
+					a.runCommitWrite()
+				}
+			})
 		case writeDeleteBranch:
-			ui.Text(c, tr("确定删除本地分支 ")+d.name+tr(" 吗？")).FontSize(13)
-			ui.Checkbox(c.Key("write-force-delete-branch"), &d.overwrite, tr("强制删除（即使尚未完全合并）")).Disabled(disabled)
+			ui.Text(tr("确定删除本地分支 ") + d.name + tr(" 吗？")).Style(s.FontSize(13))
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.overwrite in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.overwrite), tr("强制删除（即使尚未完全合并）")).Key("write-force-delete-branch").Disabled(disabled)
 		case writeDeleteTag:
-			ui.Text(c, tr("确定删除本地标签 ")+d.name+tr(" 吗？")).FontSize(13)
+			ui.Text(tr("确定删除本地标签 ") + d.name + tr(" 吗？")).Style(s.FontSize(13))
 		case writeTag:
 			var input ui.Element
-			ui.Field(c, tr("标签名"), func() {
-				input = ui.TextInput(c.Key("write-tag-name"), &d.name).Placeholder("v1.0.0").Disabled(disabled).AutoFocus()
+			ui.Field(tr("标签名"), func() {
+				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.name in a *ui.Signal and pass it
+				input = ui.TextInput(draftSignal(&d.name)).Placeholder("v1.0.0").Key("write-tag-name").Disabled(disabled).AutoFocus()
 			})
-			ui.Checkbox(c.Key("write-annotated"), &d.annotated, tr("附注标签")).Disabled(disabled)
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.annotated in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.annotated), tr("附注标签")).Key("write-annotated").Disabled(disabled)
 			if d.annotated {
-				ui.Field(c, tr("消息"), func() {
-					ui.TextInput(c.Key("write-tag-message"), &d.message).Placeholder(tr("标签说明")).Disabled(disabled)
+				ui.Field(tr("消息"), func() {
+					// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.message in a *ui.Signal and pass it
+					ui.TextInput(draftSignal(&d.message)).Placeholder(tr("标签说明")).Key("write-tag-message").Disabled(disabled)
 				})
 			}
-			ui.Checkbox(c.Key("write-overwrite-tag"), &d.overwrite, tr("覆盖已有同名标签")).Disabled(disabled)
-			if input.Submitted() && !disabled {
-				a.runCommitWrite()
-			}
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.overwrite in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.overwrite), tr("覆盖已有同名标签")).Key("write-overwrite-tag").Disabled(disabled)
+			// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
+			input.OnShortcut(0, ui.KeyEnter, func() {
+				if !disabled {
+					a.runCommitWrite()
+				}
+			})
 		default:
 			if d.preparing {
-				busyRow(c, "write-preparing", tr("正在读取说明…"), "")
+				busyRow("write-preparing", tr("正在读取说明…"), "")
 			} else {
-				ui.Text(c, tr("会生成新的提交哈希；若不是 HEAD，其后的提交也会改写。")).FontSize(12).TextColor(c.Theme().TextMuted)
-				provenanceInputs(c, "reword-ring", &d.prov, disabled)
-				ui.Text(c, tr("若提交已推送，保存将改写已推送历史，需要强制推送。")).FontSize(12).TextColor(c.Theme().Warning)
-				ui.TextArea(c.Key("write-message"), &d.message).Height(160).Disabled(disabled).AutoFocus()
+				ui.Text(tr("会生成新的提交哈希；若不是 HEAD，其后的提交也会改写。")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				provenanceInputs("reword-ring", &d.prov, disabled, nil)
+				ui.Text(tr("若提交已推送，保存将改写已推送历史，需要强制推送。")).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
+				// TODO(mygo 1.0): ui.TextArea takes a signal in 1.0, not a pointer: keep d.message in a *ui.Signal and pass it
+				ui.TextArea(draftSignal(&d.message)).Key("write-message").Style(s.Height(160)).Disabled(disabled).AutoFocus()
 			}
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.err != "" {
-			ui.Text(c, trMessage(d.err)).TextColor(c.Theme().Danger)
+			ui.Text(trMessage(d.err)).Style(s.TextColor(s.Palette.Danger))
 		}
 		if d.busy {
-			busyRow(c, "write-busy", tr("Git 正在执行…"), "")
+			busyRow("write-busy", tr("Git 正在执行…"), "")
 		}
 	}, func() {
-		if ui.Button(c.Key("write-cancel"), tr("取消")).Disabled(d.busy).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.showWrite, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("write-cancel").Disabled(d.busy).OnClick(func() {
 			a.showWrite = false
-		}
+		})
 		label := "创建"
 		destructive := false
 		switch d.kind {
@@ -550,13 +587,13 @@ func (a *app) commitWriteModal(c *ui.Context) {
 		}
 		var applyBtn ui.Element
 		if destructive {
-			applyBtn = dangerButton(c, "write-apply", tr(label)).Disabled(disabled)
+			applyBtn = dangerButton("write-apply", tr(label)).Disabled(disabled)
 		} else {
-			applyBtn = ui.PrimaryButton(c.Key("write-apply"), tr(label)).Disabled(disabled)
+			applyBtn = ui.PrimaryButton(tr(label)).Key("write-apply").Disabled(disabled)
 		}
-		if applyBtn.Clicked() {
+		applyBtn.OnClick(func() {
 			a.runCommitWrite()
-		}
+		})
 	})
 	if wasOpen && !a.showWrite && a.write.busy {
 		a.showWrite = true

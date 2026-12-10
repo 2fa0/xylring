@@ -163,10 +163,11 @@ func TestCloseGuardDialogConfirmIdleClose(t *testing.T) {
 func TestCloseGuardDialogOffersStayingOrQuitting(t *testing.T) {
 	a := &app{}
 	a.startGitWrite("正在提交")
+	// The dialog reads the guard as it is made: open it first.
+	a.quitGuard = closeGuardState{open: true}
 
 	tt := ui.NewTester(a.closeGuardModal, 900, 700)
 	defer retireTester(tt)
-	a.quitGuard = closeGuardState{open: true}
 	tt.Frame()
 	if !tt.HasText("正在提交，退出不会取消这次操作。") {
 		t.Fatalf("missing the running write: %v", tt.Texts())

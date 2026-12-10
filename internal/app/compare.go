@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/2fa0/xylring/internal/uikit"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -70,40 +72,21 @@ func (t *repoTab) refLabel(h [20]byte) string {
 }
 
 func selectedPair(t *repoTab) (from, to [20]byte, ok bool) {
-	if t.selection.Len() != 2 {
+	hashes := t.selection.PeekKeys()
+	if len(hashes) != 2 || hashes[0] == worktreeHash || hashes[1] == worktreeHash {
 		return
 	}
-	var hashes [][20]byte
-	for key := range t.selection.All() {
-		h, isHash := key.([20]byte)
-		if !isHash || h == worktreeHash {
-			return
-		}
-		hashes = append(hashes, h)
-	}
-	if len(hashes) != 2 {
-		return
-	}
-	if item := t.rowData(t.selected); item != nil {
-		if item.hash == hashes[0] {
-			return hashes[1], hashes[0], true
-		}
-		if item.hash == hashes[1] {
-			return hashes[0], hashes[1], true
-		}
+	if item := t.rowData(t.selected); item != nil && item.hash == hashes[0] {
+		return hashes[1], hashes[0], true
 	}
 	return hashes[0], hashes[1], true
 }
 
 func selectedOne(t *repoTab) ([20]byte, bool) {
-	if t.selection.Len() != 1 {
+	if t.selection.PeekLen() != 1 {
 		return zeroHash, false
 	}
-	for key := range t.selection.All() {
-		h, ok := key.([20]byte)
-		return h, ok
-	}
-	return zeroHash, false
+	return t.selection.PeekKeys()[0], true
 }
 
 func (t *repoTab) refSuggestions() []string {
@@ -165,6 +148,13 @@ func (t *repoTab) refSuggestions() []string {
 }
 
 func (a *app) openCompareModalWith(t *repoTab, from, to string) {
+	defer func() {
+		if a.compareModalOpen != nil {
+			a.compareModalError.Set("")
+			a.compareModalBusy.Set(false)
+			a.compareModalOpen.Set(true)
+		}
+	}()
 	if t == nil {
 		a.showCompare, a.compareErr = true, ""
 		a.compareFrom, a.compareTo = "HEAD", ""
@@ -184,6 +174,13 @@ func (a *app) openCompareModalWith(t *repoTab, from, to string) {
 }
 
 func (a *app) openCompareModal(t *repoTab) {
+	defer func() {
+		if a.compareModalOpen != nil {
+			a.compareModalError.Set("")
+			a.compareModalBusy.Set(false)
+			a.compareModalOpen.Set(true)
+		}
+	}()
 	if t == nil {
 		a.showCompare, a.compareErr = true, ""
 		a.compareFrom, a.compareTo = "HEAD", ""
@@ -207,53 +204,23 @@ func (a *app) openCompareModal(t *repoTab) {
 	}
 }
 
-func (a *app) comparisonModal(c *ui.Context) {
-	wasOpen := a.showCompare
-	t := a.activeTab()
-	suggestions := t.refSuggestions()
-	theme := c.Theme()
-
-	var fromInput, toInput ui.Element
-	appModal(c.Key("compare-modal"), &a.showCompare, tr("比较"), 480, false, func() {
-		ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, tr("从")).FontSize(12).TextColor(theme.TextMuted)
-				fromInput = ui.Autocomplete(c.Key("compare-from"), &a.compareFrom, suggestions).Placeholder("HEAD").FillWidth()
-			})
-			if ui.Button(c.Key("compare-swap"), "⇄").Label(tr("交换")).Shrink(0).Clicked() {
-				a.compareFrom, a.compareTo = a.compareTo, a.compareFrom
-			}
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, tr("到")).FontSize(12).TextColor(theme.TextMuted)
-				toInput = ui.Autocomplete(c.Key("compare-to"), &a.compareTo, suggestions).Placeholder(tr("分支、标签或哈希")).FillWidth()
-			})
-		})
-
-		ui.Checkbox(c.Key("compare-three"), &a.compareThree, tr("从分叉点起"))
-
-		if a.compareErr != "" {
-			ui.Text(c, trMessage(a.compareErr)).FontSize(12).TextColor(theme.Danger)
+func (a *app) comparisonModal() {
+	if a.compareModalOpen == nil {
+		a.compareModalOpen = ui.NewSignal(a.showCompare)
+		a.compareModalBusy = ui.NewSignal(false)
+		a.compareModalError = ui.NewSignal(a.compareErr)
+	}
+	open := a.compareModalOpen
+	from, to := ui.NewSignal(""), ui.NewSignal("")
+	three := ui.NewSignal(a.compareThree)
+	ui.Watch(open.Get, func(isOpen, _ bool) {
+		if isOpen {
+			from.Set(a.compareFrom)
+			to.Set(a.compareTo)
+			three.Set(a.compareThree)
+			return
 		}
-	}, func() {
-		if ui.Button(c.Key("compare-cancel"), tr("取消")).Clicked() {
-			a.showCompare = false
-		}
-		busy := t == nil || t.compareLoading
-		submitted := (fromInput.Submitted() || toInput.Submitted()) && !busy
-		if ui.PrimaryButton(c.Key("compare-apply"), tr("开始比较")).Disabled(busy).Clicked() || submitted {
-			from, to, three, err := parseCompareRange(a.compareFrom, a.compareTo)
-			if err != nil {
-				a.compareErr = err.Error()
-				return
-			}
-			if t == nil {
-				a.compareErr = "没有打开的仓库"
-				return
-			}
-			a.compareRefs(t, from, to, three || a.compareThree)
-		}
-	})
-	if wasOpen && !a.showCompare {
+		a.showCompare = false
 		if t := a.activeTab(); t != nil && t.compareLoading && t.comparison == nil {
 			if t.compareCancel != nil {
 				t.compareCancel()
@@ -261,6 +228,62 @@ func (a *app) comparisonModal(c *ui.Context) {
 			}
 			t.compareLoading = false
 		}
+		a.compareModalBusy.Set(false)
+	})
+	busy := func() bool { return a.activeTab() == nil || a.compareModalBusy.Get() }
+	submit := func() {
+		if busy() {
+			return
+		}
+		t := a.activeTab()
+		a.compareFrom, a.compareTo, a.compareThree = from.Peek(), to.Peek(), three.Peek()
+		left, right, rangeThree, err := parseCompareRange(a.compareFrom, a.compareTo)
+		if err != nil {
+			a.setCompareError(err.Error())
+			return
+		}
+		a.compareRefs(t, left, right, rangeThree || a.compareThree)
+	}
+	uikit.Modal("compare-modal", open, tr("比较"), 480, 0, func() bool { return false }, func() {
+		suggestions := a.activeTab().refSuggestions()
+		ui.Row().Style(style.Gap(8), style.Align(style.End)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+				ui.Text(tr("从")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Autocomplete(from, suggestions).Placeholder("HEAD").OnSubmit(submit).Key("compare-from").Style(style.Width(style.Fill))
+			})
+			ui.Button("⇄").Key("compare-swap").Label(tr("交换")).Style(style.NoShrink(true)).OnClick(func() {
+				left, right := a.compareFrom, a.compareTo
+				from.Set(right)
+				to.Set(left)
+				a.compareFrom, a.compareTo = right, left
+			})
+			ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+				ui.Text(tr("到")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Autocomplete(to, suggestions).Placeholder(tr("分支、标签或哈希")).OnSubmit(submit).Key("compare-to").Style(style.Width(style.Fill))
+			})
+		})
+		ui.Checkbox(three, tr("从分叉点起")).Key("compare-three")
+		ui.Show(func() bool { return a.compareModalError.Get() != "" }, func() {
+			ui.Text(func() string { return trMessage(a.compareModalError.Get()) }).
+				Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+		})
+	}, func() {
+		ui.Button(tr("取消")).Key("compare-cancel").OnClick(func() { open.Set(false) })
+		ui.PrimaryButton(tr("开始比较")).Key("compare-apply").Disabled(busy).OnClick(submit)
+	})
+}
+
+func (a *app) setCompareError(err string) {
+	a.compareErr = err
+	if a.compareModalError != nil {
+		a.compareModalError.Set(err)
+	}
+}
+
+func (a *app) closeCompareModal() {
+	a.showCompare = false
+	if a.compareModalOpen != nil {
+		a.compareModalOpen.Set(false)
 	}
 }
 
@@ -271,7 +294,11 @@ func (a *app) compareRefs(t *repoTab, from, to string, threeDot bool) {
 	t.compareGen++
 	navGen, path := t.compareGen, t.path
 	wasModal := a.showCompare
-	a.compareErr, t.compareLoading = "", true
+	a.setCompareError("")
+	t.compareLoading = true
+	if a.compareModalBusy != nil {
+		a.compareModalBusy.Set(true)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.compareCancel = cancel
 	go func() {
@@ -289,15 +316,18 @@ func (a *app) compareRefs(t *repoTab, from, to string, threeDot bool) {
 				return
 			}
 			t.compareLoading = false
+			if a.compareModalBusy != nil {
+				a.compareModalBusy.Set(false)
+			}
 			if err != nil {
 				if wasModal {
-					a.compareErr = err.Error()
+					a.setCompareError(err.Error())
 				} else {
 					t.compareErr = err.Error()
 				}
 				return
 			}
-			a.showCompare = false
+			a.closeCompareModal()
 			a.showComparison(t, left, right, from, to, threeDot)
 		})
 	}()
@@ -422,6 +452,7 @@ func (a *app) openCommitDiff(t *repoTab, i int) {
 }
 
 func (a *app) openInspectFile(t *repoTab, idx int) {
+	defer a.updateWindowPage()
 	if t == nil || idx < 0 || idx >= len(t.compareFiles) {
 		return
 	}
@@ -432,6 +463,12 @@ func (a *app) openInspectFile(t *repoTab, idx int) {
 	}
 	needLoad := t.fileSel != idx || (t.diff == nil && t.simpleDiff == nil && t.imageDiff == nil && t.diffNote == "" && !t.diffLoading)
 	t.fileSel = idx
+	if t.fileList.selected != nil {
+		t.fileList.selected.Set(t.compareFiles[idx].rowKey())
+	}
+	if a.fileView == 1 {
+		t.syncFileOutlineSel(t.prepareFileTree())
+	}
 	if needLoad {
 		a.loadFileDiff(t, idx)
 	}
@@ -506,6 +543,7 @@ func (a *app) stepInspectFile(t *repoTab, delta int) bool {
 }
 
 func (a *app) switchInspectParent(t *repoTab, item *commit, parentIdx int) {
+	defer a.updateWindowPage()
 	if t == nil || item == nil || parentIdx < 0 || parentIdx >= len(item.parents) || parentIdx == t.inspectParent {
 		return
 	}
@@ -606,9 +644,10 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 	t.diffLoading = false
 	t.clearPendingFileTab()
 	t.fileSel = -1
-	t.fileList = ui.ListState{}
-	t.fileListScroll, t.fileListScrollY = ui.ScrollState{}, 0
-	t.fileHoverID, t.fileHoverY = "", 0
+	// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
+	t.fileList = fileListState{}
+	// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
+	t.fileListScroll = nil
 	t.resetFileTree()
 	if t.fileSplit <= 100 {
 		t.fileSplit = a.defaultFileSplit()
@@ -722,7 +761,7 @@ func (a *app) clearDiff(t *repoTab) {
 	t.clearPendingFileTab()
 	t.rightInspectorClickFile = ""
 	t.fileSel = -1
-	t.fileFilter = ""
+	t.setFileFilter("")
 	t.diffFrom, t.diffTo = zeroHash, zeroHash
 }
 
@@ -988,7 +1027,8 @@ func (a *app) maybeCompareSelection(t *repoTab) {
 	a.showComparison(t, from, to, t.refLabel(from), t.refLabel(to), false)
 }
 
-func copyPathTip(c *ui.Context) string {
+func copyPathTip() string {
+	c := ui.Current()
 	alt := "Alt"
 	if runtime.GOOS == "darwin" {
 		alt = "⌥"
@@ -1021,9 +1061,11 @@ func absolutePathMenuLabel(repo string) string {
 	return tr("复制绝对路径")
 }
 
-func copyFilePath(c *ui.Context, repo, rel string, mods ui.Modifiers) {
+func copyFilePath(repo, rel string, mods ui.Modifiers) {
+	c := ui.Current()
 	abs := mods&ui.Alt != 0
-	c.Services().WriteClipboard(repoFilePath(repo, rel, abs))
+	// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+	c.WriteClipboard(repoFilePath(repo, rel, abs))
 	switch {
 	case abs && isDockerRepoPath(repo):
 		c.Toast(tr("已复制容器内路径"))
@@ -1034,38 +1076,40 @@ func copyFilePath(c *ui.Context, repo, rel string, mods ui.Modifiers) {
 	}
 }
 
-func (a *app) fileHoverActions(c *ui.Context, t *repoTab, i int, hovered bool) {
+func (a *app) fileHoverActions(t *repoTab, i int, hovered bool) {
+	c := ui.Current()
 	if !hovered || i < 0 || i >= len(t.compareFiles) {
 		return
 	}
 	theme := c.Theme()
-	bg := theme.SurfaceHover
+	bg := style.Palette.SurfaceHover
 	if i == t.fileSel {
-		bg = theme.Accent
+		bg = style.Palette.Accent
 	}
 	f := t.compareFiles[i]
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Padding(2, 6).Background(bg).Radius(0, theme.Radius, theme.Radius, 0).Label(tr("文件操作")).Absolute().Top(0).Right(0).Bottom(0).Children(func() {
-		fileReviewButton(c, t, f)
+	ui.Row().Style(style.Gap(2), style.Align(style.Center), style.Padding(2, 6), style.Background(bg), style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Radius(0, theme.Radius, theme.Radius, 0)).Label(tr("文件操作")).Children(func() {
+		fileReviewButton(t, f)
 		if t.worktree {
-			a.worktreeStageHoverButtons(c, t, f)
+			a.worktreeStageHoverButtons(t, f)
 		}
-		copy := fileIconButton(c, "copy-file-path-"+f.rowKey(), "复制路径", iconCopy).Tooltip(copyPathTip(c))
-		if copy.Clicked() {
-			copyFilePath(c, t.path, f.path, copy.ClickModifiers())
-		}
-		open := fileIconButton(c, "open-file-tab-"+f.rowKey(), "在新标签页打开", iconOpenTab).Disabled(t.compareLoading || t.diffLoading)
-		if open.Clicked() {
+		copy := fileIconButton("copy-file-path-"+f.rowKey(), "复制路径", iconCopy).Tooltip(copyPathTip())
+		copy.OnClick(func() {
+			// TODO(mygo 1.0): ClickModifiers is gone: in the element's .OnClick, ui.Current().Modifiers() returns the keys its click was made with
+			copyFilePath(t.path, f.path, ui.Current().Modifiers())
+		})
+		open := fileIconButton("open-file-tab-"+f.rowKey(), "在新标签页打开", iconOpenTab).Disabled(t.compareLoading || t.diffLoading)
+		open.OnClick(func() {
 			a.openFileTabAt(t, i)
-		}
+		})
 		if t.query.filePath == "" {
-			fileIconButton(c, "file-history-"+f.rowKey(), "文件历史", iconHistory).OnClick(func() {
+			fileIconButton("file-history-"+f.rowKey(), "文件历史", iconHistory).OnClick(func() {
 				a.openFileHistoryAt(t, i)
 			})
 		}
 	})
 }
 
-func statusColor(theme *ui.Theme, st string) ui.Color {
+func statusColor(theme *ui.Theme, st string) style.Color {
 	switch statusLetter(st) {
 	case "A", "C", "R":
 		return theme.Success
@@ -1085,21 +1129,24 @@ func statusTip(f fileChange) string {
 	return statusWord(f.status)
 }
 
-func fileStatusMark(c *ui.Context, f fileChange) {
+func fileStatusMark(f fileChange) {
+	c := ui.Current()
 	theme := c.Theme()
 	if f.extra == "未跟踪" {
-		ui.Text(c, "U").Font(currentMonoFont()).FontSize(12).FontWeight(600).TextColor(theme.Success).TextAlign(ui.End).MinWidth(16).Shrink(0).Tooltip(tr(statusTip(f)))
+		ui.Text("U").Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Success), style.TextAlign(style.End), style.MinWidth(16), style.NoShrink(true)).Tooltip(tr(statusTip(f)))
 		return
 	}
 	mark := statusLetter(f.status)
 	if mark == "" || mark == "?" {
 		return
 	}
-	ui.Text(c, mark).Font(currentMonoFont()).FontSize(12).FontWeight(600).TextColor(statusColor(theme, f.status)).TextAlign(ui.End).MinWidth(16).Shrink(0).Tooltip(tr(statusTip(f)))
+	// TODO(mygo 1.0): .TextColor(statusColor(theme, f.status)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Text(mark).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(600), style.TextColor(statusColor(theme, f.status)), style.TextAlign(style.End), style.MinWidth(16), style.NoShrink(true)).Tooltip(tr(statusTip(f)))
 }
 
+// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 func takeScrollMove(s *ui.ScrollState, last *float32) bool {
-	y := s.Y
+	y := s.Y()
 	moved := y != *last
 	*last = y
 	return moved
@@ -1112,38 +1159,26 @@ func filePathTip(path string, scrolling bool) string {
 	return path
 }
 
-func (t *repoTab) fileRowMoving(c *ui.Context, row ui.Element, id string, hovered bool) bool {
-	if !hovered || id == "" {
-		return false
-	}
-	row.Bind(&t.fileHover)
-	y := t.fileHover.Bounds(c).Y
-	moving := t.fileHoverID == id && t.fileHoverY != 0 && y != t.fileHoverY
-	t.fileHoverID = id
-	t.fileHoverY = y
-	return moving
-}
-
-func fileTrailingMeta(c *ui.Context, f fileChange, hovered bool) {
+func fileTrailingMeta(f fileChange, hovered bool) {
 	if hovered {
 		return
 	}
-	fileLineStats(c, f)
-	fileStatusMark(c, f)
+	fileLineStats(f)
+	fileStatusMark(f)
 }
 
-func fileLineStats(c *ui.Context, f fileChange) {
+func fileLineStats(f fileChange) {
 	if !f.hasStat || f.binary {
 		return
 	}
-	theme := c.Theme()
-	muted := theme.TextMuted
-	ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Tooltip(fmt.Sprintf(tr("新增 %d 行，删除 %d 行"), f.added, f.deleted)).Children(func() {
-		ui.Text(c, "(").FontSize(12).TextColor(muted).Shrink(0)
-		ui.Text(c, fmt.Sprintf("+%d", f.added)).Font(currentMonoFont()).FontSize(12).TextColor(theme.Success).Shrink(0)
-		ui.Text(c, "|").FontSize(12).TextColor(muted).Shrink(0)
-		ui.Text(c, fmt.Sprintf("-%d", f.deleted)).Font(currentMonoFont()).FontSize(12).TextColor(theme.Danger).Shrink(0)
-		ui.Text(c, ")").FontSize(12).TextColor(muted).Shrink(0)
+
+	muted := style.Palette.TextMuted
+	ui.Row().Style(style.Gap(4), style.NoShrink(true), style.Align(style.Center)).Tooltip(fmt.Sprintf(tr("新增 %d 行，删除 %d 行"), f.added, f.deleted)).Children(func() {
+		ui.Text("(").Style(style.FontSize(12), style.TextColor(muted), style.NoShrink(true))
+		ui.Textf("+%d", f.added).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(style.Palette.Success), style.NoShrink(true))
+		ui.Text("|").Style(style.FontSize(12), style.TextColor(muted), style.NoShrink(true))
+		ui.Textf("-%d", f.deleted).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(style.Palette.Danger), style.NoShrink(true))
+		ui.Text(")").Style(style.FontSize(12), style.TextColor(muted), style.NoShrink(true))
 	})
 }
 
@@ -1205,6 +1240,24 @@ func (t *repoTab) setCompareFiles(files []fileChange) {
 	t.compareFiles = files
 	t.fileRows = fileRowsCache{}
 	t.fileReviewCounts = fileReviewCounts{}
+	t.invalidateFileList()
+}
+
+func (t *repoTab) setFileFilter(filter string) {
+	if t.fileFilter == filter {
+		return
+	}
+	t.fileFilter = filter
+	if t.fileFilterText != nil {
+		t.fileFilterText.Set(filter)
+	}
+	t.invalidateFileList()
+}
+
+func (t *repoTab) invalidateFileList() {
+	if t.fileListRevision != nil {
+		t.fileListRevision.Set(t.fileListRevision.Peek() + 1)
+	}
 }
 
 func (t *repoTab) flatFileRows() []fileListRow {
@@ -1232,252 +1285,224 @@ func (t *repoTab) fileRowIndex(file int) int {
 
 // fileSectionRow 是分组标题：标题点名这一组是什么，右边是这一组的批量操作。
 // 计数只留在图谱里的未提交改动徽章，这里不再重复一遍。
-func (a *app) fileSectionRow(c *ui.Context, t *repoTab, side fileSide) {
-	theme := c.Theme()
-	ui.Row(c).FillWidth().MinHeight(26).Padding(4, 6).Gap(6).AlignItems(ui.Center).Background(theme.Background).Children(func() {
-		ui.Text(c, fileSideTitle(side)).FontSize(12).Bold().TextColor(theme.TextMuted).SingleLine().Shrink(0)
-		ui.Box(c).Grow(1).MinWidth(0)
-		a.bulkStageButton(c, t, side)
+func (a *app) fileSectionRow(t *repoTab, side fileSide) {
+	ui.Row().Style(style.Width(style.Fill), style.MinHeight(26), style.Padding(4, 6), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Background)).Children(func() {
+		ui.Text(fileSideTitle(side)).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+		ui.Box().Style(style.Grow(1), style.MinWidth(0))
+		a.bulkStageButton(t, side)
 	})
 }
 
 // bulkStageButton 是整份列表的批量操作，出现在分组标题右侧，或（只有一侧时）列表行尾。
 // 它作用于整个仓库，筛选只是不出某些行，所以 tooltip 把范围说出来。
-func (a *app) bulkStageButton(c *ui.Context, t *repoTab, side fileSide) {
+func (a *app) bulkStageButton(t *repoTab, side fileSide) {
 	switch side {
 	case sideStaged:
-		if paneIconButton(c, fmt.Sprintf("staged-unstage-all-%d", t.id), tr("全部取消暂存（整个仓库）"), iconMinus).Clicked() {
+		paneIconButton(fmt.Sprintf("staged-unstage-all-%d", t.id), tr("全部取消暂存（整个仓库）"), iconMinus).OnClick(func() {
 			a.unstageAllWorktree(t)
-		}
+		})
 	case sideUnstaged:
-		if paneIconButton(c, fmt.Sprintf("unstaged-stage-all-%d", t.id), tr("全部暂存（整个仓库）"), iconPlus).Clicked() {
+		paneIconButton(fmt.Sprintf("unstaged-stage-all-%d", t.id), tr("全部暂存（整个仓库）"), iconPlus).OnClick(func() {
 			a.stageAllWorktree(t)
-		}
+		})
 	}
 }
 
-func (a *app) fileFlatList(c *ui.Context, t *repoTab) {
-	theme := c.Theme()
-	scrolling := takeScrollMove(&t.fileListScroll, &t.fileListScrollY)
+func (a *app) fileFlatList(t *repoTab) {
+	ui.Dynamic(func() {
+		if t.fileListRevision != nil {
+			_ = t.fileListRevision.Get()
+		}
+		a.mountFileFlatList(t)
+	})
+}
+
+func (a *app) mountFileFlatList(t *repoTab) {
 	rows := t.flatFileRows()
-	if len(rows) == 0 && len(t.compareFiles) > 0 {
-		noMatchingFiles(c, &t.fileFilter)
+	files := t.compareFiles
+	if len(rows) == 0 && len(files) > 0 {
+		noMatchingFiles(func() { t.setFileFilter("") })
 		return
 	}
-	selectedRow := t.fileRowIndex(t.fileSel)
-	var action func()
-	clickedIdx := -1
-	var clickedRect ui.Rect
-	doubleClicked := false
-	t.fileList.Selected = &selectedRow
-	t.fileList.Header = func(i int) bool { return rows[i].file < 0 }
-	t.fileList.Key = func(i int) any {
-		if i < 0 || i >= len(rows) {
-			return i
-		}
-		return rows[i].key(t.compareFiles)
+	if t.fileListScroll == nil {
+		t.fileListScroll = ui.NewScrollState()
 	}
-	t.fileList.Label = func(i int) string {
-		if i < 0 || i >= len(rows) {
-			return ""
-		}
-		if rows[i].file < 0 {
-			return fileSideTitle(rows[i].section)
-		}
-		return t.compareFiles[rows[i].file].rowLabel()
-	}
-	list := ui.List(c.Key(fmt.Sprintf("compare-files-%d", t.id)), &t.fileList, len(rows), func(i int) {
-		if i < 0 || i >= len(rows) {
+	selection := ui.NewSignal(t.currentFileRowKey())
+	list := ui.List(rows, func(r fileListRow) string { return r.key(files) }, func(r fileListRow, item ui.ListRow) {
+		if r.file < 0 {
+			a.fileSectionRow(t, r.section)
 			return
 		}
-		if rows[i].file < 0 {
-			a.fileSectionRow(c, t, rows[i].section)
-			return
-		}
-		origIdx := rows[i].file
-		f := t.compareFiles[origIdx]
-		muted := theme.TextMuted
-		if origIdx == t.fileSel {
-			muted = theme.Text.Alpha(0.75)
-		}
+		f := files[r.file]
 		dir := filepath.Dir(f.path)
 		if dir == "." {
 			dir = tr("仓库根目录")
 		}
-		row := ui.Column(c).FillWidth().MinHeight(48).Padding(6, 10).Gap(4)
-		hovered := row.Hovered()
-		path := f.fullPath()
-		row.Tooltip(filePathTip(path, scrolling || t.fileRowMoving(c, row, "list:"+f.rowKey(), hovered)))
-		if row.RowDoubleClicked() {
-			doubleClicked = true
-			t.rightInspectorClickFile = ""
-			a.openFileTabAt(t, origIdx)
-		} else if row.RowClicked() {
-			clickedIdx = origIdx
-			clickedRect = row.Bounds()
-		}
-		row.ContextMenu(func(m *ui.Menu) {
-			action = a.fileRowMenu(c, m, t, origIdx)
-		})
+		row := ui.Column().Style(style.Width(style.Fill), style.MinHeight(48), style.Padding(6, 10), style.Gap(4))
+		hovered := ui.NewSignal(false)
+		item.Element().OnHover(hovered.Set)
+		a.bindFileRow(t, item.Element(), r.file, f.fullPath(), t.fileListScroll)
 		row.Children(func() {
-			ui.Row(c).Gap(6).MinWidth(0).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(6), style.MinWidth(0), style.Align(style.Center)).Children(func() {
 				if t.worktree {
-					a.worktreeStageCheckbox(c, t, f, "wt-stage-list")
+					a.worktreeStageCheckbox(t, f, "wt-stage-list")
 				}
-				name := ui.Text(c, filepath.Base(f.path)).FontSize(13).SingleLine().Grow(1).MinWidth(0)
+				name := ui.Text(filepath.Base(f.path)).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				if t.fileViewed(f.rowKey()) {
-					name.TextColor(theme.TextMuted) // 已读用布局表达，不补“已读”两个字。
+					name.Style(style.TextColor(style.Palette.TextMuted))
 				}
-				fileTrailingMeta(c, f, hovered)
+				ui.Show(func() bool { return !hovered.Get() }, func() { fileTrailingMeta(f, false) })
 			})
-			ui.Text(c, dir).FontSize(11).TextColor(muted).SingleLine().Grow(1).MinWidth(0)
-			a.fileHoverActions(c, t, origIdx, hovered)
+			ui.Text(dir).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
+				style.Grow(1), style.MinWidth(0), style.When(item.Selected, style.TextColor(style.Palette.Text.Alpha(0.75))))
+			ui.Show(hovered, func() { a.fileHoverActions(t, r.file, true) })
 		})
-	}).Grow(1).MinHeight(0).Padding(4, 8).Gap(2).TrackScroll(&t.fileListScroll)
+	}).Header(func(r fileListRow) bool { return r.file < 0 }).
+		RowLabel(func(r fileListRow) string {
+			if r.file < 0 {
+				return fileSideTitle(r.section)
+			}
+			return files[r.file].rowLabel()
+		}).Select(selection).
+		OnActivate(func(r fileListRow) {
+			if r.file >= 0 {
+				t.rightInspectorClickFile = ""
+				a.openFileTabAt(t, r.file)
+			}
+		})
+	t.fileList.view, t.fileList.selected = list, selection
+	list.Key(fmt.Sprintf("compare-files-%d", t.id)).
+		Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 8), style.Gap(2)).
+		TrackScroll(t.fileListScroll).
+		OnChange(func() {
+			if idx := restoreFileIndex(t.compareFiles, selection.Peek()); idx >= 0 {
+				a.openInspectFile(t, idx)
+			}
+		})
 	if t.focusFileList && a.hasInspectDiff(t) {
 		t.focusFileList = false
-		t.fileList.Focus(c)
+		list.Focus()
 	}
-	if action != nil {
-		action()
-		return
-	}
-	if doubleClicked {
-		return
-	}
-	if clickedIdx >= 0 {
-		wasDiffOpen := a.hasInspectDiff(t)
-		a.openInspectFile(t, clickedIdx)
-		if !wasDiffOpen && clickedIdx < len(t.compareFiles) {
-			t.rightInspectorClickFile = t.compareFiles[clickedIdx].rowKey()
-			t.rightInspectorClickRect = clickedRect
-		}
-		return
-	}
-	if (list.Changed() || list.Submitted()) && selectedRow >= 0 && selectedRow < len(rows) && rows[selectedRow].file >= 0 {
-		a.openInspectFile(t, rows[selectedRow].file)
+	if t.fileList.pendingRow != nil {
+		list.ScrollTo(*t.fileList.pendingRow, style.Alignment(0))
+		t.fileList.pendingRow = nil
 	}
 }
 
-func (a *app) fileTreeList(c *ui.Context, t *repoTab) {
-	theme := c.Theme()
-	scrolling := takeScrollMove(&t.fileTreeScroll, &t.fileTreeScrollY)
+func (a *app) bindFileRow(t *repoTab, row ui.Element, idx int, path string, scroll *ui.ScrollState) {
+	row.Tooltip(func() string { return filePathTip(path, scroll.Scrolling()) })
+	row.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Mods == 0 &&
+			ev.Clicks == 1 && !a.hasInspectDiff(t) && idx < len(t.compareFiles) {
+			t.rightInspectorClickFile = t.compareFiles[idx].rowKey()
+			t.rightInspectorClickRect = row.Bounds()
+		}
+	})
+	row.OnClick(func() {
+		if idx < len(t.compareFiles) && (t.fileSel != idx || !a.hasInspectDiff(t)) {
+			a.openInspectFile(t, idx)
+		}
+	})
+	row.ContextMenu(func(m *ui.Menu) { a.fileRowMenu(m, t, idx) })
+}
+
+func (a *app) fileTreeList(t *repoTab) {
+	ui.Dynamic(func() {
+		if t.fileListRevision != nil {
+			_ = t.fileListRevision.Get()
+		}
+		a.mountFileTreeList(t)
+	})
+}
+
+func (a *app) mountFileTreeList(t *repoTab) {
 	tree := t.prepareFileTree()
 	if len(tree.roots) == 0 && len(t.compareFiles) > 0 {
-		noMatchingFiles(c, &t.fileFilter)
+		noMatchingFiles(func() { t.setFileFilter("") })
 		return
 	}
-	t.fileOutline.Indent = theme.Space(1.5)
-	t.syncFileOutlineSel(tree)
-	t.fileOutline.List.Selected = &t.fileOutlineSel
-	t.fileOutline.List.Label = func(i int) string {
-		if i < 0 || i >= t.fileOutline.Rows() {
-			return ""
-		}
-		n := tree.nodes[t.fileOutline.Item(i)]
-		if n.section != sideNone {
-			return fileSideTitle(n.section)
-		}
-		if n.dir || n.file < 0 || n.file >= len(t.compareFiles) {
-			return n.name
-		}
-		return t.compareFiles[n.file].rowLabel()
+	if t.fileTreeScroll == nil {
+		t.fileTreeScroll = ui.NewScrollState()
 	}
-	var action func()
-	clickedIdx := -1
-	var clickedRect ui.Rect
-	doubleClicked := false
-	outline := ui.Outline(c.Key(fmt.Sprintf("compare-tree-%d", t.id)), &t.fileOutline, tree.roots, tree.children, func(key string) {
+	t.syncFileOutlineSel(tree)
+	selection := t.fileOutline.selected
+	outline := ui.Tree(tree.roots, func(key string) string { return key }, tree.children, func(key string, item ui.TreeRow) {
 		n := tree.nodes[key]
 		if n.section != sideNone {
-			a.fileSectionRow(c, t, n.section)
+			a.fileSectionRow(t, n.section)
 			return
 		}
 		file := n.file >= 0 && n.file < len(t.compareFiles)
-		tip := key
+		row := ui.Row().Style(style.Gap(5), style.MinWidth(0), style.Grow(1), style.MinHeight(20), style.Padding(1, 0), style.Align(style.Center))
+		hovered := ui.NewSignal(false)
+		item.Element().OnHover(hovered.Set)
 		if file {
-			tip = t.compareFiles[n.file].fullPath()
-		}
-		row := ui.Row(c).Gap(5).MinWidth(0).Grow(1).MinHeight(20).Padding(1, 0).AlignItems(ui.Center)
-		hovered := row.Hovered()
-		id := "tree:" + key
-		if file {
-			id = "tree:" + t.compareFiles[n.file].rowKey()
-		}
-		row.Tooltip(filePathTip(tip, scrolling || t.fileRowMoving(c, row, id, hovered)))
-		if file {
-			idx := n.file
-			if row.RowDoubleClicked() {
-				doubleClicked = true
-				t.rightInspectorClickFile = ""
-				a.openFileTabAt(t, idx)
-			} else if row.RowClicked() {
-				clickedIdx = idx
-				clickedRect = row.Bounds()
-			}
-			row.ContextMenu(func(m *ui.Menu) {
-				action = a.fileRowMenu(c, m, t, idx)
-			})
+			a.bindFileRow(t, item.Element(), n.file, t.compareFiles[n.file].fullPath(), t.fileTreeScroll)
+		} else {
+			row.Tooltip(key)
 		}
 		row.Children(func() {
 			if t.worktree && file {
-				a.worktreeStageCheckbox(c, t, t.compareFiles[n.file], "wt-stage-tree")
+				a.worktreeStageCheckbox(t, t.compareFiles[n.file], "wt-stage-tree")
 			}
-			name := ui.Text(c, n.name).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-			if file && t.fileViewed(t.compareFiles[n.file].rowKey()) {
-				name.TextColor(theme.TextMuted)
-			}
+			name := ui.Text(n.name).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			if file {
 				f := t.compareFiles[n.file]
-				fileTrailingMeta(c, f, hovered)
-				a.fileHoverActions(c, t, n.file, hovered)
+				if t.fileViewed(f.rowKey()) {
+					name.Style(style.TextColor(style.Palette.TextMuted))
+				}
+				ui.Show(func() bool { return !hovered.Get() }, func() { fileTrailingMeta(f, false) })
+				ui.Show(hovered, func() { a.fileHoverActions(t, n.file, true) })
 			}
 		})
-	}).Grow(1).MinHeight(0).Padding(4, 6).Gap(1).TrackScroll(&t.fileTreeScroll)
+	}).Expanded(t.fileOutline.Open).Indent(ui.Current().Theme().Space(1.5)).
+		RowLabel(func(key string) string {
+			n := tree.nodes[key]
+			if n.section != sideNone {
+				return fileSideTitle(n.section)
+			}
+			if n.dir || n.file < 0 || n.file >= len(t.compareFiles) {
+				return n.name
+			}
+			return t.compareFiles[n.file].rowLabel()
+		}).Select(selection).
+		OnActivate(func(key string) {
+			n := tree.nodes[key]
+			if !n.dir && n.file >= 0 {
+				t.rightInspectorClickFile = ""
+				a.openFileTabAt(t, n.file)
+			}
+		})
+	t.fileOutline.view = outline
+	t.fileOutline.tree = tree
+	outline.Key(fmt.Sprintf("compare-tree-%d", t.id)).
+		Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 6), style.Gap(1)).
+		TrackScroll(t.fileTreeScroll).
+		OnChange(func() {
+			key := selection.Peek()
+			t.fileOutlineSel = tree.rowOf(key, t.fileOutline.Open)
+			n, ok := tree.nodes[key]
+			if ok && !n.dir && n.file >= 0 {
+				a.openInspectFile(t, n.file)
+			}
+		})
 	if t.focusFileList && a.hasInspectDiff(t) {
 		t.focusFileList = false
-		t.fileOutline.List.Focus(c)
-	}
-	if action != nil {
-		action()
-		return
-	}
-	if doubleClicked {
-		return
-	}
-	if clickedIdx >= 0 {
-		wasDiffOpen := a.hasInspectDiff(t)
-		a.openInspectFile(t, clickedIdx)
-		if !wasDiffOpen && clickedIdx < len(t.compareFiles) {
-			t.rightInspectorClickFile = t.compareFiles[clickedIdx].rowKey()
-			t.rightInspectorClickRect = clickedRect
-		}
-		return
-	}
-	if outline.Changed() || outline.Submitted() {
-		if t.fileOutlineSel < 0 || t.fileOutlineSel >= t.fileOutline.Rows() {
-			return
-		}
-		n := tree.nodes[t.fileOutline.Item(t.fileOutlineSel)]
-		if n.dir || n.file < 0 || n.file >= len(t.compareFiles) {
-			return
-		}
-		a.openInspectFile(t, n.file)
+		outline.Focus()
 	}
 }
 
-// Return history navigation so it cannot clear compareFiles while rows are being built.
-func (a *app) fileRowMenu(c *ui.Context, m *ui.Menu, t *repoTab, idx int) func() {
+func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, idx int) {
+	c := ui.Current()
 	if idx < 0 || idx >= len(t.compareFiles) {
-		return nil
+		return
 	}
-	var after func()
 	f := t.compareFiles[idx]
-	if m.Item(tr("在新标签页打开")).Chosen() {
+	m.Item(tr("在新标签页打开")).OnClick(func() {
 		a.openFileTabAt(t, idx)
-	}
+	})
 	if t.worktree {
-		a.worktreeFileMenu(c, m, t, f)
+		a.worktreeFileMenu(m, t, f)
 	}
 	if !t.worktree {
 		actions := []string{"Blame", "行历史", "恢复历史文件"}
@@ -1486,12 +1511,12 @@ func (a *app) fileRowMenu(c *ui.Context, m *ui.Menu, t *repoTab, idx int) func()
 			actions = actions[:2]
 		}
 		for _, action := range actions {
-			if m.Item(tr(action) + "…").Chosen() {
+			m.Item(tr(action) + "…").OnClick(func() {
 				a.openOperation(action, hashHex(t.diffTo), f.path)
-			}
+			})
 		}
 	}
-	if m.Item(tr("查看此版本完整文件")).Chosen() {
+	m.Item(tr("查看此版本完整文件")).OnClick(func() {
 		rev := hashHex(t.diffTo)
 		revLabel := shortHash(t.diffTo)
 		if t.worktree {
@@ -1499,56 +1524,57 @@ func (a *app) fileRowMenu(c *ui.Context, m *ui.Menu, t *repoTab, idx int) func()
 			revLabel = "工作区"
 		}
 		a.openFullFileTab(t, f.path, rev, revLabel)
-	}
+	})
 	if t.query.filePath == "" {
-		if m.Item(tr("查看文件历史")).Chosen() {
-			after = func() { a.openFileHistoryAt(t, idx) }
-		}
+		// TODO(mygo 1.0): this handler changes after, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		m.Item(tr("查看文件历史")).OnClick(func() {
+			a.openFileHistoryAt(t, idx)
+		})
 	}
 	m.Separator()
-	if m.Item(tr("复制相对路径")).Chosen() {
-		copyFilePath(c, t.path, f.path, 0)
-	}
-	if m.Item(absolutePathMenuLabel(t.path)).Chosen() {
-		copyFilePath(c, t.path, f.path, ui.Alt)
-	}
+	m.Item(tr("复制相对路径")).OnClick(func() {
+		copyFilePath(t.path, f.path, 0)
+	})
+	m.Item(absolutePathMenuLabel(t.path)).OnClick(func() {
+		copyFilePath(t.path, f.path, ui.Alt)
+	})
 	// 容器里的文件没有本机外部编辑器或访达位置；只保留复制容器内路径。
 	if isDockerRepoPath(t.path) {
-		return after
+		return
 	}
 	m.Separator()
 	fullPath := repoFilePath(t.path, f.path, true)
-	if m.Item(a.openEditorMenuLabelForContext(t.worktree)).Chosen() {
+	m.Item(a.openEditorMenuLabelForContext(t.worktree)).OnClick(func() {
 		if _, err := os.Stat(fullPath); err != nil {
 			c.Toast(tr("工作区中不存在此文件"))
 		} else if err := a.openInEditor(fullPath); err != nil {
 			c.Toast(trMessage("打开失败: " + err.Error()))
 		}
-	}
+	})
 	revealName := "在访达中显示"
 	if runtime.GOOS != "darwin" {
 		revealName = "在文件管理器中显示"
 	}
-	if m.Item(tr(revealName)).Chosen() {
+	m.Item(tr(revealName)).OnClick(func() {
 		if _, err := os.Stat(fullPath); err != nil {
 			c.Toast(tr("工作区中不存在此文件"))
 		} else if err := revealInFileManager(fullPath); err != nil {
 			c.Toast(trMessage("定位失败: " + err.Error()))
 		}
-	}
-	return after
+	})
+	return
 }
 
-func (a *app) fileDiffContent(c *ui.Context, diff *editor.DiffState, simple *simpleDiff, imgDiff *imageDiff, note string, loading bool, viewMode int, fitActual bool) {
-	theme := c.Theme()
+func (a *app) fileDiffContent(diff *editor.DiffState, simple *simpleDiff, imgDiff *imageDiff, note string, loading bool, viewMode int, fitActual bool) {
+	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch {
 	case loading:
-		busyBlock(c, "diff-file-loading", tr("正在读取文件…"), "").Grow(1)
+		busyBlock("diff-file-loading", tr("正在读取文件…"), "").Style(style.Grow(1))
 	case imgDiff != nil:
-		a.imageDiffView(c, imgDiff, viewMode, fitActual)
+		a.imageDiffView(imgDiff, viewMode, fitActual)
 	case note != "":
-		ui.Column(c).Grow(1).Padding(16).Children(func() {
-			ui.Text(c, trMessage(note)).TextColor(theme.TextMuted)
+		ui.Column().Style(style.Grow(1), style.Padding(16)).Children(func() {
+			ui.Text(trMessage(note)).Style(style.TextColor(style.Palette.TextMuted))
 		})
 	case simple != nil:
 		mono := a.effectiveMonoFont()
@@ -1558,118 +1584,96 @@ func (a *app) fileDiffContent(c *ui.Context, diff *editor.DiffState, simple *sim
 		simple.new.Label = tr("新版本")
 		simple.old.RenderFindBar = renderFindBar
 		simple.new.RenderFindBar = renderFindBar
-		ui.Row(c).Grow(1).MinHeight(0).Children(func() {
-			editor.View(c.Key("large-diff-old"), &simple.old).Grow(1).Basis(0).FillHeight().MinWidth(0)
-			editor.View(c.Key("large-diff-new"), &simple.new).Grow(1).Basis(0).FillHeight().MinWidth(0)
+		ui.Row().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+			editor.View(&simple.old).Key("large-diff-old").Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.MinWidth(0))
+			editor.View(&simple.new).Key("large-diff-new").Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.MinWidth(0))
 		})
 	case diff != nil:
 		a.prepareDiffState(diff)
 		diff.RenderFindBar = renderFindBar
-		editor.DiffView(c.Key("file-diff"), diff).Grow(1).MinHeight(0)
+		editor.DiffView(diff).Key("file-diff").Style(style.Grow(1), style.MinHeight(0))
 	}
 }
 
-func renderFindBar(c *ui.Context, anchor ui.Element, f *editor.FindBar) {
-	anchor.Left(4).Right(4).Height(0)
-	// Diff separators paint above the editors; the find panel must escape that layer.
-	ui.Overlay(c, func() {
-		bar := ui.Column(c.Key(anchor.ID())).
-			AttachTo(anchor, ui.AnchorTopRight, ui.AnchorTopRight).
-			Width(360).MaxWidthPercent(100).Role(ui.RoleToolbar).Label(tr("文件内查找")).
-			Cursor(ui.CursorDefault).HandleInput(func(ui.InputEvent) bool { return false })
-		renderFindBarContent(c, bar, f)
-	})
+func renderFindBar(anchor ui.Element, f *editor.FindBar) {
+	// 查找栏随所在的编辑器一次建好：左右两栏各在自己的编辑器里，谁先建好谁在
+	// 下，查找仍按树序先找到左栏。放在编辑器自己的 parts 里也就盖住了分隔条，
+	// 与默认查找栏一样不再另开一层浮层。
+	anchor.Style(style.Width(360), style.MaxWidth(style.Percent(100)), style.Cursor(style.CursorDefault)).
+		Role(ui.RoleToolbar).Label(tr("文件内查找"))
+	renderFindBarContent(anchor, f)
 }
 
-// findQueryDelay keeps the diff from revealing a match under the pointer on
-// every keystroke, which scrolls the text away and repaints it twice.
+// findQueryDelay keeps fast typing from scrolling and repainting after every letter.
 const findQueryDelay = 150 * time.Millisecond
 
-// findQueryInput is the query as typed, and the one the editor searches for.
-type findQueryInput struct {
-	text, applied string
-	edited        time.Time
-}
-
-func renderFindBarContent(c *ui.Context, bar ui.Element, f *editor.FindBar) {
-	theme := c.Theme()
-	query := ui.Local(bar, f.Query(), func() findQueryInput {
-		return findQueryInput{text: *f.Query(), applied: *f.Query()}
+func renderFindBarContent(bar ui.Element, f *editor.FindBar) {
+	c := ui.Current()
+	query := ui.NewSignal(f.Query().Peek())
+	var cancel func()
+	cancelPending := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(cancelPending)
+	ui.Watch(f.Query().Get, func(text, _ string) {
+		cancelPending()
+		query.Set(text)
 	})
-	// Opening Find from a selection can seed a new query in the editor.
-	if query.applied != *f.Query() {
-		query.text, query.applied = *f.Query(), *f.Query()
-	}
 	commit := func() {
-		*f.Query(), query.applied = query.text, query.text
+		cancelPending()
+		f.Query().Set(query.Peek())
 	}
-	// Split panes can be narrower than the editor's default single-row toolbar.
-	bar.Padding(6).Gap(4).Background(theme.Surface).
-		Border(1, theme.Border).Radius(theme.Radius)
+
+	radius := func() float32 { return c.Theme().Radius }
+	bar.Style(style.Padding(6), style.Gap(4), style.Background(style.Palette.Surface),
+		style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(radius))
 	bar.Children(func() {
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			before := query.text
-			input := ui.TextInput(c.Key("query"), &query.text).Label(tr("查找内容")).
-				Placeholder(tr("查找")).Grow(1).MinWidth(0)
-			if query.text != before {
-				query.edited = c.Now()
-			}
-			if query.text != query.applied {
-				// Searching moves the text to the match, so the editor searches
-				// once the typing pauses, and at once for Enter and an emptied
-				// query, which needs no pause to say what it finds.
-				wait := findQueryDelay - c.Now().Sub(query.edited)
-				if query.text == "" || input.Submitted() || wait <= 0 {
+		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+			input := ui.TextInput(query).Placeholder(tr("查找"))
+			input.Key("query").Label(tr("查找内容")).Style(style.Grow(1), style.MinWidth(0))
+			input.OnChange(func() {
+				cancelPending()
+				if query.Peek() == "" {
 					commit()
-				} else {
-					c.After(wait)
+					return
 				}
-			}
+				cancel = c.After(findQueryDelay, commit)
+			}).OnSubmit(commit).OnShortcut(0, ui.KeyEnter, commit)
 			f.QueryInput(input)
 		})
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-			toggle := func(value *bool, label, tip string) {
-				b := ui.ToggleBase(c.Key(tip), value).Label(tr(tip)).Tooltip(tr(tip)).
-					Padding(2, 4).Shrink(0).Radius(theme.Radius).KeepFocus()
-				if *value {
-					b.Background(theme.Accent.Alpha(0.16)).TextColor(theme.Accent)
-				}
-				b.Children(func() { ui.Text(c, tr(label)).FontSize(11).SingleLine() })
+		ui.Row().Style(style.Gap(2), style.Align(style.Center)).Children(func() {
+			toggle := func(value *ui.Signal[bool], label, tip string) {
+				b := ui.ToggleBase(value).Key(tip).Label(tr(tip)).Tooltip(tr(tip)).
+					Style(style.Padding(2, 4), style.NoShrink(true), style.Radius(radius),
+						style.When(value.Get, style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent)),
+					).KeepFocus()
+				b.Children(func() { ui.Text(tr(label)).Style(style.FontSize(11), style.SingleLine(true)) })
 			}
 			toggle(f.CaseSensitive(), "Aa", "区分大小写")
 			toggle(f.WholeWord(), "ab", "全字匹配")
 			toggle(f.Regexp(), ".*", "正则表达式")
 			toggle(f.InSelection(), "[ ]", "在选区中查找")
-			ui.Box(c).Grow(1)
-			button := func(label, tip string) bool {
-				b := ui.ButtonBase(c.Key(tip)).Label(tr(tip)).Tooltip(tr(tip)).
-					Padding(2, 4).Shrink(0).Radius(theme.Radius).KeepFocus()
-				b.Children(func() { ui.Text(c, tr(label)).FontSize(11).SingleLine() })
-				return b.Clicked()
+			ui.Box().Style(style.Grow(1))
+			button := func(label, tip string, action func()) {
+				b := ui.ButtonBase().Key(tip).Label(tr(tip)).Tooltip(tr(tip)).
+					Style(style.Padding(2, 4), style.NoShrink(true), style.Radius(radius)).KeepFocus().OnClick(action)
+				b.Children(func() { ui.Text(tr(label)).Style(style.FontSize(11), style.SingleLine(true)) })
 			}
-			if button("↑", "上一个匹配") {
-				commit()
-				f.Previous()
-			}
-			if button("↓", "下一个匹配") {
-				commit()
-				f.Next()
-			}
-			if button("✕", "关闭查找") {
-				f.Close()
-			}
+			button("↑", "上一个匹配", func() { commit(); f.Previous() })
+			button("↓", "下一个匹配", func() { commit(); f.Next() })
+			button("✕", "关闭查找", f.Close)
 		})
-		// The row keeps its line while the typing pauses, so the panel does not
-		// grow with the first result and shrink back to nothing.
-		status := " "
-		if query.text == query.applied {
-			// Matches searches the text the bar read before it was built.
-			f.Matches()
-			if s := f.Status(); s != "" {
-				status = s
+		ui.Text(func() string {
+			status := f.Status().Get()
+			if status == "" || query.Get() != f.Query().Get() {
+				return " "
 			}
-		}
-		ui.Text(c, status).FontSize(11).TextColor(theme.TextMuted).Role(ui.RoleStatus)
+			return status
+		}).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Role(ui.RoleStatus)
 	})
 }
 
@@ -1737,6 +1741,18 @@ func (t *repoTab) applyFileStamp(key, stamp string) {
 	}
 	rec.stamp = stamp
 	t.reviewed[key] = rec
+	if t.reviewRev == nil {
+		t.reviewRev = ui.NewSignal(uint64(0))
+	}
+	t.reviewRev.Set(t.reviewRev.Peek() + 1)
+}
+
+// reviewRevision is what the file list follows as files are marked read.
+func (t *repoTab) reviewRevision() uint64 {
+	if t.reviewRev == nil {
+		return 0
+	}
+	return t.reviewRev.Peek()
 }
 
 // fileViewed 说这一行是否已标记为已读。
@@ -1756,6 +1772,10 @@ func (t *repoTab) toggleFileReviewed(key string) {
 		counts.viewed -= counts.byKey[key]
 	}
 	t.reviewed[key] = rec
+	if t.reviewRev == nil {
+		t.reviewRev = ui.NewSignal(uint64(0))
+	}
+	t.reviewRev.Set(t.reviewRev.Peek() + 1)
 }
 
 type fileReviewCounts struct {
@@ -1818,7 +1838,8 @@ func (t *repoTab) notesFor(key string) []diffNote {
 }
 
 // copyDiffNotes 把这次对比里的笔记写成 Markdown 复制到剪贴板。
-func (a *app) copyDiffNotes(c *ui.Context, t *repoTab) {
+func (a *app) copyDiffNotes(t *repoTab) {
+	c := ui.Current()
 	if len(t.diffNotes) == 0 {
 		return
 	}
@@ -1843,7 +1864,8 @@ func (a *app) copyDiffNotes(c *ui.Context, t *repoTab) {
 		}
 		b.WriteString(renderNotesMarkdown(d, t.notesFor(key), pathOf[key]))
 	}
-	c.Services().WriteClipboard(b.String())
+	// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+	c.WriteClipboard(b.String())
 	c.Toast(tr("已复制审阅笔记"))
 }
 

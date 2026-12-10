@@ -8,55 +8,60 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func boardStatusColor(c *ui.Context, s boardStatus) ui.Color {
+func boardStatusColor(s boardStatus) style.Color {
+	c := ui.Current()
 	t := c.Theme()
 	switch s {
 	case boardTodo:
-		return t.TextMuted
+		return style.Palette.TextMuted
 	case boardDoing:
-		return t.Accent
+		return style.Palette.Accent
 	case boardReview:
-		return t.Warning
+		return style.Palette.Warning
 	case boardHold:
 		if t.Dark {
-			return ui.Hex("#A396C2")
+			return style.Hex("#A396C2")
 		}
-		return ui.Hex("#7E6FA3")
+		return style.Hex("#7E6FA3")
 	case boardDone:
-		return t.Success
+		return style.Palette.Success
 	default:
-		return t.TextMuted
+		return style.Palette.TextMuted
 	}
 }
 
-func boardPriorityColor(c *ui.Context, p boardPriority) ui.Color {
-	t := c.Theme()
+func boardPriorityColor(p boardPriority) style.Color {
 	switch p {
 	case boardPriorityUrgentImportant:
-		return t.Danger
+		return style.Palette.Danger
 	case boardPriorityImportant:
-		return t.Accent
+		return style.Palette.Accent
 	case boardPriorityUrgent:
-		return t.Warning
+		return style.Palette.Warning
 	default:
-		return t.TextMuted
+		return style.Palette.TextMuted
 	}
 }
 
-func boardPriorityPill(c *ui.Context, key string, p boardPriority, fontSize float32) ui.Element {
-	col := boardPriorityColor(c, p)
-	pill := ui.Row(c.Key(key)).Padding(2, 7).Gap(5).Radius(4).
-		Background(col.Alpha(0.12)).AlignItems(ui.Center).Shrink(0)
+func boardPriorityPill(key string, p boardPriority, fontSize float32) ui.Element {
+	col := boardPriorityColor(p)
+	// TODO(mygo 1.0): .Background(col.Alpha(0.12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	pill := ui.Row().Key(key).Style(style.Padding(2, 7), style.Gap(5), style.Radius(4), style.Background(col.Alpha(0.12)), style.Align(style.Center), style.NoShrink(true))
 	pill.Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(col).Shrink(0)
-		lbl := ui.Text(c, tr(boardPriorityLabel(p))).FontSize(fontSize).TextColor(col).SingleLine()
+		// TODO(mygo 1.0): .Background(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(col), style.NoShrink(true))
+		// TODO(mygo 1.0): .TextColor(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		lbl := ui.Text(tr(boardPriorityLabel(p))).Style(style.FontSize(fontSize), style.TextColor(col), style.SingleLine(true))
 		if p == boardPriorityUrgentImportant {
-			lbl.FontWeight(600)
+			// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+			lbl.Style(style.FontWeight(600))
 		} else {
-			lbl.FontWeight(500)
+			// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+			lbl.Style(style.FontWeight(500))
 		}
 	})
 	return pill
@@ -66,8 +71,7 @@ func sameBoardDay(a, b time.Time) bool {
 	return a.Year() == b.Year() && a.Month() == b.Month() && a.Day() == b.Day()
 }
 
-func boardCardDueAppearance(c *ui.Context, rawDue string, parsed time.Time, state boardDueState) (text, tip string, fg, bg ui.Color) {
-	t := c.Theme()
+func boardCardDueAppearance(rawDue string, parsed time.Time, state boardDueState) (text, tip string, fg, bg style.Color) {
 	now := time.Now()
 	if sameBoardDay(parsed, now) {
 		text = tr("今天")
@@ -79,118 +83,124 @@ func boardCardDueAppearance(c *ui.Context, rawDue string, parsed time.Time, stat
 	tip = rawDue
 	switch state {
 	case boardDueOverdue:
-		fg = t.Danger
-		bg = t.Danger.Alpha(0.12)
+		fg = style.Palette.Danger
+		bg = style.Palette.Danger.Alpha(0.12)
 		tip = rawDue + " · " + tr("已逾期")
 	case boardDueToday:
-		fg = t.Warning
-		bg = t.Warning.Alpha(0.14)
+		fg = style.Palette.Warning
+		bg = style.Palette.Warning.Alpha(0.14)
 		tip = rawDue + " · " + tr("今天截止")
 	default:
-		fg = t.TextMuted
-		bg = t.TextMuted.Alpha(0.10)
+		fg = style.Palette.TextMuted
+		bg = style.Palette.TextMuted.Alpha(0.10)
 	}
 	return text, tip, fg, bg
 }
 
-func boardPriorityPicker(c *ui.Context, key string, current boardPriority, open *bool, fillWidth bool, onChange func(boardPriority)) {
+func boardPriorityPicker(key string, current boardPriority, open *bool, fillWidth bool, onChange func(boardPriority)) {
+	c := ui.Current()
 	t := c.Theme()
 	label := tr("请选择")
 	if current != boardPriorityNone {
 		label = tr(boardPriorityLabel(current))
 	}
-	btn := ui.ButtonBase(c.Key(key)).
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	btn := ui.ButtonBase().Key(key).
 		Label(label).
-		Height(30).Padding(0, 10).Gap(6).Radius(t.Radius).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Transition(colorMotion())
+		Style(style.Height(30), style.Padding(0, 10), style.Gap(6), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+		Style(colorMotion())
 	if fillWidth {
-		btn.FillWidth()
+		// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+		btn.Style(style.Width(style.Fill))
 	} else {
-		btn.MinWidth(180)
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		btn.Style(style.MinWidth(180))
 	}
-	switch {
-	case *open:
-		btn.Background(t.Background).Border(1, t.Accent).Shadow(0, 0, 0, 2, t.Accent.Alpha(0.14))
-	case btn.Pressed():
-		btn.Background(t.SurfacePressed).Border(1, t.Border)
-	case btn.Hovered():
-		btn.Background(t.SurfaceHover).Border(1, t.Border)
-	default:
-		btn.Background(t.Surface.Alpha(0.6)).Border(1, t.Border.Alpha(0.7))
-	}
+	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	btn.Style(style.Background(style.Palette.Surface.Alpha(0.6)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.7)), style.When(func() bool { return *open }, style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Accent), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: style.Palette.Accent.Alpha(0.14)})), style.When(func() bool { return !(*open) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderWidth(1), style.BorderColor(style.Palette.Border))), style.When(func() bool { return !(*open) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
 	btn.Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if current != boardPriorityNone {
-			col := boardPriorityColor(c, current)
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(col).Shrink(0)
-			lbl := ui.Text(c, tr(boardPriorityLabel(current))).FontSize(13.5).TextColor(col).FontWeight(500).SingleLine()
+			col := boardPriorityColor(current)
+			// TODO(mygo 1.0): .Background(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(7), style.Height(7), style.Radius(3.5), style.Background(col), style.NoShrink(true))
+			// TODO(mygo 1.0): .TextColor(col) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			lbl := ui.Text(tr(boardPriorityLabel(current))).Style(style.FontSize(13.5), style.TextColor(col), style.FontWeight(500), style.SingleLine(true))
 			if current == boardPriorityUrgentImportant {
-				lbl.FontWeight(600)
+				// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+				lbl.Style(style.FontWeight(600))
 			}
 		} else {
-			ui.Icon(c, iconFlag).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, tr("请选择")).FontSize(13.5).TextColor(t.TextMuted).SingleLine()
+			ui.Icon(iconFlag).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+			ui.Text(tr("请选择")).Style(style.FontSize(13.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		}
-		ui.Box(c).Grow(1).MinWidth(4)
-		ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+		ui.Box().Style(style.Grow(1), style.MinWidth(4))
+		ui.Icon(iconChevronDown).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 	})
-	if btn.Clicked() {
-		*open = !*open
-	}
-	ui.PopoverBase(c, btn, open, func(panel ui.Element) {
-		panel.MinWidth(max(btn.Bounds().W, 180)).Margin(4, 0, 0, 0).Padding(4).Gap(2).
-			Radius(t.Radius+2).Background(t.Background).Border(1, t.Border).
-			Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.18))
+	// TODO(mygo 1.0): this handler changes *open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	visible := draftSignal(open)
+	btn.OnClick(func() { visible.Set(!visible.Peek()) })
+	ui.PopoverBase(btn, visible, func(panel ui.Element) {
+		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Margin is an attribute now: put s.Margin(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		panel.Style(style.MinWidth(max(btn.Bounds().W, 180))).Style(style.Margin(4, 0, 0, 0)).Style(style.Padding(4)).Style(style.Gap(2)).
+			Style(style.Radius(t.Radius+2)).Style(style.Background(style.Palette.Background)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border)).
+			Style(style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 20, Spread: 0, Color: style.RGBA(0, 0, 0, 0.18)}))
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, opt := range boardPriorities {
 			p := opt
 			selected := current == p
-			col := boardPriorityColor(c, p)
-			row := ui.ButtonBase(c.Key(key+"-opt-"+string(p))).
+			col := boardPriorityColor(p)
+			row := ui.ButtonBase().Key(key+"-opt-"+string(p)).
 				Label(tr(boardPriorityLabel(p))).
-				FillWidth().Padding(6, 8).Gap(8).Radius(t.Radius).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Transition(colorMotion())
-			switch {
-			case row.Pressed():
-				row.Background(t.SurfacePressed)
-			case row.Hovered() || selected:
-				row.Background(t.SurfaceHover)
-			}
+				Style(style.Width(style.Fill), style.Padding(6, 8), style.Gap(8), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+				Style(colorMotion())
+			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+			row.Style(style.When(func() bool { return selected }, style.Background(style.Palette.SurfaceHover)), style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
 			row.Children(func() {
-				pill := boardPriorityPill(c, key+"-opt-pill-"+string(p), p, 13)
+				pill := boardPriorityPill(key+"-opt-pill-"+string(p), p, 13)
 				if selected {
-					pill.Background(col.Alpha(0.18))
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+					pill.Style(style.Background(col.Alpha(0.18)))
 				}
-				ui.Box(c).Grow(1)
+				ui.Box().Style(style.Grow(1))
 				if selected {
-					ui.Icon(c, iconCheck).Size(13, 13).TextColor(t.Accent).Shrink(0)
+					ui.Icon(iconCheck).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.Accent), style.NoShrink(true))
 				}
 			})
-			if row.Clicked() {
-				*open = false
+			row.OnClick(func() {
+				visible.Set(false)
 				if current != p {
 					onChange(p)
 				}
-			}
-		}
-		if current != boardPriorityNone {
-			ui.Box(c).FillWidth().Height(1).Margin(2, 0).Background(t.Border.Alpha(0.6))
-			clearBtn := ui.ButtonBase(c.Key(key+"-clear")).
-				Label(tr("清除")).
-				FillWidth().Padding(6, 8).Gap(6).Radius(t.Radius).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Transition(colorMotion())
-			if clearBtn.Hovered() {
-				clearBtn.Background(t.SurfaceHover)
-			}
-			clearBtn.Children(func() {
-				ui.Icon(c, iconClose).Size(12, 12).TextColor(t.TextMuted).Shrink(0)
-				ui.Text(c, tr("清除")).FontSize(13).TextColor(t.TextMuted).SingleLine()
 			})
-			if clearBtn.Clicked() {
-				*open = false
+		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		if current != boardPriorityNone {
+			// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Margin(2, 0), style.Background(style.Palette.Border.Alpha(0.6)))
+			clearBtn := ui.ButtonBase().Key(key+"-clear").
+				Label(tr("清除")).
+				Style(style.Width(style.Fill), style.Padding(6, 8), style.Gap(6), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+				Style(colorMotion())
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+			clearBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+			clearBtn.Children(func() {
+				ui.Icon(iconClose).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				ui.Text(tr("清除")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			})
+			clearBtn.OnClick(func() {
+				visible.Set(false)
 				onChange(boardPriorityNone)
-			}
+			})
 		}
 	})
 }
@@ -201,147 +211,151 @@ const (
 	boardCalModeYear
 )
 
-func boardDueDatePicker(c *ui.Context, key, current string, doneOrArchived bool, open *bool, pickerDate *time.Time, fillWidth bool, onChange func(string)) {
+func boardDueDatePicker(key, current string, doneOrArchived bool, open *bool, pickerDate *time.Time, fillWidth bool, onChange func(string)) {
+	c := ui.Current()
 	t := c.Theme()
 	now := time.Now()
 	parsed, dueState, hasDue := boardTaskDueInfo(current, doneOrArchived, now)
 	label := tr("请选择日期")
-	fg := t.TextMuted
-	iconFg := t.TextMuted
+	fg := style.Palette.TextMuted
+	iconFg := style.Palette.TextMuted
 	if hasDue {
 		label = current
 		switch dueState {
 		case boardDueOverdue:
-			fg = t.Danger
-			iconFg = t.Danger
+			fg = style.Palette.Danger
+			iconFg = style.Palette.Danger
 		case boardDueToday:
-			fg = t.Warning
-			iconFg = t.Warning
+			fg = style.Palette.Warning
+			iconFg = style.Palette.Warning
 		default:
-			fg = t.Text
+			fg = style.Palette.Text
 		}
 	}
 
-	wrap := ui.Row(c.Key(key + "-wrap")).AlignItems(ui.Center)
+	wrap := ui.Row().Key(key + "-wrap").Style(style.Align(style.Center))
 	if fillWidth {
-		wrap.FillWidth()
+		// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+		wrap.Style(style.Width(style.Fill))
 	}
 	wrap.Children(func() {
-		btn := ui.ButtonBase(c.Key(key)).
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		btn := ui.ButtonBase().Key(key).
 			Label(label).
-			Height(30).Padding(0, 10).Gap(6).Radius(t.Radius).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).
-			Transition(colorMotion())
+			Style(style.Height(30), style.Padding(0, 10), style.Gap(6), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+			Style(colorMotion())
 		if fillWidth {
-			btn.FillWidth()
+			// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+			btn.Style(style.Width(style.Fill))
 		} else {
-			btn.MinWidth(180)
+			// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+			btn.Style(style.MinWidth(180))
 		}
-		switch {
-		case *open:
-			btn.Background(t.Background).Border(1, t.Accent).Shadow(0, 0, 0, 2, t.Accent.Alpha(0.14))
-		case btn.Pressed():
-			btn.Background(t.SurfacePressed).Border(1, t.Border)
-		case btn.Hovered():
-			btn.Background(t.SurfaceHover).Border(1, t.Border)
-		case dueState == boardDueOverdue:
-			btn.Background(t.Danger.Alpha(0.06)).Border(1, t.Danger.Alpha(0.36))
-		case dueState == boardDueToday:
-			btn.Background(t.Warning.Alpha(0.07)).Border(1, t.Warning.Alpha(0.38))
-		default:
-			btn.Background(t.Surface.Alpha(0.6)).Border(1, t.Border.Alpha(0.7))
-		}
+		// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+		btn.Style(style.Background(style.Palette.Surface.Alpha(0.6)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.7)), style.When(func() bool { return *open }, style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Accent), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: style.Palette.Accent.Alpha(0.14)})), style.When(func() bool { return dueState == boardDueOverdue }, style.Background(style.Palette.Danger.Alpha(0.06)), style.BorderWidth(1), style.BorderColor(style.Palette.Danger.Alpha(0.36))), style.When(func() bool { return dueState == boardDueToday }, style.Background(style.Palette.Warning.Alpha(0.07)), style.BorderWidth(1), style.BorderColor(style.Palette.Warning.Alpha(0.38))), style.When(func() bool { return !(*open) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderWidth(1), style.BorderColor(style.Palette.Border))), style.When(func() bool { return !(*open) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
 		btn.Children(func() {
-			ui.Icon(c, iconCalendar).Size(13, 13).TextColor(iconFg).Shrink(0)
-			lbl := ui.Text(c, label).FontSize(13.5).TextColor(fg).SingleLine()
+			ui.Icon(iconCalendar).Style(style.Width(13), style.Height(13), style.TextColor(iconFg), style.NoShrink(true))
+			lbl := ui.Text(label).Style(style.FontSize(13.5), style.TextColor(fg), style.SingleLine(true))
 			if hasDue {
-				lbl.FontFeatures("tnum")
+				// TODO(mygo 1.0): .FontFeatures() is gone: s.Columns(…) or s.Rows(…) in the element's Style make it a grid
+				lbl.Style(style.FontFeatures("tnum"))
 				if dueState == boardDueOverdue || dueState == boardDueToday {
-					lbl.FontWeight(600)
+					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+					lbl.Style(style.FontWeight(600))
 				} else {
-					lbl.FontWeight(500)
+					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+					lbl.Style(style.FontWeight(500))
 				}
 			}
 			if hasDue && dueState == boardDueToday {
-				boardDueStatusChip(c, tr("今天"), t.Warning)
+				boardDueStatusChip(tr("今天"), style.Palette.Warning)
 			} else if hasDue && dueState == boardDueOverdue {
-				boardDueStatusChip(c, tr("已逾期"), t.Danger)
+				boardDueStatusChip(tr("已逾期"), style.Palette.Danger)
 			}
-			ui.Box(c).Grow(1).MinWidth(4)
+			ui.Box().Style(style.Grow(1), style.MinWidth(4))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if hasDue {
 				// Reserve room for the overlaid inline clear button so text never collides.
-				ui.Box(c).Size(18, 18).Shrink(0)
+				ui.Box().Style(style.Width(18), style.Height(18), style.NoShrink(true))
 			} else {
-				ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
+				ui.Icon(iconChevronDown).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 			}
 		})
-		if btn.Clicked() {
-			*open = !*open
-			if *open {
+		// TODO(mygo 1.0): this handler changes *open, *pickerDate, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		visible := draftSignal(open)
+		btn.OnClick(func() {
+			willOpen := !visible.Peek()
+			if willOpen {
 				if hasDue {
 					*pickerDate = parsed
 				} else {
 					*pickerDate = now
 				}
 			}
-		}
+			visible.Set(willOpen)
+		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if hasDue {
-			clearBtn := ui.ButtonBase(c.Key(key+"-clear-inline")).
+			clearBtn := ui.ButtonBase().Key(key+"-clear-inline").
 				Label(tr("清除截止日期")).Tooltip(tr("清除截止日期")).
-				Absolute().Right(6).Top(5).Size(20, 20).Radius(10).Center().
-				Cursor(ui.CursorPointer).Transition(colorMotion())
-			clearFg := t.TextMuted
-			switch {
-			case clearBtn.Pressed():
-				clearBtn.Background(t.SurfacePressed)
-				clearFg = t.Text
-			case clearBtn.Hovered():
-				clearBtn.Background(t.SurfaceHover)
-				clearFg = t.Text
-			}
+				Style(style.Position(style.Absolute), style.Right(6), style.Top(5), style.Width(20), style.Height(20), style.Radius(10), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
+			clearBtn.Style(style.TextColor(style.Palette.TextMuted), style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)),
+				style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text)))
 			clearBtn.Children(func() {
-				ui.Icon(c, iconClose).Size(11, 11).TextColor(clearFg)
+				ui.Icon(iconClose).Style(style.Width(11), style.Height(11))
 			})
-			if clearBtn.Clicked() {
-				*open = false
+			clearBtn.OnClick(func() {
+				visible.Set(false)
 				onChange("")
-			}
+			})
 		}
-		ui.PopoverBase(c, btn, open, func(panel ui.Element) {
-			boardDueCalendarPopover(c, panel, key, current, parsed, hasDue, now, open, pickerDate, onChange)
+		ui.PopoverBase(btn, visible, func(panel ui.Element) {
+			boardDueCalendarPopover(panel, key, current, parsed, hasDue, now, func() { visible.Set(false) }, pickerDate, onChange)
 		})
 	})
 }
 
-func boardDueStatusChip(c *ui.Context, text string, col ui.Color) {
-	ui.Row(c).Padding(1, 5).Radius(4).Background(col.Alpha(0.14)).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(col).SingleLine()
+func boardDueStatusChip(text string, col style.Color) {
+	// TODO(mygo 1.0): .Background(col.Alpha(0.14)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Padding(1, 5), style.Radius(4), style.Background(col.Alpha(0.14)), style.NoShrink(true)).Children(func() {
+		ui.Text(text).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(col), style.SingleLine(true))
 	})
 }
 
-func boardDueCalendarPopover(c *ui.Context, panel ui.Element, key, current string, parsed time.Time, hasDue bool, now time.Time, open *bool, pickerDate *time.Time, onChange func(string)) {
-	t := c.Theme()
-	panel.Width(276).Margin(4, 0).Padding(0).Gap(0).
-		Radius(10).Background(t.Background).Border(1, t.Border).Clip().
-		Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.20))
+func boardDueCalendarPopover(panel ui.Element, key, current string, parsed time.Time, hasDue bool, now time.Time, closePopover func(), pickerDate *time.Time, onChange func(string)) {
+	// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+	// TODO(mygo 1.0): .Clip is an attribute now: put s.Overflow(s.Clip) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Margin is an attribute now: put s.Margin(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Width is an attribute now: put s.Width(…) in the element's Style, given a signal or a function of the state
+	panel.Style(style.Width(276)).Style(style.Margin(4, 0)).Style(style.Padding(0)).Style(style.Gap(0)).
+		Style(style.Radius(10)).Style(style.Background(style.Palette.Background)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Style(style.Overflow(style.Clip)).
+		Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.20)}))
 
 	if pickerDate.IsZero() {
 		*pickerDate = now
 	}
-	calMode := ui.Local(panel, "cal-mode", func() int { return boardCalModeDate })
-
-	if *calMode == boardCalModeDate {
-		if panel.Shortcut(0, ui.KeyPageUp) {
-			*pickerDate = time.Date(pickerDate.Year(), pickerDate.Month()-1, 1, 0, 0, 0, 0, time.Local)
-		}
-		if panel.Shortcut(0, ui.KeyPageDown) {
-			*pickerDate = time.Date(pickerDate.Year(), pickerDate.Month()+1, 1, 0, 0, 0, 0, time.Local)
+	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
+	calMode := boardCalModeDate
+	revision := ui.NewSignal(uint64(0))
+	changed := func() { revision.Set(revision.Peek() + 1) }
+	stepMonth := func(delta int) {
+		if calMode == boardCalModeDate {
+			*pickerDate = time.Date(pickerDate.Year(), pickerDate.Month()+time.Month(delta), 1, 0, 0, 0, 0, time.Local)
+			changed()
 		}
 	}
+	panel.OnShortcut(0, ui.KeyPageUp, func() { stepMonth(-1) }).
+		OnShortcut(0, ui.KeyPageDown, func() { stepMonth(1) })
 
 	pickDate := func(target time.Time) {
 		*pickerDate = target
-		*open = false
+		closePopover()
 		next := target.Format("2006-01-02")
 		if next != current {
 			onChange(next)
@@ -349,82 +363,84 @@ func boardDueCalendarPopover(c *ui.Context, panel ui.Element, key, current strin
 	}
 
 	// Quick preset bar
-	ui.Row(c).FillWidth().Padding(10, 12, 8, 12).Gap(6).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(0.55)).Children(func() {
+	// TODO(mygo 1.0): .BorderColor(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Padding(10, 12, 8, 12), style.Gap(6), style.Align(style.Center), style.BorderColor(style.Palette.
+		Border.Alpha(0.55)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		quickChip := func(id, text string, target time.Time) {
 			active := hasDue && current == target.Format("2006-01-02")
-			b := ui.ButtonBase(c.Key(key+"-"+id)).
-				Label(tr(text)).Height(24).Padding(0, 9).Radius(12).Center().
-				Cursor(ui.CursorPointer).Transition(colorMotion())
-			fg := t.Text
+			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+			b := ui.ButtonBase().Key(key+"-"+id).
+				Label(tr(text)).Style(style.Height(24), style.Padding(0, 9), style.Radius(12), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
+			fg := style.Palette.Text
+			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 			switch {
 			case active:
-				b.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.45))
-				fg = t.Accent
-			case b.Pressed():
-				b.Background(t.SurfacePressed).Border(1, t.Border)
-			case b.Hovered():
-				b.Background(t.SurfaceHover).Border(1, t.Border)
+				// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+				b.Style(style.Background(style.Palette.Accent.Alpha(0.14))).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.45)))
+				fg = style.Palette.Accent
 			default:
-				b.Background(t.Surface.Alpha(0.8)).Border(1, t.Border.Alpha(0.55))
+				b.Style(style.Background(style.Palette.Surface.Alpha(0.8)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.55)),
+					style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderColor(style.Palette.Border)),
+					style.Pressed(style.Background(style.Palette.SurfacePressed), style.BorderColor(style.Palette.Border)))
 			}
 			b.Children(func() {
-				lbl := ui.Text(c, tr(text)).FontSize(12).TextColor(fg).SingleLine()
+				lbl := ui.Text(tr(text)).Style(style.FontSize(12), style.TextColor(fg), style.SingleLine(true))
 				if active {
-					lbl.FontWeight(600)
+					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+					lbl.Style(style.FontWeight(600))
 				} else {
-					lbl.FontWeight(500)
+					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+					lbl.Style(style.FontWeight(500))
 				}
 			})
-			if b.Clicked() {
+			b.OnClick(func() {
 				pickDate(target)
-			}
+			})
 		}
 		quickChip("today", "今天", now)
 		quickChip("tomorrow", "明天", now.AddDate(0, 0, 1))
 		quickChip("nextweek", "下周", now.AddDate(0, 0, 7))
-		ui.Box(c).Grow(1)
+		ui.Box().Style(style.Grow(1))
 		if hasDue {
-			clr := ui.ButtonBase(c.Key(key+"-clear")).
-				Label(tr("清除")).Height(24).Padding(0, 7).Radius(6).Center().
-				Cursor(ui.CursorPointer).Transition(colorMotion())
-			clrFg := t.TextMuted
-			switch {
-			case clr.Pressed():
-				clr.Background(t.Danger.Alpha(0.14))
-				clrFg = t.Danger
-			case clr.Hovered():
-				clr.Background(t.Danger.Alpha(0.08))
-				clrFg = t.Danger
-			}
+			clr := ui.ButtonBase().Key(key+"-clear").
+				Label(tr("清除")).Style(style.Height(24), style.Padding(0, 7), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
+			clr.Style(style.TextColor(style.Palette.TextMuted), style.Hover(style.Background(style.Palette.Danger.Alpha(0.08)), style.TextColor(style.Palette.Danger)),
+				style.Pressed(style.Background(style.Palette.Danger.Alpha(0.14)), style.TextColor(style.Palette.Danger)))
 			clr.Children(func() {
-				ui.Text(c, tr("清除")).FontSize(12).FontWeight(500).TextColor(clrFg).SingleLine()
+				ui.Text(tr("清除")).Style(style.FontSize(12), style.FontWeight(500), style.SingleLine(true))
 			})
-			if clr.Clicked() {
-				*open = false
+			// TODO(mygo 1.0): this handler changes *open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			clr.OnClick(func() {
+				closePopover()
 				onChange("")
-			}
+			})
 		}
 	})
 
-	locale, firstWeekday := boardCalendarLocale(c)
-	view := time.Date(pickerDate.Year(), pickerDate.Month(), 1, 0, 0, 0, 0, time.Local)
+	ui.Dynamic(func() {
+		_ = revision.Get()
+		locale, firstWeekday := boardCalendarLocale()
+		view := time.Date(pickerDate.Year(), pickerDate.Month(), 1, 0, 0, 0, 0, time.Local)
 
-	boardCalendarHeader(c, key, locale, view, calMode, pickerDate)
+		boardCalendarHeader(key, locale, view, &calMode, pickerDate, changed)
 
-	ui.Column(c).FillWidth().Padding(2, 12, 12, 12).Gap(2).Children(func() {
-		switch *calMode {
-		case boardCalModeMonth:
-			boardCalendarMonthGrid(c, key, locale, view, parsed, hasDue, calMode, pickerDate)
-		case boardCalModeYear:
-			boardCalendarYearGrid(c, key, view, parsed, hasDue, calMode, pickerDate)
-		default:
-			boardCalendarDayGrid(c, key, locale, firstWeekday, view, parsed, hasDue, now, pickDate)
-		}
+		ui.Column().Style(style.Width(style.Fill), style.Padding(2, 12, 12, 12), style.Gap(2)).Children(func() {
+			switch calMode {
+			case boardCalModeMonth:
+				boardCalendarMonthGrid(key, locale, view, parsed, hasDue, &calMode, pickerDate, changed)
+			case boardCalModeYear:
+				boardCalendarYearGrid(key, view, parsed, hasDue, &calMode, pickerDate, changed)
+			default:
+				boardCalendarDayGrid(key, locale, firstWeekday, view, parsed, hasDue, now, pickDate)
+			}
+		})
 	})
 }
 
-func boardCalendarLocale(c *ui.Context) (locale string, firstWeekday time.Weekday) {
+func boardCalendarLocale() (locale string, firstWeekday time.Weekday) {
+	c := ui.Current()
 	lang := c.Locale()
 	if lang == "" {
 		if englishUI.Load() {
@@ -433,59 +449,43 @@ func boardCalendarLocale(c *ui.Context) (locale string, firstWeekday time.Weekda
 			lang = "zh-Hans"
 		}
 	}
-	region := c.Region()
+	// TODO(mygo 1.0): c.Region().Peek() returns a ui.Reader[i18n.Region] in 1.0: read it with Get in a binding to follow it
+	region := c.Region().Peek()
 	if region.HourCycle != 12 && region.HourCycle != 24 {
 		region = i18n.RegionFor(lang)
 	}
 	return region.FormatLocale(lang), region.FirstWeekday
 }
 
-func boardCalendarNavButton(c *ui.Context, key, label string, icon *ui.SVG, onClick func()) {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Size(26, 26).Radius(13).Center().Shrink(0).
-		Cursor(ui.CursorPointer).Transition(colorMotion())
-	fg := t.TextMuted
-	switch {
-	case b.Pressed():
-		b.Background(t.SurfacePressed)
-		fg = t.Text
-	case b.Hovered():
-		b.Background(t.SurfaceHover)
-		fg = t.Text
-	}
+func boardCalendarNavButton(key, label string, icon *ui.SVG, onClick func()) {
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	b := ui.ButtonBase().Key(key).Label(label).Tooltip(label).
+		Style(style.Width(26), style.Height(26), style.Radius(13), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).Style(colorMotion())
+	b.Style(style.TextColor(style.Palette.TextMuted), style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)),
+		style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text)))
 	b.Children(func() {
-		ui.Icon(c, icon).Size(14, 14).TextColor(fg)
+		ui.Icon(icon).Style(style.Width(14), style.Height(14))
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		onClick()
-	}
+	})
 }
 
-func boardCalendarTitleButton(c *ui.Context, key, text, tip string, onClick func()) {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Label(text).Tooltip(tip).
-		Padding(3, 6).Radius(6).Center().
-		Cursor(ui.CursorPointer).Transition(colorMotion())
-	fg := t.Text
-	switch {
-	case b.Pressed():
-		b.Background(t.SurfacePressed)
-		fg = t.Accent
-	case b.Hovered():
-		b.Background(t.SurfaceHover)
-		fg = t.Accent
-	}
+func boardCalendarTitleButton(key, text, tip string, onClick func()) {
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	b := ui.ButtonBase().Key(key).Label(text).Tooltip(tip).
+		Style(style.Padding(3, 6), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
+	b.Style(style.TextColor(style.Palette.Text), style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Accent)),
+		style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Accent)))
 	b.Children(func() {
-		ui.Text(c, text).FontSize(13.5).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
+		ui.Text(text).Style(style.FontSize(13.5), style.FontWeight(600), style.FontFeatures("tnum"), style.SingleLine(true))
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		onClick()
-	}
+	})
 }
 
-func boardCalendarHeader(c *ui.Context, key, locale string, view time.Time, calMode *int, pickerDate *time.Time) {
-	t := c.Theme()
+func boardCalendarHeader(key, locale string, view time.Time, calMode *int, pickerDate *time.Time, changed func()) {
 	prevTip, nextTip := tr("上个月"), tr("下个月")
 	step := func(delta int) {
 		switch *calMode {
@@ -496,6 +496,7 @@ func boardCalendarHeader(c *ui.Context, key, locale string, view time.Time, calM
 		default:
 			*pickerDate = view.AddDate(0, delta, 0)
 		}
+		changed()
 	}
 	switch *calMode {
 	case boardCalModeMonth:
@@ -504,10 +505,10 @@ func boardCalendarHeader(c *ui.Context, key, locale string, view time.Time, calM
 		prevTip, nextTip = tr("上一年代"), tr("下一年代")
 	}
 
-	ui.Row(c).FillWidth().Padding(10, 12, 4, 12).Gap(4).AlignItems(ui.Center).Children(func() {
-		boardCalendarNavButton(c, key+"-prev", prevTip, iconChevronLeft, func() { step(-1) })
+	ui.Row().Style(style.Width(style.Fill), style.Padding(10, 12, 4, 12), style.Gap(4), style.Align(style.Center)).Children(func() {
+		boardCalendarNavButton(key+"-prev", prevTip, iconChevronLeft, func() { step(-1) })
 
-		ui.Row(c).Grow(1).MinWidth(0).Gap(2).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(2), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 			yearLabel := strconv.Itoa(view.Year())
 			if !englishUI.Load() {
 				yearLabel = fmt.Sprintf("%d年", view.Year())
@@ -519,44 +520,44 @@ func boardCalendarHeader(c *ui.Context, key, locale string, view time.Time, calM
 			monthNames := i18n.Months(locale, monthWidth, true)
 			monthLabel := monthNames[view.Month()-1]
 
+			// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			switch *calMode {
 			case boardCalModeDate:
 				if englishUI.Load() {
-					boardCalendarTitleButton(c, key+"-mode-month", monthLabel, tr("选择月份"), func() { *calMode = boardCalModeMonth })
-					boardCalendarTitleButton(c, key+"-mode-year", yearLabel, tr("选择年份"), func() { *calMode = boardCalModeYear })
+					boardCalendarTitleButton(key+"-mode-month", monthLabel, tr("选择月份"), func() { *calMode = boardCalModeMonth; changed() })
+					boardCalendarTitleButton(key+"-mode-year", yearLabel, tr("选择年份"), func() { *calMode = boardCalModeYear; changed() })
 				} else {
-					boardCalendarTitleButton(c, key+"-mode-year", yearLabel, tr("选择年份"), func() { *calMode = boardCalModeYear })
-					boardCalendarTitleButton(c, key+"-mode-month", monthLabel, tr("选择月份"), func() { *calMode = boardCalModeMonth })
+					boardCalendarTitleButton(key+"-mode-year", yearLabel, tr("选择年份"), func() { *calMode = boardCalModeYear; changed() })
+					boardCalendarTitleButton(key+"-mode-month", monthLabel, tr("选择月份"), func() { *calMode = boardCalModeMonth; changed() })
 				}
 			case boardCalModeMonth:
-				boardCalendarTitleButton(c, key+"-mode-year", yearLabel, tr("选择年份"), func() { *calMode = boardCalModeYear })
+				boardCalendarTitleButton(key+"-mode-year", yearLabel, tr("选择年份"), func() { *calMode = boardCalModeYear; changed() })
 			case boardCalModeYear:
 				decadeStart := (view.Year() / 10) * 10
-				ui.Text(c, fmt.Sprintf("%d - %d", decadeStart, decadeStart+9)).
-					FontSize(13.5).FontWeight(600).FontFeatures("tnum").TextColor(t.Text).Padding(3, 6).SingleLine()
+				ui.Textf("%d - %d", decadeStart, decadeStart+9).
+					Style(style.FontSize(13.5), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(style.Palette.Text), style.Padding(3, 6), style.SingleLine(true))
 			}
 		})
 
-		boardCalendarNavButton(c, key+"-next", nextTip, iconChevronRight, func() { step(1) })
+		boardCalendarNavButton(key+"-next", nextTip, iconChevronRight, func() { step(1) })
 	})
 }
 
-func boardCalendarDayGrid(c *ui.Context, key, locale string, firstWeekday time.Weekday, view, parsed time.Time, hasDue bool, now time.Time, pickDate func(time.Time)) {
-	t := c.Theme()
+func boardCalendarDayGrid(key, locale string, firstWeekday time.Weekday, view, parsed time.Time, hasDue bool, now time.Time, pickDate func(time.Time)) {
 	weekdays := i18n.Weekdays(locale, i18n.Short, true)
-	ui.Row(c).FillWidth().Children(func() {
+	ui.Row().Style(style.Width(style.Fill)).Children(func() {
 		for i := range 7 {
 			name := weekdays[(int(firstWeekday)+i)%7]
-			ui.Text(c, name).Width(36).Height(24).TextAlign(ui.Center).
-				FontSize(11.5).FontWeight(500).TextColor(t.TextMuted.Alpha(0.78)).
-				LineHeight(24.0 / 11.5).SingleLine()
+			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(name).Style(style.Width(36), style.Height(24), style.TextAlign(style.Center), style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.
+				TextMuted.Alpha(0.78)), style.LineHeight(24.0/11.5), style.SingleLine(true))
 		}
 	})
 
 	startOffset := (int(view.Weekday()) - int(firstWeekday) + 7) % 7
 	gridStart := view.AddDate(0, 0, -startOffset)
 	for w := range 6 {
-		ui.Row(c.Key(fmt.Sprintf("%s-w-%d", key, w))).FillWidth().Children(func() {
+		ui.Row().Key(fmt.Sprintf("%s-w-%d", key, w)).Style(style.Width(style.Fill)).Children(func() {
 			for d := range 7 {
 				day := gridStart.AddDate(0, 0, w*7+d)
 				inMonth := day.Month() == view.Month() && day.Year() == view.Year()
@@ -564,155 +565,132 @@ func boardCalendarDayGrid(c *ui.Context, key, locale string, firstWeekday time.W
 				isSelected := hasDue && sameBoardDay(day, parsed)
 
 				dayLabel := i18n.FormatDate(locale, day, i18n.DateOptions{Skeleton: "yMMMMd"})
-				ui.Box(c).Size(36, 32).Center().Children(func() {
-					cell := ui.ButtonBase(c.Key(fmt.Sprintf("%s-d-%d-%d", key, w, d))).
+				ui.Box().Style(style.Width(36), style.Height(32), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+					cell := ui.ButtonBase().Key(fmt.Sprintf("%s-d-%d-%d", key, w, d)).
 						Label(dayLabel).
-						Size(30, 30).Radius(15).Center().
-						Cursor(ui.CursorPointer).Transition(colorMotion())
+						Style(style.Width(30), style.Height(30), style.Radius(15), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
 
-					fg := t.Text
+					fg := style.Palette.Text
 					weight := 400
 					switch {
 					case isSelected:
-						fg = t.AccentText
+						fg = style.Palette.AccentText
 						weight = 600
-						if cell.Pressed() && t.AccentPressed != ui.Transparent {
-							cell.Background(t.AccentPressed)
-						} else if cell.Hovered() && t.AccentHover != ui.Transparent {
-							cell.Background(t.AccentHover)
-						} else {
-							cell.Background(t.Accent)
-						}
+						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+						cell.Style(style.Background(style.Palette.Accent), style.Hover(style.Background(style.Palette.AccentHover)), style.Pressed(style.Background(style.Palette.AccentPressed)))
 					case isToday:
-						fg = t.Accent
+						fg = style.Palette.Accent
 						weight = 600
-						switch {
-						case cell.Pressed():
-							cell.Background(t.Accent.Alpha(0.22))
-						case cell.Hovered():
-							cell.Background(t.Accent.Alpha(0.16))
-						default:
-							cell.Background(t.Accent.Alpha(0.10))
-						}
+						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+						cell.Style(style.Background(style.Palette.Accent.Alpha(0.10)), style.Hover(style.Background(style.Palette.Accent.Alpha(0.16))), style.Pressed(style.Background(style.Palette.Accent.Alpha(0.22))))
 					case inMonth:
-						switch {
-						case cell.Pressed():
-							cell.Background(t.SurfacePressed)
-						case cell.Hovered():
-							cell.Background(t.SurfaceHover)
-						}
+						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+						cell.Style(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
 					default:
-						fg = t.TextMuted.Alpha(0.38)
-						switch {
-						case cell.Pressed():
-							cell.Background(t.SurfacePressed.Alpha(0.6))
-							fg = t.TextMuted
-						case cell.Hovered():
-							cell.Background(t.SurfaceHover.Alpha(0.6))
-							fg = t.TextMuted
-						}
+						fg = style.Palette.TextMuted.Alpha(0.38)
+						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+						cell.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))), style.Pressed(style.Background(style.Palette.SurfacePressed.Alpha(0.6))))
 					}
 
 					cell.Children(func() {
-						ui.Text(c, strconv.Itoa(day.Day())).
-							FontSize(12.5).FontWeight(weight).FontFeatures("tnum").
-							TextColor(fg).SingleLine()
+						ui.Text(strconv.Itoa(day.Day())).
+							Style(style.FontSize(12.5), style.FontWeight(style.Weight(weight)), style.FontFeatures("tnum"), style.TextColor(fg), style.SingleLine(true))
+						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if isToday && !isSelected {
-							ui.Box(c).Absolute().Bottom(3).Size(3, 3).Radius(1.5).Background(t.Accent)
+							ui.Box().Style(style.Position(style.Absolute), style.Bottom(3), style.Width(3), style.Height(3), style.Radius(1.5), style.Background(style.Palette.Accent))
 						}
 					})
-					if cell.Clicked() {
+					cell.OnClick(func() {
 						pickDate(day)
-					}
+					})
 				})
 			}
 		})
 	}
 }
 
-func boardCalendarSubGrid(c *ui.Context, key string, count int, cellAt func(i int) (label string, inScope, selected bool, onPick func())) {
-	t := c.Theme()
+func boardCalendarSubGrid(key string, count int, cellAt func(i int) (label string, inScope, selected bool, onPick func())) {
 	for r := range (count + 2) / 3 {
-		ui.Row(c.Key(fmt.Sprintf("%s-r-%d", key, r))).FillWidth().Children(func() {
+		ui.Row().Key(fmt.Sprintf("%s-r-%d", key, r)).Style(style.Width(style.Fill)).Children(func() {
 			for col := range 3 {
 				i := r*3 + col
 				if i >= count {
 					break
 				}
 				label, inScope, selected, onPick := cellAt(i)
-				ui.Box(c).Size(84, 42).Center().Children(func() {
-					b := ui.ButtonBase(c.Key(fmt.Sprintf("%s-c-%d", key, i))).
-						Label(label).Size(76, 32).Radius(16).Center().
-						Cursor(ui.CursorPointer).Transition(colorMotion())
-					fg := t.Text
+				ui.Box().Style(style.Width(84), style.Height(42), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+					b := ui.ButtonBase().Key(fmt.Sprintf("%s-c-%d", key, i)).
+						Label(label).Style(style.Width(76), style.Height(32), style.Radius(16), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
+					fg := style.Palette.Text
 					weight := 400
 					if !inScope {
-						fg = t.TextMuted.Alpha(0.45)
+						fg = style.Palette.TextMuted.Alpha(0.45)
 					}
+					// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 					switch {
 					case selected:
-						fg = t.AccentText
+						fg = style.Palette.AccentText
 						weight = 600
-						if b.Hovered() && t.AccentHover != ui.Transparent {
-							b.Background(t.AccentHover)
-						} else {
-							b.Background(t.Accent)
-						}
-					case b.Pressed():
-						b.Background(t.SurfacePressed)
-					case b.Hovered():
-						b.Background(t.SurfaceHover)
-						if !inScope {
-							fg = t.TextMuted
-						}
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+						b.Style(style.Background(style.Palette.Accent), style.Hover(style.Background(style.Palette.AccentHover)))
+					default:
+						b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
 					}
 					b.Children(func() {
-						ui.Text(c, label).FontSize(13).FontWeight(weight).FontFeatures("tnum").TextColor(fg).SingleLine()
+						ui.Text(label).Style(style.FontSize(13), style.FontWeight(style.Weight(weight)), style.FontFeatures("tnum"), style.TextColor(fg), style.SingleLine(true))
 					})
-					if b.Clicked() {
+					b.OnClick(func() {
 						onPick()
-					}
+					})
 				})
 			}
 		})
 	}
 }
 
-func boardCalendarMonthGrid(c *ui.Context, key, locale string, view, parsed time.Time, hasDue bool, calMode *int, pickerDate *time.Time) {
+func boardCalendarMonthGrid(key, locale string, view, parsed time.Time, hasDue bool, calMode *int, pickerDate *time.Time, changed func()) {
 	months := i18n.Months(locale, i18n.Abbreviated, true)
-	boardCalendarSubGrid(c, key+"-months", 12, func(i int) (string, bool, bool, func()) {
+	boardCalendarSubGrid(key+"-months", 12, func(i int) (string, bool, bool, func()) {
 		m := time.Month(i + 1)
 		selected := (hasDue && parsed.Year() == view.Year() && parsed.Month() == m) ||
 			(!hasDue && view.Month() == m)
 		return months[i], true, selected, func() {
 			*pickerDate = time.Date(view.Year(), m, 1, 0, 0, 0, 0, time.Local)
 			*calMode = boardCalModeDate
+			changed()
 		}
 	})
 }
 
-func boardCalendarYearGrid(c *ui.Context, key string, view, parsed time.Time, hasDue bool, calMode *int, pickerDate *time.Time) {
+func boardCalendarYearGrid(key string, view, parsed time.Time, hasDue bool, calMode *int, pickerDate *time.Time, changed func()) {
 	start := (view.Year()/10)*10 - 1
-	boardCalendarSubGrid(c, key+"-years", 12, func(i int) (string, bool, bool, func()) {
+	boardCalendarSubGrid(key+"-years", 12, func(i int) (string, bool, bool, func()) {
 		y := start + i
 		inDecade := i > 0 && i < 11
 		selected := (hasDue && parsed.Year() == y) || (!hasDue && view.Year() == y)
 		return strconv.Itoa(y), inDecade, selected, func() {
 			*pickerDate = time.Date(y, view.Month(), 1, 0, 0, 0, 0, time.Local)
 			*calMode = boardCalModeDate
+			changed()
 		}
 	})
 }
 
-func boardRepoColor(c *ui.Context, repo string) ui.Color {
-	t := c.Theme()
-	palette := []ui.Color{
-		t.Accent,
-		t.Success,
-		t.Warning,
-		t.Danger,
-		ui.RGB(147, 51, 234),
-		ui.RGB(13, 148, 136),
+func boardRepoColor(repo string) style.Color {
+	palette := []style.Color{
+		style.Palette.Accent,
+		style.Palette.Success,
+		style.Palette.Warning,
+		style.Palette.Danger,
+		style.RGB(147, 51, 234),
+		style.RGB(13, 148, 136),
 	}
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(strings.ToLower(repoTitle(repo))))

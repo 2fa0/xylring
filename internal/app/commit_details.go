@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -103,10 +104,24 @@ func (a *app) ensureDetails(t *repoTab) {
 }
 
 func (a *app) toggleDetails(t *repoTab) {
+	defer a.updateWindowPage()
 	t.detailsOpen = !t.detailsOpen
+	if t.detailsSig == nil {
+		t.detailsSig = ui.NewSignal(t.detailsOpen)
+	} else {
+		t.detailsSig.Set(t.detailsOpen)
+	}
 	if !t.detailsOpen {
+		// The card keeps the text while it clips away, until it has.
+		if c := a.viewContext; c != nil {
+			c.After(250*time.Millisecond, func() {
+				t.detailsShown = false
+				a.updateWindowPage()
+			})
+		}
 		return
 	}
+	t.detailsShown = true
 	a.ensureDetails(t)
 }
 
@@ -120,52 +135,59 @@ func (a *app) clearDetails(t *repoTab) {
 	t.detailsOpen, t.detailsShown, t.detailsLoading = false, false, false
 }
 
-func (a *app) commitDetailsInline(c *ui.Context, t *repoTab) {
-	if !t.detailsOpen && !t.detailsShown {
-		return
-	}
+func (a *app) commitDetailsInline(t *repoTab) {
+	c := ui.Current()
 	theme := c.Theme()
 	// MyGo's collapsible drives the card: it clips and shrinks the text while
 	// the details close, instead of taking the whole card away between frames.
-	acc := ui.AccordionBase(c)
-	item := acc.Item(&t.detailsOpen)
-	progress := item.Progress()
-	ui.Column(c.Key(fmt.Sprintf("commit-details-inline-%d", t.id))).FillWidth().Padding(6, 8).Gap(6).Radius(theme.Radius).Background(theme.Surface).Border(1, theme.Border).Children(func() {
-		switch {
-		case t.detailsLoading:
-			busyRow(c, "details-loading", tr("正在读取提交信息…"), "")
-		case t.detailsErr != "":
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, trMessage(t.detailsErr)).TextColor(theme.Danger)
-				if ui.Button(c.Key("details-retry"), tr("重试")).Clicked() {
-					t.detailsOpen = false
-					a.toggleDetails(t)
+	// The card stays mounted, collapsed, so reopening and closing animate.
+	if t.detailsSig == nil {
+		t.detailsSig = ui.NewSignal(t.detailsOpen)
+	}
+	acc := ui.AccordionBase()
+	item := acc.Item(t.detailsSig)
+	item.Panel(func(panel ui.Element) {
+		panel.Style(s.Enter(s.Collapse(true)), s.Exit(s.Collapse(true)))
+		panel.Children(func() {
+			ui.Column().Key(fmt.Sprintf("commit-details-inline-%d", t.id)).Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(6), s.Radius(theme.Radius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+				switch {
+				case t.detailsLoading:
+					busyRow("details-loading", tr("正在读取提交信息…"), "")
+				case t.detailsErr != "":
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(trMessage(t.detailsErr)).Style(s.TextColor(s.Palette.Danger))
+						ui.Button(tr("重试")).Key("details-retry").OnClick(func() {
+							t.detailsOpen = false
+							t.detailsSig.Set(false)
+							a.toggleDetails(t)
+						})
+					})
+				case t.details != nil:
+					t.details.updateViewLanguage()
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(tr("完整提交信息")).Style(s.FontWeight(s.Bold), s.FontSize(12), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						copyIconButton("copy-commit-info", "复制完整信息", t.details.text())
+						closeBtn := ui.ButtonBase().Key(fmt.Sprintf("close-commit-details-%d", t.id)).Style(s.Padding(2), s.Radius(theme.Radius), s.Cursor(s.CursorPointer), s.NoShrink(true)).Tooltip(tr("收起信息")).Style(colorMotion())
+						closeBtn.Children(func() {
+							ui.Icon(iconClose).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+						})
+						closeBtn.OnClick(func() {
+							t.detailsSig.Set(false)
+							a.toggleDetails(t)
+						})
+					})
+					panelH := float32(220)
+					if winH := c.Size().Peek().Height; winH > 0 {
+						panelH = max(float32(180), min(float32(320), winH*0.34))
+					}
+					ui.TextArea(draftSignal(&t.details.viewText)).Key(fmt.Sprintf("commit-info-%d", t.id)).
+						Label(tr("完整提交信息")).
+						Style(s.Font(currentMonoFont()), s.FontSize(12), s.LineHeight(1.42), s.Width(s.Fill), s.Height(panelH), s.MinHeight(0)).ReadOnly(true)
 				}
 			})
-		case t.details != nil:
-			t.details.updateViewLanguage()
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("完整提交信息")).Bold().FontSize(12).SingleLine().Grow(1).MinWidth(0)
-				copyIconButton(c, "copy-commit-info", "复制完整信息", t.details.text())
-				closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("close-commit-details-%d", t.id))).Padding(2).Radius(theme.Radius).Cursor(ui.CursorPointer).Shrink(0).Tooltip(tr("收起信息")).Transition(colorMotion())
-				closeBtn.Children(func() {
-					ui.Icon(c, iconClose).Size(12, 12).TextColor(theme.TextMuted)
-				})
-				if closeBtn.Clicked() {
-					t.detailsOpen = false
-				}
-			})
-			item.Panel(func() {
-				panelH := float32(220)
-				if _, winH := c.Size(); winH > 0 {
-					panelH = max(float32(180), min(float32(320), winH*0.34))
-				}
-				ui.TextArea(c.Key(fmt.Sprintf("commit-info-%d", t.id)), &t.details.viewText).
-					Label(tr("完整提交信息")).
-					Font(currentMonoFont()).FontSize(12).LineHeight(1.42).
-					ReadOnly(true).FillWidth().Height(panelH).MinHeight(0)
-			})
-		}
+		})
 	})
-	t.detailsShown = t.detailsOpen || progress > 0.01
+	if t.detailsOpen {
+		t.detailsShown = true
+	}
 }

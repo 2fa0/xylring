@@ -295,7 +295,7 @@ func TestOperationsRefuseWithoutGit(t *testing.T) {
 
 func TestGitNoticeStatesTheProblemAndOffersRetry(t *testing.T) {
 	a := &app{git: gitState{checked: true, err: "未找到 Git。请先安装 Git，或在设置中指定 Git 可执行文件路径"}}
-	tt := ui.NewTester(func(c *ui.Context) { a.gitNoticeCard(c) }, 460, 320)
+	tt := ui.NewTester(func() { a.gitNoticeCard() }, 460, 320)
 	defer retireTester(tt)
 	tt.Frame()
 	for _, want := range []string{"Git 未就绪", "重新检测", "指定 Git 路径…", "未找到 Git。请先安装 Git，或在设置中指定 Git 可执行文件路径"} {
@@ -310,7 +310,7 @@ func TestGitNoticeIsTranslated(t *testing.T) {
 	englishUI.Store(true)
 	t.Cleanup(func() { englishUI.Store(old) })
 	a := &app{git: gitState{checked: true, err: "未找到 Git。请先安装 Git，或在设置中指定 Git 可执行文件路径"}}
-	tt := ui.NewTester(func(c *ui.Context) { a.gitNoticeCard(c) }, 460, 320)
+	tt := ui.NewTester(func() { a.gitNoticeCard() }, 460, 320)
 	defer retireTester(tt)
 	tt.Frame()
 	assertEnglishUITexts(t, tt)
@@ -321,7 +321,7 @@ func TestGitNoticeIsTranslated(t *testing.T) {
 
 func TestGitSettingsShowStatusAndPath(t *testing.T) {
 	a := &app{git: gitState{checked: true, path: "/usr/local/bin/git", version: "2.44.0"}}
-	tt := ui.NewTester(func(c *ui.Context) { a.gitBinarySettings(c) }, 720, 400)
+	tt := ui.NewTester(func() { a.gitBinarySettings() }, 720, 400)
 	defer retireTester(tt)
 	tt.Frame()
 	for _, want := range []string{"Git 程序", "Git 状态", "2.44.0 · /usr/local/bin/git", "Git 可执行文件路径"} {
@@ -331,7 +331,7 @@ func TestGitSettingsShowStatusAndPath(t *testing.T) {
 	}
 
 	broken := &app{git: gitState{checked: true, err: "Git 无法运行：/usr/bin/git（no developer tools）。请重新安装 Git，或在设置中指定可用的 Git 可执行文件路径"}}
-	bad := ui.NewTester(func(c *ui.Context) { broken.gitBinarySettings(c) }, 720, 400)
+	bad := ui.NewTester(func() { broken.gitBinarySettings() }, 720, 400)
 	defer retireTester(bad)
 	bad.Frame()
 	if !bad.HasText("Git 无法运行：/usr/bin/git（no developer tools）。请重新安装 Git，或在设置中指定可用的 Git 可执行文件路径") {
@@ -385,7 +385,7 @@ func TestUnavailableGitOffersRetryInsideRepository(t *testing.T) {
 	tab := newTab(1, "/tmp/example")
 	tab.loaded, tab.err = true, "未找到 Git。请先安装 Git，或在设置中指定 Git 可执行文件路径"
 	a := &app{tabs: []*repoTab{tab}, git: gitState{checked: true, err: tab.err}}
-	tt := ui.NewTester(func(c *ui.Context) { a.commitPane(c, tab, false) }, 700, 400)
+	tt := ui.NewTester(func() { a.commitPane(tab, false) }, 700, 400)
 	defer retireTester(tt)
 	tt.Frame()
 	if !tt.HasText("未找到 Git。请先安装 Git，或在设置中指定 Git 可执行文件路径") {

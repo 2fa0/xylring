@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -152,70 +153,80 @@ func gitVersionDetail(a *app) string {
 
 // gitNoticeCard states the problem in the workspace instead of leaving the user
 // with a repository that silently refuses to load.
-func (a *app) gitNoticeCard(c *ui.Context) {
+func (a *app) gitNoticeCard() {
+	c := ui.Current()
 	if a.gitReady() {
 		return
 	}
 	t := c.Theme()
-	ui.Column(c.Key("git-notice")).FillWidth().Padding(12, 14).Gap(10).Radius(t.Radius).
-		Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.28)).Transition(fadeEnter()).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconAlertCircle).Size(16, 16).TextColor(t.Warning).Shrink(0)
-			ui.Text(c, tr("Git 未就绪")).FontSize(13).FontWeight(600).TextColor(t.Warning).Grow(1).MinWidth(0)
+	// TODO(mygo 1.0): .Background(s.Palette.Warning.Alpha(0.1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(s.Palette.Warning.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	ui.Column().Key("git-notice").Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(10), s.Radius(t.Radius), s.Background(s.Palette.
+		Warning.Alpha(0.1)), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Warning.Alpha(0.28))).Style(a.enterIn("git-notice")).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Icon(iconAlertCircle).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Warning), s.NoShrink(true))
+			ui.Text(tr("Git 未就绪")).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0))
 		})
-		ui.Text(c, trMessage(a.git.err)).FontSize(12).TextColor(t.Text)
-		ui.Text(c, tr("安装完成后点「重新检测」即可，不需要重启应用。")).FontSize(12).TextColor(t.TextMuted)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.PrimaryButton(c.Key("git-notice-retry"), tr("重新检测")).Disabled(a.git.checking).Clicked() {
+		ui.Text(trMessage(a.git.err)).Style(s.FontSize(12), s.TextColor(s.Palette.Text))
+		ui.Text(tr("安装完成后点「重新检测」即可，不需要重启应用。")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.PrimaryButton(tr("重新检测")).Key("git-notice-retry").Disabled(a.git.checking).OnClick(func() {
 				a.checkGit(true)
-			}
-			if ui.Button(c.Key("git-notice-settings"), tr("指定 Git 路径…")).Clicked() {
+			})
+			ui.Button(tr("指定 Git 路径…")).Key("git-notice-settings").OnClick(func() {
 				a.openSettingsPage(settingsPageGit)
-			}
+			})
 		})
 	})
 }
 
 // gitBinarySettings names the Git the app runs and lets the user point at one
 // it could not find on its own.
-func (a *app) gitBinarySettings(c *ui.Context) {
-	t := c.Theme()
-	settingsSection(c, "settings-git-binary", "Git 程序",
+func (a *app) gitBinarySettings() {
+	settingsSection("settings-git-binary", "Git 程序",
 		func() {
-			settingsRow(c, "settings-git-status", func() {
-				settingsName(c, "Git 状态")
+			settingsRow("settings-git-status", func() {
+				settingsName("Git 状态")
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if !a.gitReady() {
-					ui.Text(c, trMessage(a.git.err)).FontSize(12).TextColor(t.Danger)
+					ui.Text(trMessage(a.git.err)).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 					return
 				}
 				detail := gitVersionDetail(a)
 				if detail == "" {
 					detail = tr("可用")
 				}
-				settingsDetail(c, detail)
+				settingsDetail(detail)
 			}, func() {
-				if ui.Button(c.Key("settings-git-recheck"), tr("重新检测")).Disabled(a.git.checking).Clicked() {
+				ui.Button(tr("重新检测")).Key("settings-git-recheck").Disabled(a.git.checking).OnClick(func() {
 					a.checkGit(true)
-				}
+				})
 			})
 		},
 		func() {
-			ui.Column(c.Key("settings-git-path")).FillWidth().Children(func() {
-				settingsRow(c, "settings-git-path-row", func() {
-					settingsName(c, "Git 可执行文件路径")
+			ui.Column().Key("settings-git-path").Style(s.Width(s.Fill)).Children(func() {
+				settingsRow("settings-git-path-row", func() {
+					settingsName("Git 可执行文件路径")
 				}, func() {
-					if ui.Button(c.Key("settings-git-path-apply"), tr("保存")).
-						Disabled(a.git.checking || strings.TrimSpace(a.gitPathDraft) == a.gitExecutable).Clicked() {
+					ui.Button(tr("保存")).Key("settings-git-path-apply").
+						Disabled(a.git.checking || strings.TrimSpace(a.gitPathDraft) == a.gitExecutable).OnClick(func() {
 						a.applyGitExecutablePath(a.gitPathDraft)
-					}
+					})
 				})
-				ui.Row(c.Key("settings-git-path-editor")).FillWidth().Padding(0, 16, 11, 16).Children(func() {
-					input := ui.TextInput(c.Key("value"), &a.gitPathDraft).
+				ui.Row().Key("settings-git-path-editor").Style(s.Width(s.Fill), s.Padding(0, 16, 11, 16)).Children(func() {
+					// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.gitPathDraft in a *ui.Signal and pass it
+					input := ui.TextInput(draftSignal(&a.gitPathDraft)).
+						Placeholder(tr("留空则自动查找")).Key("value").
 						Label(tr("Git 可执行文件路径")).
-						Placeholder(tr("留空则自动查找")).FillWidth().Disabled(a.git.checking)
-					if input.Submitted() && !a.git.checking {
-						a.applyGitExecutablePath(a.gitPathDraft)
-					}
+						Style(s.Width(s.Fill)).Disabled(a.git.checking)
+					// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
+					input.OnShortcut(0, ui.KeyEnter, func() {
+						if !a.git.checking {
+							a.applyGitExecutablePath(a.gitPathDraft)
+						}
+					})
 				})
 			})
 		},

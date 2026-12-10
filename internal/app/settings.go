@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,6 +36,7 @@ const (
 	settingsPageDataAbout
 )
 
+// TODO(mygo 1.0): ui.Element is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 type settingsState struct {
 	open          bool
 	confirmClose  bool
@@ -42,7 +44,7 @@ type settingsState struct {
 	page          int
 	repo          string
 	gen           int
-	navHandles    [5]ui.Handle
+	navHandles    [5]ui.Element
 	global, local gitSettingsScope
 }
 
@@ -93,10 +95,12 @@ func (a *app) openSettings() {
 }
 
 func (a *app) openSettingsPage(page int) {
+	defer a.updateWindowPage()
 	if a.settings.open {
 		a.settings.page = page
 		return
 	}
+	a.settingsNavFocus = false
 	a.settings = settingsState{open: true, page: page, gen: a.settings.gen + 1, customEditor: isCustomEditorValue(a.externalEditor)}
 	a.gitPathDraft = a.gitExecutable
 	if a.settings.customEditor {
@@ -270,10 +274,11 @@ func settingsScopeLabel(scope string) string {
 	return ""
 }
 
-func settingsNotice(c *ui.Context, key, text string, color ui.Color) {
-	ui.Row(c.Key(key)).FillWidth().Padding(10, 14).Gap(8).AlignItems(ui.Center).Radius(8).
-		Background(color.Alpha(0.1)).Border(1, color.Alpha(0.35)).Children(func() {
-		ui.Text(c, trMessage(text)).FontSize(12).TextColor(color)
+func settingsNotice(key, text string, color style.Color) {
+	// TODO(mygo 1.0): .Background(color.Alpha(0.1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(color.Alpha(0.35)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(8), style.Align(style.Center), style.Radius(8), style.Background(color.Alpha(0.1)), style.BorderWidth(1), style.BorderColor(color.Alpha(0.35))).Children(func() {
+		ui.Text(trMessage(text)).Style(style.FontSize(12), style.TextColor(color))
 	})
 }
 
@@ -303,7 +308,40 @@ func (a *app) settingsHasUnsavedEdits() bool {
 	return gitSettingsDirty(&a.settings.global) || gitSettingsDirty(&a.settings.local) || a.gitPathDraftDirty() || a.editorPathDraftDirty()
 }
 
-func (a *app) settingsModal(c *ui.Context) {
+func (a *app) settingsSnapshot() settingsView {
+	d := &a.settings
+	return settingsView{
+		open: d.open, confirm: d.confirmClose, editor: d.customEditor, dirty: a.settingsHasUnsavedEdits(),
+		globalDirty: gitSettingsDirty(&d.global), localDirty: gitSettingsDirty(&d.local),
+		globalEmpty: gitSettingsHasEmptyOverride(&d.global), localEmpty: gitSettingsHasEmptyOverride(&d.local),
+		page: d.page, generation: d.gen, prefs: a.preferences(), appearance: a.themeMode,
+		global: dialogView{busy: d.global.busy, preparing: !d.global.loaded, count: len(d.global.fields), error: d.global.err, detail: d.global.notice},
+		local:  dialogView{busy: d.local.busy, preparing: !d.local.loaded, count: len(d.local.fields), error: d.local.err, detail: d.local.notice},
+	}
+}
+
+func (a *app) closeSettings(discard bool) {
+	d := &a.settings
+	if d.global.busy || d.local.busy {
+		return
+	}
+	if a.settingsHasUnsavedEdits() && !discard {
+		d.confirmClose = true
+	} else {
+		if discard {
+			a.gitPathDraft = a.gitExecutable
+			d.customEditor = isCustomEditorValue(a.externalEditor)
+			a.editorPathDraft = ""
+			if d.customEditor {
+				a.editorPathDraft = a.externalEditor
+			}
+		}
+		d.confirmClose, d.open = false, false
+	}
+	a.updateWindowPage()
+}
+
+func (a *app) settingsModal() {
 	d := &a.settings
 	if !d.open {
 		return
@@ -313,8 +351,6 @@ func (a *app) settingsModal(c *ui.Context) {
 	localDirty := gitSettingsDirty(&d.local)
 	dirty := generalDirty || globalDirty || localDirty
 	busy := d.global.busy || d.local.busy
-	visible := true
-	discard := false
 	navItems := []settingsNavItem{
 		{page: settingsPageGeneral, key: "settings-nav-general", label: "通用", icon: iconRingSettings, dirty: generalDirty, handle: &d.navHandles[0]},
 		{page: settingsPageDiff, key: "settings-nav-diff", label: "差异与视图", icon: iconGitCompare, handle: &d.navHandles[1]},
@@ -322,83 +358,70 @@ func (a *app) settingsModal(c *ui.Context) {
 		{page: settingsPageProject, key: "settings-nav-project", label: "当前项目", icon: iconFolderGit, dirty: localDirty, handle: &d.navHandles[3]},
 		{page: settingsPageDataAbout, key: "settings-nav-data", label: "数据与关于", icon: iconKanban, handle: &d.navHandles[4]},
 	}
-	settingsDialog(c.Key("settings-modal"), &visible, tr("设置"), settingsModalWidth, settingsModalHeight, busy, &d.page, navItems, func() {
+	// TODO(mygo 1.0): settingsDialog no longer takes a context: give the key to the element it makes with .Key
+	a.settingsDialog(tr("设置"), settingsModalWidth, settingsModalHeight, busy, &d.page, navItems, func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.confirmClose {
 			confirmMsg := "有未应用的 Git 修改。"
 			if !globalDirty && !localDirty && generalDirty {
 				confirmMsg = "有未应用的设置修改。"
 			}
-			ui.Column(c.Key("settings-confirm-wrap")).FillWidth().Shrink(0).Padding(12, 16, 0, 16).Gap(8).Children(func() {
-				settingsNotice(c, "settings-confirm-close", confirmMsg, c.Theme().Warning)
-				ui.Row(c).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-					if ui.Button(c.Key("settings-continue"), tr("继续编辑")).Clicked() {
+			ui.Column().Key("settings-confirm-wrap").Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(12, 16, 0, 16), style.Gap(8)).Children(func() {
+				settingsNotice("settings-confirm-close", confirmMsg, style.Palette.Warning)
+				ui.Row().Style(style.Justify(style.End), style.Align(style.Center)).Children(func() {
+					// TODO(mygo 1.0): this handler changes d.confirmClose, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+					ui.Button(tr("继续编辑")).Key("settings-continue").OnClick(func() {
 						d.confirmClose = false
-					}
+					})
 				})
 			})
 		}
 	}, func() {
 		switch d.page {
 		case settingsPageGeneral:
-			a.generalSettings(c)
+			a.generalSettings()
 		case settingsPageDiff:
-			a.diffSettings(c)
+			a.diffSettings()
 		case settingsPageGit:
-			a.gitSettingsPage(c, false)
+			a.gitSettingsPage(false)
 		case settingsPageProject:
-			a.projectSettings(c)
+			a.projectSettings()
 		case settingsPageDataAbout:
-			a.dataAboutSettings(c)
+			a.dataAboutSettings()
 		}
 	}, func() {
 		dirty = a.settingsHasUnsavedEdits()
-		ui.Box(c).Grow(1)
+		ui.Box().Style(style.Grow(1))
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if dirty {
-			if ui.Button(c.Key("settings-discard"), tr("放弃修改并关闭")).Disabled(busy).Clicked() {
-				discard = true
-				visible = false
-			}
+			// TODO(mygo 1.0): this handler changes discard, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			ui.Button(tr("放弃修改并关闭")).Key("settings-discard").Disabled(busy).OnClick(func() {
+				a.closeSettings(true)
+			})
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.page == settingsPageGit || d.page == settingsPageProject {
 			local := d.page == settingsPageProject
 			s := a.settingsScope(local)
-			if ui.PrimaryButton(c.Key("settings-apply"), tr("应用")).Disabled(busy || a.settingsGitWriteBlocked() || !s.loaded || !gitSettingsDirty(s) || gitSettingsHasEmptyOverride(s)).Clicked() {
+			ui.PrimaryButton(tr("应用")).Key("settings-apply").Disabled(busy || a.settingsGitWriteBlocked() || !s.loaded || !gitSettingsDirty(s) || gitSettingsHasEmptyOverride(s)).OnClick(func() {
 				a.loadSettingsGit(local, true)
-			}
+			})
 		}
-		if ui.Button(c.Key("settings-close"), tr("完成")).Disabled(busy || dirty).Clicked() {
-			visible = false
-		}
+		// TODO(mygo 1.0): this handler changes visible, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("完成")).Key("settings-close").Disabled(busy || dirty).OnClick(func() {
+			a.closeSettings(false)
+		})
 	})
-	dirty = a.settingsHasUnsavedEdits()
-	if !visible {
-		if dirty && !discard {
-			d.confirmClose = true
-		} else {
-			if discard {
-				a.gitPathDraft = a.gitExecutable
-				if isCustomEditorValue(a.externalEditor) {
-					a.editorPathDraft = a.externalEditor
-					d.customEditor = true
-				} else {
-					a.editorPathDraft = ""
-					d.customEditor = false
-				}
-			}
-			d.confirmClose = false
-			d.open = false
-		}
-	}
 }
 
-func (a *app) generalSettings(c *ui.Context) {
+func (a *app) generalSettings() {
 	appearanceRows := []func(){
 		func() {
-			settingsChoiceRow(c, "settings-language", "界面语言", "", a.language,
+			a.settingsChoiceRow("settings-language", "界面语言", "", a.language,
 				[]configOption{{"", "跟随系统"}, {"zh-Hans", "简体中文"}, {"en", "English"}}, a.setLanguage)
 		},
 		func() {
-			settingsChoiceRow(c, "settings-theme", "外观", "", a.themeMode,
+			a.settingsChoiceRow("settings-theme", "外观", "", a.themeMode,
 				[]configOption{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}},
 				a.setThemeMode)
 		},
@@ -406,18 +429,18 @@ func (a *app) generalSettings(c *ui.Context) {
 	if fontSettingsEnabled() {
 		appearanceRows = append(appearanceRows,
 			func() {
-				settingsFontRow(c, "settings-ui-font", "界面字体", a.uiFont, false, a.setUIFont)
+				settingsFontRow("settings-ui-font", "界面字体", a.uiFont, false, a.setUIFont)
 			},
 			func() {
-				settingsFontRow(c, "settings-mono-font", "等宽字体", a.monoFont, true, a.setMonoFont)
+				settingsFontRow("settings-mono-font", "等宽字体", a.monoFont, true, a.setMonoFont)
 			},
 		)
 	}
-	settingsSection(c, "settings-appearance", "界面", appearanceRows...)
+	settingsSection("settings-appearance", "界面", appearanceRows...)
 	startupRows := []func(){
 		func() {
 			restore := !a.restoreDisabled
-			settingsSwitchRow(c, "settings-restore", "启动时恢复上次打开的仓库", "", &restore, false, func() {
+			settingsSwitchRow("settings-restore", "启动时恢复上次打开的仓库", "", &restore, false, func() {
 				a.restoreDisabled = !restore
 			})
 		},
@@ -427,7 +450,7 @@ func (a *app) generalSettings(c *ui.Context) {
 				value = "2"
 			}
 			detail := autoFetchDetail(value, a.autoFetchDelay(demoActivePath(a)))
-			settingsChoiceRow(c, "settings-auto-fetch", "自动获取远程更新", detail, value, autoFetchOptions, func(v string) {
+			a.settingsChoiceRow("settings-auto-fetch", "自动获取远程更新", detail, value, autoFetchOptions, func(v string) {
 				a.autoFetch = v
 				for _, t := range a.tabs {
 					t.fetchFailCount = 0
@@ -439,50 +462,50 @@ func (a *app) generalSettings(c *ui.Context) {
 			})
 		},
 	}
-	startupRows = append(startupRows, a.editorSettingsRows(c)...)
-	settingsSection(c, "settings-startup", "启动与工具", startupRows...)
+	startupRows = append(startupRows, a.editorSettingsRows()...)
+	settingsSection("settings-startup", "启动与工具", startupRows...)
 }
 
-func (a *app) diffSettings(c *ui.Context) {
-	settingsSection(c, "settings-view", "默认视图",
+func (a *app) diffSettings() {
+	settingsSection("settings-view", "默认视图",
 		func() {
 			value := "0"
 			if a.refsInline {
 				value = "1"
 			}
-			settingsChoiceRow(c, "settings-refs-position", "引用位置", "", value,
+			a.settingsChoiceRow("settings-refs-position", "引用位置", "", value,
 				[]configOption{{"0", "图谱左侧"}, {"1", "描述行内"}},
 				func(v string) { a.refsInline = v == "1" })
 		},
 		func() {
-			settingsChoiceRow(c, "settings-diff-layout", "默认差异视图", "", strconv.Itoa(a.diffLayout),
+			a.settingsChoiceRow("settings-diff-layout", "默认差异视图", "", strconv.Itoa(a.diffLayout),
 				[]configOption{{"0", "左右对照"}, {"1", "统一视图"}},
 				func(v string) { a.diffLayout, _ = strconv.Atoi(v) })
 		},
 		func() {
-			settingsChoiceRow(c, "settings-file-view", "默认文件视图", "", strconv.Itoa(a.fileView),
+			a.settingsChoiceRow("settings-file-view", "默认文件视图", "", strconv.Itoa(a.fileView),
 				[]configOption{{"0", "列表"}, {"1", "目录树"}},
 				func(v string) { a.fileView, _ = strconv.Atoi(v) })
 		},
 	)
-	settingsSection(c, "settings-diff", "差异显示",
+	settingsSection("settings-diff", "差异显示",
 		func() {
-			settingsSwitchRow(c, "settings-whitespace", "差异默认忽略空白", "", &a.diffIgnoreWhitespace, false, func() {
+			settingsSwitchRow("settings-whitespace", "差异默认忽略空白", "", &a.diffIgnoreWhitespace, false, func() {
 				if t := a.activeTab(); t != nil && t.fileSel >= 0 && t.fileSel < len(t.compareFiles) {
 					a.loadFileDiff(t, t.fileSel)
 				}
 			})
 		},
 		func() {
-			settingsSwitchRow(c, "settings-diff-wrap", "差异默认折行", "", &a.diffWrap, false, nil)
+			settingsSwitchRow("settings-diff-wrap", "差异默认折行", "", &a.diffWrap, false, nil)
 		},
 	)
 }
 
-func (a *app) dataAboutSettings(c *ui.Context) {
-	a.boardSettings(c)
-	a.updateSettings(c)
-	a.aboutSettings(c)
+func (a *app) dataAboutSettings() {
+	a.boardSettings()
+	a.updateSettings()
+	a.aboutSettings()
 }
 
 // projectURL 是这个应用自己的仓库，设置页的「关于」分组把它展示出来。
@@ -490,69 +513,71 @@ const projectURL = "https://github.com/2fa0/xylring"
 
 // aboutSettings 是设置页的「关于」分组：仓库地址和去点 Star 的入口。版本号上面的
 // 「更新」分组已经写过一次，这里不再重复。
-func (a *app) aboutSettings(c *ui.Context) {
-	settingsSection(c, "settings-about", "关于",
+func (a *app) aboutSettings() {
+	c := ui.Current()
+	settingsSection("settings-about", "关于",
 		func() {
-			settingsRow(c, "settings-about-repo", func() {
-				settingsName(c, "项目主页")
+			settingsRow("settings-about-repo", func() {
+				settingsName("项目主页")
 				// 地址本身就是链接，去掉协议头就短到不用悬停也能读全。
-				ui.Link(c.Key("settings-about-url"), strings.TrimPrefix(projectURL, "https://"), projectURL).
-					FontSize(12).SingleLine().MinWidth(0)
+				ui.Link(strings.TrimPrefix(projectURL, "https://"), projectURL).Key("settings-about-url").
+					Style(style.FontSize(12), style.SingleLine(true), style.MinWidth(0))
 			}, func() {
-				if paneIconButton(c, "settings-about-star", "在 GitHub 上点 Star", iconStar).Clicked() {
+				paneIconButton("settings-about-star", "在 GitHub 上点 Star", iconStar).OnClick(func() {
 					c.OpenURL(projectURL)
-				}
+				})
 			})
 		},
 	)
 }
 
-func (a *app) boardSettings(c *ui.Context) {
-	t := c.Theme()
+func (a *app) boardSettings() {
 	info := a.currentBoardStorageInfo()
 	displayDir := homePath(info.ActiveDir)
-	settingsSection(c, "settings-board", "看板",
+	settingsSection("settings-board", "看板",
 		func() {
-			settingsRow(c, "settings-board-dir", func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					settingsName(c, "数据目录")
+			settingsRow("settings-board-dir", func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					settingsName("数据目录")
 					if info.IsCustom {
-						chip(c, "custom", tr("自定义"), chipStyle{Text: t.Accent, Background: t.Accent.Alpha(0.12), FontSize: 10})
+						chip("custom", tr("自定义"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
 					}
 				})
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if displayDir != "" {
-					ui.Text(c, displayDir).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(info.ActiveDir)
+					ui.Text(displayDir).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(info.ActiveDir)
 				}
 			}, func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if ui.Button(c.Key("settings-board-open"), tr("打开")).Clicked() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Button(tr("打开")).Key("settings-board-open").OnClick(func() {
 						a.openBoardFolder()
-					}
+					})
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if info.IsCustom {
-						if ui.Button(c.Key("settings-board-reset"), tr("恢复默认")).Disabled(info.FromEnv || a.picking).Clicked() {
+						ui.Button(tr("恢复默认")).Key("settings-board-reset").Disabled(info.FromEnv || a.picking).OnClick(func() {
 							a.beginSwitchBoardDir(info.DefaultDir)
-						}
+						})
 					}
-					if ui.Button(c.Key("settings-board-change"), tr("更改…")).Disabled(info.FromEnv || a.picking).Clicked() {
+					ui.Button(tr("更改…")).Key("settings-board-change").Disabled(info.FromEnv || a.picking).OnClick(func() {
 						a.pickBoardStorageDir()
-					}
+					})
 				})
 			})
 		},
 		func() {
-			settingsRow(c, "settings-board-backup", func() {
-				settingsName(c, "备份与导入")
+			settingsRow("settings-board-backup", func() {
+				settingsName("备份与导入")
 			}, func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if ui.Button(c.Key("settings-board-export"), tr("导出…")).Disabled(a.picking).Clicked() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Button(tr("导出…")).Key("settings-board-export").Disabled(a.picking).OnClick(func() {
 						a.startBoardExport()
-					}
-					if ui.Button(c.Key("settings-board-import"), tr("导入…")).Disabled(a.picking).Clicked() {
+					})
+					ui.Button(tr("导入…")).Key("settings-board-import").Disabled(a.picking).OnClick(func() {
 						a.startBoardImport()
-					}
-					if ui.Button(c.Key("settings-board-restore"), tr("恢复…")).Clicked() {
+					})
+					ui.Button(tr("恢复…")).Key("settings-board-restore").OnClick(func() {
 						a.openBoardBackupsModal()
-					}
+					})
 				})
 			})
 		},
@@ -561,12 +586,12 @@ func (a *app) boardSettings(c *ui.Context) {
 
 // updateSettings 是设置页的「更新」分组：一个后台检查开关，一行版本与手动检查。
 // 版本号只出现一次；有新版本时说能更新到哪一版，否则说上次检查是什么时候。
-func (a *app) updateSettings(c *ui.Context) {
+func (a *app) updateSettings() {
 	usable := updatesUsable()
-	settingsSection(c, "settings-update", "更新",
+	settingsSection("settings-update", "更新",
 		func() {
 			auto := automaticUpdates()
-			settingsSwitchRow(c, "settings-auto-updates", "自动检查更新", "", &auto, !usable, func() {
+			settingsSwitchRow("settings-auto-updates", "自动检查更新", "", &auto, !usable, func() {
 				setAutomaticUpdates(auto)
 			})
 		},
@@ -583,15 +608,15 @@ func (a *app) updateSettings(c *ui.Context) {
 			case !status.lastCheck.IsZero():
 				detail = fmt.Sprintf("上次检查：%s", status.lastCheck.Local().Format("2006-01-02 15:04"))
 			}
-			settingsRow(c, "settings-updates", func() {
-				ui.Text(c, fmt.Sprintf(tr("当前版本 %s"), getAppVersion())).FontSize(14).FontWeight(500).TextColor(c.Theme().Text)
+			settingsRow("settings-updates", func() {
+				ui.Textf(tr("当前版本 %s"), getAppVersion()).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(style.Palette.Text))
 				if detail != "" {
-					settingsDetail(c, detail)
+					settingsDetail(detail)
 				}
 			}, func() {
-				if ui.Button(c.Key("settings-check-updates"), tr("检查更新")).Disabled(!usable).Clicked() {
+				ui.Button(tr("检查更新")).Key("settings-check-updates").Disabled(!usable).OnClick(func() {
 					checkUpdates()
-				}
+				})
 			})
 		},
 	)
@@ -606,30 +631,32 @@ func demoActivePath(a *app) string {
 	return ""
 }
 
-func (a *app) projectSettings(c *ui.Context) {
+func (a *app) projectSettings() {
 	d := &a.settings
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if d.repo == "" {
-		ui.Column(c).FillWidth().Padding(18).Center().Children(func() {
-			ui.Text(c, tr("打开一个仓库后，可以设置项目覆盖。")).FontSize(12).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
+		ui.Column().Style(style.Width(style.Fill), style.Padding(18), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Text(tr("打开一个仓库后，可以设置项目覆盖。")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
 		})
 		return
 	}
 	if isDockerRepoPath(d.repo) {
-		settingsNotice(c, "docker-project-config", tr("容器仓库暂不支持修改 Git 配置"), c.Theme().TextMuted)
+		settingsNotice("docker-project-config", tr("容器仓库暂不支持修改 Git 配置"), style.Palette.TextMuted)
 		return
 	}
-	t := c.Theme()
-	ui.Row(c.Key("project-path")).FillWidth().Padding(10, 14).Gap(8).AlignItems(ui.Center).Radius(8).
-		Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Icon(c, iconFolder).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, homePath(d.repo)).FontSize(12).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0).Tooltip(d.repo)
+
+	ui.Row().Key("project-path").Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(8), style.Align(style.Center), style.Radius(8), style.Background(style.Palette.
+		Surface), style.BorderWidth(1), style.BorderColor(style.Palette.
+		Border)).Children(func() {
+		ui.Icon(iconFolder).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.Text(homePath(d.repo)).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(d.repo)
 	})
-	settingsSection(c, "project-behavior", "仓库行为",
+	settingsSection("project-behavior", "仓库行为",
 		func() {
 			value := a.repoAutoFetch[d.repo]
 			options := append([]configOption{{"", "继承应用默认"}}, autoFetchOptions...)
 			detail := autoFetchDetail(value, a.autoFetchDelay(d.repo))
-			settingsChoiceRow(c, "project-auto-fetch", "自动获取", detail, value, options, func(v string) {
+			a.settingsChoiceRow("project-auto-fetch", "自动获取", detail, value, options, func(v string) {
 				if a.repoAutoFetch == nil {
 					a.repoAutoFetch = make(map[string]string)
 				}
@@ -649,57 +676,60 @@ func (a *app) projectSettings(c *ui.Context) {
 		},
 		func() {
 			dirty := gitSettingsDirty(&d.global) || gitSettingsDirty(&d.local)
-			settingsRow(c, "project-ring-row", func() {
-				settingsName(c, "年轮记录")
-				settingsDetail(c, "提交时检查 AI Agent 与模型的溯源信息")
+			settingsRow("project-ring-row", func() {
+				settingsName("年轮记录")
+				settingsDetail("提交时检查 AI Agent 与模型的溯源信息")
 			}, func() {
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if tab := a.tabByPath(d.repo); tab != nil {
-					if ui.Button(c.Key("settings-ring"), tr("管理…")).Disabled(dirty || d.global.busy || d.local.busy).Clicked() {
+					// TODO(mygo 1.0): this handler changes d.open, tab.ring.open, tab.ring.err, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+					ui.Button(tr("管理…")).Key("settings-ring").Disabled(dirty || d.global.busy || d.local.busy).OnClick(func() {
 						d.open = false
 						tab.ring.open = true
 						tab.ring.err = ""
 						a.refreshRing(tab)
 						a.refreshRingRules(tab)
-					}
+					})
 				}
 			})
 		},
 	)
-	a.gitSettingsState(c, true)
-	a.gitSettingsGroups(c, true)
+	a.gitSettingsState(true)
+	a.gitSettingsGroups(true)
 }
 
-func (a *app) gitSettingsPage(c *ui.Context, local bool) {
-	a.gitSettingsState(c, local)
-	a.gitSettingsGroups(c, local)
+func (a *app) gitSettingsPage(local bool) {
+	a.gitSettingsState(local)
+	a.gitSettingsGroups(local)
 	if !local {
-		a.gitBinarySettings(c)
+		a.gitBinarySettings()
 	}
 }
 
 // gitSettingsState shows reading, failure and the last save of one scope.
-func (a *app) gitSettingsState(c *ui.Context, local bool) {
+func (a *app) gitSettingsState(local bool) {
 	s := a.settingsScope(local)
 	if !s.loaded && !s.busy && s.err == "" {
 		a.loadSettingsGit(local, false)
 	}
 	if s.busy {
-		busyRow(c, "settings-git-loading", "正在读取 Git 配置…", "")
+		busyRow("settings-git-loading", "正在读取 Git 配置…", "")
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if s.err != "" {
-		settingsNotice(c, "settings-git-error", s.err, c.Theme().Danger)
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("settings-reload"), tr("重新读取（放弃本页编辑）")).Disabled(s.busy).Clicked() {
+		settingsNotice("settings-git-error", s.err, style.Palette.Danger)
+		ui.Row().Style(style.Align(style.Center)).Children(func() {
+			ui.Button(tr("重新读取（放弃本页编辑）")).Key("settings-reload").Disabled(s.busy).OnClick(func() {
 				a.loadSettingsGit(local, false)
-			}
+			})
 		})
 	}
 	if s.notice != "" {
-		settingsNotice(c, "settings-git-notice", s.notice, c.Theme().Success)
+		settingsNotice("settings-git-notice", s.notice, style.Palette.Success)
 	}
 }
 
-func (a *app) gitSettingsGroups(c *ui.Context, local bool) {
+func (a *app) gitSettingsGroups(local bool) {
 	s := a.settingsScope(local)
 	if !s.loaded {
 		return
@@ -714,10 +744,10 @@ func (a *app) gitSettingsGroups(c *ui.Context, local bool) {
 			if i < 0 {
 				continue
 			}
-			rows = append(rows, func() { a.gitSettingRow(c, s, i, local) })
+			rows = append(rows, func() { a.gitSettingRow(s, i, local) })
 		}
 		if len(rows) > 0 {
-			settingsSection(c, "git-"+group.id, group.title, rows...)
+			settingsSection("git-"+group.id, group.title, rows...)
 		}
 	}
 }
@@ -744,14 +774,14 @@ func isHigherPrecedenceScope(scope, pageScope string) bool {
 
 // gitSettingRow is one Git key: choice keys use a menu, text keys use an inline
 // text input where an empty value means no override in this scope.
-func (a *app) gitSettingRow(c *ui.Context, s *gitSettingsScope, i int, local bool) {
+func (a *app) gitSettingRow(s *gitSettingsScope, i int, local bool) {
 	def := settingsGitKeys[i]
 	if len(def.options) > 0 {
-		a.gitChoiceSettingRow(c, s, i, local)
+		a.gitChoiceSettingRow(s, i, local)
 		return
 	}
 	f := &s.fields[i]
-	t := c.Theme()
+
 	pageScope := "global"
 	placeholder := tr("未设置")
 	clearTip := "清除"
@@ -773,40 +803,47 @@ func (a *app) gitSettingRow(c *ui.Context, s *gitSettingsScope, i int, local boo
 			previewScope, previewOrigin = f.scope, f.origin
 		}
 	}
-	settingsRow(c, "git-"+def.key, func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			settingsName(c, def.label)
+	settingsRow("git-"+def.key, func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			settingsName(def.label)
 			if f.changed() {
-				chip(c, "changed", tr("已修改"), chipStyle{Text: t.Accent, Background: t.Accent.Alpha(0.12), FontSize: 10})
+				chip("changed", tr("已修改"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
 			} else if !f.enabled && previewOrigin != "" && previewScope != pageScope {
 				if scopeLabel := settingsScopeLabel(previewScope); scopeLabel != "" {
-					chip(c, "scope", scopeLabel, chipStyle{Text: t.TextMuted, Background: t.Border.Alpha(0.4), FontSize: 10}).Tooltip(previewOrigin)
+					chip("scope", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 10}).Tooltip(previewOrigin)
 				}
 			}
 		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if overriddenByHigher {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				if scopeLabel := settingsScopeLabel(f.scope); scopeLabel != "" {
-					chip(c, "scope-effective", scopeLabel, chipStyle{Text: t.TextMuted, Background: t.Border.Alpha(0.4), FontSize: 10}).Tooltip(f.origin)
+					chip("scope-effective", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 10}).Tooltip(f.origin)
 				}
-				ui.Text(c, f.effective).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(f.effective).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			})
 		}
 	}, func() {
-		input := ui.TextInput(c.Key("git-"+def.key+"-value"), &f.value).
-			Label(tr(def.label)).Placeholder(placeholder).
-			Width(settingsInputWidth(c)).Disabled(s.busy).
+		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep f.value in a *ui.Signal and pass it
+		value := ui.NewSignal(f.value)
+		input := ui.TextInput(value).
+			Placeholder(placeholder).Key("git-" + def.key + "-value").
+			Label(tr(def.label)).
+			Style(style.Width(settingsInputWidth())).Disabled(s.busy).
 			Invalid(f.changed() && f.enabled && strings.TrimSpace(f.value) == "")
-		if input.Changed() {
+		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+		input.OnChange(func() {
+			f.value = value.Peek()
 			s.notice = ""
 			f.enabled = f.value != ""
-		}
+		})
 		if f.enabled {
-			if paneIconButton(c, "git-"+def.key+"-clear", clearTip, iconClose).Disabled(s.busy).Clicked() {
+			paneIconButton("git-"+def.key+"-clear", clearTip, iconClose).Disabled(s.busy).OnClick(func() {
 				s.notice = ""
 				f.enabled = false
 				f.value = ""
-			}
+				value.Set("")
+			})
 		}
 	})
 }
@@ -814,9 +851,9 @@ func (a *app) gitSettingRow(c *ui.Context, s *gitSettingsScope, i int, local boo
 // gitChoiceSettingRow 是取值固定的 Git 键（拉取方式、快进策略、清理已删除的远程
 // 分支）：菜单本身就是控件，选一个值就是在这个范围里覆盖它，选第一项就是不覆盖。
 // 这样打开一项只要点一次，也不用把 git 的原始值（true / false / only）摊给用户看。
-func (a *app) gitChoiceSettingRow(c *ui.Context, s *gitSettingsScope, i int, local bool) {
+func (a *app) gitChoiceSettingRow(s *gitSettingsScope, i int, local bool) {
 	def, f := settingsGitKeys[i], &s.fields[i]
-	t := c.Theme()
+
 	pageScope := "global"
 	inherit := "未设置"
 	if local {
@@ -853,25 +890,25 @@ func (a *app) gitChoiceSettingRow(c *ui.Context, s *gitSettingsScope, i int, loc
 			value = rawPreview
 		}
 	}
-	settingsRow(c, "git-"+def.key, func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			settingsName(c, def.label)
+	settingsRow("git-"+def.key, func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			settingsName(def.label)
 			if f.changed() {
-				chip(c, "changed", tr("已修改"), chipStyle{Text: t.Accent, Background: t.Accent.Alpha(0.12), FontSize: 10})
+				chip("changed", tr("已修改"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
 			}
 		})
 		if value != "" {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				if previewScope != pageScope {
 					if scopeLabel := settingsScopeLabel(previewScope); scopeLabel != "" {
-						chip(c, "scope", scopeLabel, chipStyle{Text: t.TextMuted, Background: t.Border.Alpha(0.4), FontSize: 10}).Tooltip(previewOrigin)
+						chip("scope", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 10}).Tooltip(previewOrigin)
 					}
 				}
-				ui.Text(c, value).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(value).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			})
 		}
 	}, func() {
-		settingsChoice(c, "git-"+def.key+"-choice", def.label, selected, choices, func(v string) {
+		settingsChoice("git-"+def.key+"-choice", def.label, selected, choices, func(v string) {
 			s.notice = ""
 			if v == "" {
 				f.enabled, f.value = false, ""

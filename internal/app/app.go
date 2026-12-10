@@ -17,6 +17,7 @@ import (
 
 	"github.com/2fa0/xylring/internal/crashlog"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
@@ -38,12 +39,14 @@ const (
 // 默认泳道色。明快高饱和的年轻化配色，兼顾浅色与深色背景辨识度。
 const graphColorDefault = "#3B82F6,#10B981,#F59E0B,#8B5CF6,#EC4899,#06B6D4,#F97316,#6366F1"
 
-var laneColors []ui.Color
+var laneColors []s.Color
 
 func init() {
 	laneColors, _ = parsePalette(graphColorDefault)
 }
 
+// TODO(mygo 1.0): ui.Element is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
+// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 type app struct {
 	recentProvenance []provenance
 	ringSkipNotice   bool
@@ -71,7 +74,9 @@ type app struct {
 	nextID             int
 	recent             []string
 	recentSearch       string
-	recentSearchInput  ui.Handle
+	recentFilter       *ui.Signal[string]
+	recentVersion      *ui.Signal[uint64]
+	recentSearchInput  ui.Element
 	persist            bool
 	picking            bool
 	banner             string
@@ -91,7 +96,7 @@ type app struct {
 	scanCache          map[string]scannedDir
 	recentWrites       chan []string
 	recentDone         chan struct{}
-	repoListState      ui.ListState
+	repoListState      sidebarListState
 	repoSel            int
 	repoOrder          []string
 	repoColors         map[string]string
@@ -101,12 +106,30 @@ type app struct {
 	sidebarHidden      bool
 	lastWinWidth       float32
 	showHome           bool
-	summaryMu          sync.Mutex
-	repoSummaries      map[string]repoSummary
-	summaryRunning     map[string]bool
-	summaryCancel      context.CancelFunc
+	windowPage         *ui.Signal[windowPage]
+	viewContext        *ui.Context
+	// enterStack、enterSeen 让进入动画只在东西真的新出现时播一次：数据变化会重做
+	// 整块视图，不带这层判断就会每次都淡一遍（internal/app/enter.go）。
+	enterStack       []enterFrame
+	enterSeen        map[string]map[string]bool
+	settingsNavFocus bool
+	windowDialogs    *ui.Signal[windowDialogs]
+	windowDrawer     *ui.Signal[windowDrawer]
+	workspaceView    *ui.Signal[workspaceView]
+	repoColorsRev    *ui.Signal[uint64]
+	repoSummaryRev   *ui.Signal[uint64]
+	syncContext      *ui.Context
+	syncCancel       func()
+	rev              *ui.Signal[uint64]
+	summaryMu        sync.Mutex
+	repoSummaries    map[string]repoSummary
+	summaryRunning   map[string]bool
+	summaryCancel    context.CancelFunc
 
 	showCompare          bool
+	compareModalOpen     *ui.Signal[bool]
+	compareModalBusy     *ui.Signal[bool]
+	compareModalError    *ui.Signal[string]
 	compareFrom          string
 	compareTo            string
 	compareErr           string
@@ -197,8 +220,32 @@ func (a *app) syncNativeTheme() {
 
 func (a *app) setThemeMode(mode string) {
 	a.themeMode = normalizeThemeMode(mode)
+	a.applyViewTheme()
 	if a.win != nil {
 		a.syncNativeTheme()
+	}
+	a.updateWindowPage()
+}
+
+func (a *app) applyViewTheme() {
+	c := a.viewContext
+	if c == nil {
+		return
+	}
+	light, dark := ui.LightTheme(), ui.DarkTheme()
+	if font := a.effectiveUIFont(); font != "" {
+		l, d := *light, *dark
+		l.Font, d.Font = font, font
+		light, dark = &l, &d
+	}
+	switch a.themeMode {
+	case "light":
+		c.SetTheme(light)
+	case "dark":
+		c.SetTheme(dark)
+	default:
+		c.SetTheme(nil)
+		c.SetThemes(light, dark)
 	}
 }
 
@@ -252,26 +299,38 @@ func newApp() *app {
 	}
 	a.syncMonoFont()
 	a.initDockerWrites()
+	a.ensureViewSignals()
 	return a
 }
 
-func (a *app) view(c *ui.Context) {
-	a.lastWinWidth, _ = c.Size()
-	switch a.themeMode {
-	case "light":
-		c.SetTheme(ui.LightTheme())
-	case "dark":
-		c.SetTheme(ui.DarkTheme())
+// ensureViewSignals makes the signals the view publishes its state through,
+// once for the app: a view body may run again (a language change remakes it),
+// and signals made there would belong to the run that made them.
+func (a *app) ensureViewSignals() {
+	if a.windowPage != nil {
+		return
 	}
+	a.windowPage = ui.NewSignal(a.currentWindowPage())
+	a.windowDialogs = ui.NewSignal(a.dialogsSnapshot())
+	a.windowDrawer = ui.NewSignal(a.currentWindowDrawer())
+	a.workspaceView = ui.NewSignal(a.workspaceSnapshot())
+	a.rev = ui.NewSignal(uint64(0))
+	a.repoColorsRev = ui.NewSignal(uint64(0))
+	a.repoSummaryRev = ui.NewSignal(uint64(0))
+}
+
+func (a *app) view() {
+	c := ui.Current()
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+	ui.Watch(func() float32 { return c.Size().Get().Width }, func(width, _ float32) {
+		a.lastWinWidth = width
+	})
+	a.viewContext = c
+	a.applyViewTheme()
 	a.syncMonoFont()
-	if font := a.effectiveUIFont(); font != "" {
-		theme := *c.Theme()
-		theme.Font = font
-		c.SetTheme(&theme)
-	}
 	defer a.queueSession()
 	if !a.settings.open {
-		a.handleShortcuts(c)
+		a.handleShortcuts()
 	}
 	a.syncMenu()
 	if a.pendingToast != "" {
@@ -279,78 +338,256 @@ func (a *app) view(c *ui.Context) {
 		a.pendingToast = ""
 	}
 	t := c.Theme()
-	root := ui.Column(c).Fill().Background(t.Background)
-	root.ObserveInput(func(ev ui.InputEvent) {
-		a.handleRightInspectorDoubleClick(ev)
-	})
-	dropped := root.DroppedFiles()
-	isDropOver := root.FileDragOver()
-	dropOpts := transfer.DropOptions{
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
+	a.observeModelChanges(root, a.handleRightInspectorDoubleClick)
+	fileDragOver := ui.NewSignal(false)
+	dataDragOver := ui.NewSignal(false)
+	openDroppedFiles := func(files []string) {
+		if len(files) > 0 {
+			a.openPath(files[0])
+		}
+	}
+	root.OnFileDrop(openDroppedFiles).OnFileDragOver(fileDragOver.Set)
+	root.OnDataDrop(transfer.DropOptions{
 		Formats:    []transfer.Format{transfer.FileList, transfer.URIList},
 		Operations: transfer.Copy | transfer.Move,
-	}
-	if _, over := ui.DataDragOver(root, dropOpts); over {
-		isDropOver = true
-	}
-	if drop, ok := ui.DropData(root, dropOpts); ok {
-		if files, err := drop.Data.Files(); err == nil && len(files) > 0 {
-			dropped = append(dropped, files...)
+	}, func(drop transfer.Drop) {
+		if files, err := drop.Data.Files(); err == nil {
+			openDroppedFiles(files)
 		}
-	}
-	if len(dropped) > 0 {
-		a.openPath(dropped[0])
-	}
+	}).OnDataDragOver(func(_ transfer.Offer, over bool) {
+		dataDragOver.Set(over)
+	})
+	a.ensureViewSignals()
+	a.startModelSync(c)
 	root.Children(func() {
-		a.chrome(c)
-		a.recoveredDraftBanner(c)
-		if a.showBoard {
-			ui.Column(c.Key("page-board")).Grow(1).MinWidth(0).MinHeight(0).Transition(boardPageMotion()).Children(func() {
-				a.boardScreen(c)
+		// The drawer is an overlay over the board: it comes before the page
+		// in the tree so its rows win over the cards behind it, and its
+		// z-index paints it above them.
+		ui.DynamicOn(a.windowDrawer.Get, func(d windowDrawer) {
+			a.enterRegion("drawer", func() {
+				if d.id != "" {
+					a.boardDetailDrawer()
+				}
 			})
-		} else if a.showHome || (a.activeTab() == nil && len(a.found) <= 1) {
-			ui.Column(c.Key("page-home")).Grow(1).MinWidth(0).MinHeight(0).Transition(fadeEnter()).Children(func() {
-				a.emptyState(c)
-			})
-		} else {
-			ui.Column(c.Key("page-graph")).Grow(1).MinWidth(0).MinHeight(0).Transition(fadeEnter()).Children(func() {
-				a.graphScreen(c)
-			})
+		})
+		// 窗口的两层各建各的：外面那圈（标题栏和工具条）跟着它显示的数据重建，
+		// 里面那一页只在换页时重建。
+		frame := func() windowFrame {
+			return windowFrame{
+				page: a.windowPage.Get(), view: a.workspaceView.Get(),
+				size: c.Size().Get(), bar: c.TitleBar().Get(),
+				dark:    c.Theme().Dark,
+				colors:  a.repoColorsRevision(),
+				summary: a.repoSummaryRevision(),
+			}
 		}
-		if a.showBoard && a.board.selectedID != "" {
-			a.boardDetailDrawer(c)
-		}
-		if isDropOver {
-			ui.Box(c.Key("drop-overlay")).Absolute().Fill().
-				Background(t.Background.Alpha(0.92)).
-				Border(2, t.Accent).
-				Radius(t.Radius).
-				Transition(fadeEnter()).
+		ui.DynamicOn(frame, func(windowFrame) {
+			a.enterRegion("chrome", func() {
+				a.chrome()
+				a.recoveredDraftBanner()
+			})
+		})
+		ui.DynamicOn(a.currentPageKey, func(k pageKey) {
+			a.enterRegion("page", func() {
+				switch {
+				case k.page.board:
+					ui.Column().Key("page-board").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.enterChoice("page-board", boardPageMotion(), boardPageStill())).Children(a.boardScreen)
+				case k.page.home:
+					ui.Column().Key("page-home").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.enterIn("page-home")).Children(a.emptyState)
+				default:
+					ui.Column().Key("page-graph").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.enterIn("page-graph")).Children(a.mountWorkspace)
+				}
+			})
+		})
+
+		ui.Show(func() bool { return fileDragOver.Get() || dataDragOver.Get() }, func() {
+			// TODO(mygo 1.0): .Background(s.Palette.Background.Alpha(0.92)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Key("drop-overlay").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.
+				Background.Alpha(0.92)), s.BorderWidth(2), s.BorderColor(s.Palette.
+				Accent), s.Radius(t.Radius)).
+				Style(fadeEnter()).
 				Children(func() {
-					ui.Column(c).Absolute().Fill().Center().Gap(10).Children(func() {
-						ui.Box(c).Size(56, 56).Radius(28).Background(t.Accent.Alpha(0.15)).Center().Children(func() {
-							ui.Icon(c, iconFolderPlus).Size(28, 28).TextColor(t.Accent)
+					ui.Column().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+						// TODO(mygo 1.0): .Background(s.Palette.Accent.Alpha(0.15)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Box().Style(s.Width(56), s.Height(56), s.Radius(28), s.Background(s.Palette.Accent.Alpha(0.15)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Icon(iconFolderPlus).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Accent))
 						})
-						ui.Text(c, tr("释放以打开仓库")).FontSize(18).Bold().TextColor(t.Text)
-						ui.Text(c, tr("拖拽 Git 仓库文件夹直接在此窗口打开")).FontSize(13).TextColor(t.TextMuted)
+						ui.Text(tr("释放以打开仓库")).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+						ui.Text(tr("拖拽 Git 仓库文件夹直接在此窗口打开")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 					})
 				})
-		}
+		})
 	})
-	a.comparisonModal(c)
-	a.commitWriteModal(c)
-	a.fetchModal(c)
-	a.pushModal(c)
-	a.discardModal(c)
-	a.worktreeRemoveModal(c)
-	a.ringModal(c)
-	a.operationModal(c)
-	a.settingsModal(c)
-	a.gitLogModal(c)
-	a.boardModals(c)
-	a.folderImportModal(c)
-	a.dockerRepoModal(c)
-	a.dockerRecoveryModal(c)
-	a.closeGuardModal(c)
+	a.comparisonModal()
+	a.gitLogModal()
+	a.mountDialogs()
+}
+
+type windowPage struct {
+	board, home bool
+	tab         *repoTab
+}
+
+// pageKey says what remakes the window's page: 换页，和主页、看板自己读的普通状态。
+// 仓库页的数据由 mountWorkspace 自己跟进，所以选中提交这类操作不再重建整页，
+// 页面上的进入动画也只在换页时播一次。
+type pageKey struct {
+	page    windowPage
+	view    workspaceView
+	found   int
+	recent  string
+	colors  uint64
+	summary uint64
+	git     string
+}
+
+func (a *app) currentPageKey() pageKey {
+	k := pageKey{page: a.windowPage.Get()}
+	if k.page.home {
+		// 主页仍是在构建时读普通字段的：最近仓库、后台摘要和 Git 检测的结果变了就要重做。
+		k.view = a.workspaceView.Get()
+		k.found = len(a.found)
+		k.recent = strings.Join(a.recent, "\x00")
+		k.colors = a.repoColorsRevision()
+		k.summary = a.repoSummaryRevision()
+		k.git = a.gitSignature()
+	} else if k.page.board {
+		k.view = a.workspaceView.Get()
+		k.found = len(a.found)
+	}
+	return k
+}
+
+// gitSignature 是 Git 检测的状态，判断“能不能用”的那几个字段。
+func (a *app) gitSignature() string {
+	return fmt.Sprintf("%t|%t|%s", a.git.checking, a.git.checked, a.git.err)
+}
+
+// windowFrame is what remakes the chrome and the page around it: the
+// window's page and workspace state, and the size and title bar the
+// chrome lays itself out from.
+type windowFrame struct {
+	page    windowPage
+	view    workspaceView
+	size    ui.Size
+	bar     ui.TitleBar
+	dark    bool
+	colors  uint64
+	summary uint64
+}
+
+// repoSummaryRevision follows the background repository summaries the
+// sidebar shows for repositories that are not open.
+func (a *app) repoSummaryRevision() uint64 {
+	if a.repoSummaryRev == nil {
+		return 0
+	}
+	return a.repoSummaryRev.Get()
+}
+
+// repoColorsRevision follows the repository color tags the sidebar shows.
+func (a *app) repoColorsRevision() uint64 {
+	if a.repoColorsRev == nil {
+		return 0
+	}
+	return a.repoColorsRev.Get()
+}
+
+func (a *app) currentWindowPage() windowPage {
+	return windowPage{board: a.showBoard, home: a.isHomeScreen(), tab: a.activeTab()}
+}
+
+// windowDrawer is the open board drawer: the task, and the board data it
+// shows, so a change to the tasks remakes it.
+type windowDrawer struct {
+	id      string
+	gen     int
+	editing string
+	editGap string
+}
+
+func (a *app) currentWindowDrawer() windowDrawer {
+	if a.showBoard {
+		return windowDrawer{id: a.board.selectedID, gen: a.board.dataGen,
+			editing: a.board.editingNoteID, editGap: a.board.editTaskID}
+	}
+	return windowDrawer{}
+}
+
+// live reads the model revision, so a binding or a Show made from the
+// app's plain state follows it each tick, as a view before 1.0 read it
+// every frame.
+func (a *app) live() {
+	if a.rev != nil {
+		a.rev.Get()
+	}
+}
+
+// startModelSync hands the app's plain state to the view's signals on
+// every tick. The 1.0 view runs once, so state that lives in plain fields
+// (dialogs, pages, the board snapshot) is published here instead of being
+// read while the view is made; writing an unchanged value changes nothing.
+func (a *app) startModelSync(c *ui.Context) {
+	if c == nil {
+		return
+	}
+	// The chain belongs to the window, not to the run that armed it: a
+	// language change makes the view anew, and the tick must go on.
+	if a.syncContext == c && a.syncCancel != nil {
+		return
+	}
+	if a.syncCancel != nil {
+		a.syncCancel()
+		a.syncCancel = nil
+	}
+	a.syncContext = c
+	var tick func()
+	tick = func() {
+		if a.closed {
+			return
+		}
+		a.updateWindowPage()
+		if a.rev != nil {
+			a.rev.Update(func(v uint64) uint64 { return v + 1 })
+		}
+		a.syncCancel = c.After(modelSyncInterval, tick)
+	}
+	a.syncCancel = c.After(modelSyncInterval, tick)
+}
+
+// stopModelSync ends the tick that publishes the app state to the view.
+func (a *app) stopModelSync() {
+	if a.syncCancel != nil {
+		a.syncCancel()
+		a.syncCancel = nil
+	}
+	a.syncContext = nil
+}
+
+// modelSyncInterval is the tick that publishes the app state to the view.
+const modelSyncInterval = 16 * time.Millisecond
+
+func (a *app) updateWindowPage() {
+	// A confirmation about a repository that went away must not outlive it.
+	if a.showDiscard && a.tabByPath(a.discard.repo) == nil {
+		a.showDiscard, a.discard.open = false, false
+	}
+	if a.board.screen != nil {
+		a.board.screen.Set(a.boardScreenSnapshot())
+	}
+
+	if a.windowPage != nil {
+		a.windowPage.Set(a.currentWindowPage())
+		a.windowDrawer.Set(a.currentWindowDrawer())
+		a.workspaceView.Set(a.workspaceSnapshot())
+		a.windowDialogs.Set(a.dialogsSnapshot())
+		a.syncMenu()
+		if a.pendingToast != "" && a.viewContext != nil {
+			a.viewContext.Toast(trMessage(a.pendingToast))
+			a.pendingToast = ""
+		}
+	}
 }
 
 func (a *app) handleRightInspectorDoubleClick(ev ui.InputEvent) {
@@ -391,120 +628,137 @@ func (a *app) handleRightInspectorDoubleClick(ev ui.InputEvent) {
 	}
 }
 
-func (a *app) handleShortcuts(c *ui.Context) {
-	if a.menu == nil && c.Shortcut(commandModifier(), ui.KeyComma) {
-		a.openSettings()
+func (a *app) handleShortcuts() {
+	c := ui.Current()
+	command := commandModifier()
+	if a.menu == nil {
+		ui.Shortcut(command, ui.KeyComma, a.openSettings)
+		ui.Shortcut(command, ui.KeyO, a.pickRepo)
+		ui.Shortcut(command, ui.KeyB, func() {
+			if !a.isHomeScreen() || a.showBoard {
+				a.toggleSidebar()
+			}
+		})
+		ui.Shortcut(command, ui.KeyW, func() {
+			if !a.showBoard && !a.isHomeScreen() && a.activeTab() != nil {
+				a.closeCurrentTab()
+			}
+		})
+		ui.Shortcut(command, ui.KeyR, func() {
+			if tab := a.activeTab(); tab != nil && !a.showBoard && !a.isHomeScreen() {
+				a.refresh(tab)
+			}
+		})
+		ui.Shortcut(command, ui.KeyEnter, func() {
+			if tab := a.shortcutRepo(); tab != nil && strings.TrimSpace(tab.commitMsg) != "" {
+				a.runCommitWorktree(tab)
+			}
+		})
+		ui.Shortcut(command, ui.KeyD, func() {
+			if tab := a.shortcutRepo(); tab != nil && !tab.loading && !a.showCompare {
+				a.openCompareModal(tab)
+			}
+		})
+	}
+	for _, key := range []ui.Key{ui.KeyF, ui.KeyP, ui.KeyK} {
+		ui.Shortcut(command, key, func() { a.handleFindShortcut(key) })
+	}
+	for key, step := range map[ui.Key]int{ui.KeyBracketLeft: -1, ui.KeyBracketRight: 1} {
+		ui.Shortcut(0, key, func() {
+			tab := a.shortcutRepo()
+			if tab == nil || tab.contentTab != 0 || a.showCompare || a.showWrite ||
+				a.showFetch || a.showOperation || a.showDiscard || a.showWorktreeRemove ||
+				a.showPush || tab.ring.open || c.FocusTakesText() || !a.hasInspectDiff(tab) {
+				return
+			}
+			a.stepInspectFile(tab, step)
+		})
+	}
+	ui.Shortcut(0, ui.KeyEscape, a.handleEscapeShortcut)
+}
+
+func (a *app) isHomeScreen() bool {
+	// With no repository open there is nothing to draw over the sidebar:
+	// the home screen is what the window shows, whatever was found.
+	return a.showHome || a.activeTab() == nil
+}
+
+func (a *app) shortcutRepo() *repoTab {
+	tab := a.activeTab()
+	if tab == nil || tab.unavailable || a.showBoard || a.isHomeScreen() {
+		return nil
+	}
+	return tab
+}
+
+func (a *app) handleFindShortcut(key ui.Key) {
+	if a.showBoard {
+		if a.menu == nil && !a.boardModalOpen() {
+			a.board.searchInput.Focus()
+		}
+		return
+	}
+	if a.showCompare {
+		return
+	}
+	if a.isHomeScreen() {
+		if len(a.recent) > 8 {
+			a.recentSearchInput.Focus()
+		}
+		return
+	}
+	tab := a.shortcutRepo()
+	if tab == nil {
+		return
+	}
+	if key == ui.KeyF {
+		if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
+			a.openFileTabFind(tab.fileTabs[tab.contentTab-1])
+			return
+		}
+		if a.hasInspectDiff(tab) && (tab.diff != nil || tab.simpleDiff != nil) {
+			a.openDiffFind(tab)
+			return
+		}
+	} else if tab.contentTab > 0 {
+		tab.contentTab = 0
+	}
+	if a.hasInspectDiff(tab) {
+		a.exitInspectDiff(tab)
+	}
+	if tab.query.filePath != "" {
+		a.leaveFileHistory(tab)
+	}
+	tab.searchSuggestOpen = true
+	tab.focusSearch = true
+	tab.searchInput.Focus()
+}
+
+func (a *app) handleEscapeShortcut() {
+	if a.showBoard {
+		if a.menu == nil && !a.boardModalOpen() {
+			if a.board.search != "" {
+				a.board.search = ""
+			} else if a.board.selectedID != "" {
+				a.closeBoardDrawer()
+			}
+		}
+		return
+	}
+	if a.showCompare {
 		return
 	}
 	tab := a.activeTab()
-	empty := a.showHome || (tab == nil && len(a.found) <= 1)
-	if a.menu == nil {
-		if c.Shortcut(commandModifier(), ui.KeyO) {
-			a.pickRepo()
+	if a.isHomeScreen() {
+		if a.recentSearch != "" {
+			a.setRecentFilter("")
+		} else if a.showHome && (tab != nil || len(a.found) > 1) {
+			a.showHome = false
+			a.updateWindowPage()
 		}
-		if (!empty || a.showBoard) && c.Shortcut(commandModifier(), ui.KeyB) {
-			a.toggleSidebar()
-		}
-		if a.showBoard {
-			if !a.boardModalOpen() {
-				if c.Shortcut(commandModifier(), ui.KeyF) || c.Shortcut(commandModifier(), ui.KeyP) || c.Shortcut(commandModifier(), ui.KeyK) {
-					a.board.searchInput.Focus(c)
-					return
-				}
-				if c.Shortcut(0, ui.KeyEscape) {
-					if a.board.search != "" {
-						a.board.search = ""
-					} else if a.board.selectedID != "" {
-						a.closeBoardDrawer()
-					}
-				}
-			}
-			return
-		}
-		if tab != nil && !empty {
-			if c.Shortcut(commandModifier(), ui.KeyR) {
-				a.refresh(tab)
-			}
-			if c.Shortcut(commandModifier(), ui.KeyW) {
-				a.closeCurrentTab()
-				return
-			}
-			if tab.unavailable {
-				return
-			}
-			if c.Shortcut(commandModifier(), ui.KeyEnter) && strings.TrimSpace(tab.commitMsg) != "" {
-				a.runCommitWorktree(tab)
-			}
-			if !tab.loading && !a.showCompare && c.Shortcut(commandModifier(), ui.KeyD) {
-				a.openCompareModal(tab)
-			}
-		}
-	}
-	tab = a.activeTab()
-	if tab != nil && tab.unavailable {
 		return
 	}
-	if !empty && tab != nil && !a.showCompare {
-		if c.Shortcut(commandModifier(), ui.KeyF) {
-			if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
-				a.openFileTabFind(tab.fileTabs[tab.contentTab-1])
-				return
-			}
-			if a.hasInspectDiff(tab) && (tab.diff != nil || tab.simpleDiff != nil) {
-				a.openDiffFind(tab)
-				return
-			}
-			if a.hasInspectDiff(tab) {
-				a.exitInspectDiff(tab)
-			}
-			if tab.query.filePath != "" {
-				a.leaveFileHistory(tab)
-			}
-			tab.searchSuggestOpen = true
-			tab.searchInput.Focus(c)
-			return
-		}
-		if c.Shortcut(commandModifier(), ui.KeyP) || c.Shortcut(commandModifier(), ui.KeyK) {
-			if tab.contentTab > 0 {
-				tab.contentTab = 0
-			}
-			if a.hasInspectDiff(tab) {
-				a.exitInspectDiff(tab)
-			}
-			if tab.query.filePath != "" {
-				a.leaveFileHistory(tab)
-			}
-			tab.searchSuggestOpen = true
-			tab.searchInput.Focus(c)
-			return
-		}
-	}
-	if !empty && tab != nil && tab.contentTab == 0 && !a.showCompare && !a.showWrite && !a.showFetch &&
-		!a.showOperation && !a.showDiscard && !a.showWorktreeRemove && !a.showPush && !tab.ring.open &&
-		a.hasInspectDiff(tab) && !c.FocusTakesText() {
-		if c.Shortcut(0, ui.KeyBracketLeft) {
-			a.stepInspectFile(tab, -1)
-			return
-		}
-		if c.Shortcut(0, ui.KeyBracketRight) {
-			a.stepInspectFile(tab, 1)
-			return
-		}
-	}
-	if !empty && tab != nil && tab.contentTab > 0 {
-		return
-	}
-	if empty && len(a.recent) > 8 && !a.showCompare && (c.Shortcut(commandModifier(), ui.KeyF) || c.Shortcut(commandModifier(), ui.KeyP) || c.Shortcut(commandModifier(), ui.KeyK)) {
-		a.recentSearchInput.Focus(c)
-	}
-	if empty || tab == nil || a.showCompare || !c.Shortcut(0, ui.KeyEscape) {
-		if empty && c.Shortcut(0, ui.KeyEscape) {
-			if a.recentSearch != "" {
-				a.recentSearch = ""
-			} else if a.showHome && (tab != nil || len(a.found) > 1) {
-				a.showHome = false
-			}
-		}
+	if tab == nil || tab.unavailable || tab.contentTab > 0 {
 		return
 	}
 	if tab.searchSuggestOpen {
@@ -516,7 +770,7 @@ func (a *app) handleShortcuts(c *ui.Context) {
 		return
 	}
 	if tab.fileFilter != "" {
-		tab.fileFilter = ""
+		tab.setFileFilter("")
 		return
 	}
 	if tab.detailsOpen {
@@ -552,8 +806,10 @@ func (a *app) handleShortcuts(c *ui.Context) {
 	}
 }
 
-func (a *app) chromeMetrics(c *ui.Context) (h, padL, padR float32, empty, sidebarOpen bool, rightPadL, rightW float32) {
-	bar := c.TitleBar()
+func (a *app) chromeMetrics() (h, padL, padR float32, empty, sidebarOpen bool, rightPadL, rightW float32) {
+	c := ui.Current()
+	// TODO(mygo 1.0): c.TitleBar() returns a ui.Reader[ui.TitleBar] in 1.0: read it with Get in a binding to follow it
+	bar := c.TitleBar().Peek()
 	h = max(bar.Height, chromeMinHeight)
 	padL, padR = bar.Left, bar.Right
 	if bar.Left > 0 {
@@ -564,7 +820,8 @@ func (a *app) chromeMetrics(c *ui.Context) (h, padL, padR float32, empty, sideba
 	if padR < chromePad {
 		padR = chromePad
 	}
-	winW, _ := c.Size()
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+	winW := c.Size().Peek().Width
 	tab := a.activeTab()
 	empty = !a.showBoard && (a.showHome || (tab == nil && len(a.found) <= 1))
 	if !empty && a.showRepoSidebar() && a.repoSplit <= 0 {
@@ -583,15 +840,16 @@ func (a *app) chromeMetrics(c *ui.Context) (h, padL, padR float32, empty, sideba
 	return h, padL, padR, empty, sidebarOpen, rightPadL, rightW
 }
 
-func (a *app) unifiedTopToolbar(c *ui.Context, tab *repoTab) bool {
+func (a *app) unifiedTopToolbar(tab *repoTab) bool {
 	if tab == nil || tab.unavailable || tab.contentTab != 0 || tab.query.filePath != "" {
 		return false
 	}
-	_, _, _, empty, _, _, rightW := a.chromeMetrics(c)
+	_, _, _, empty, _, _, rightW := a.chromeMetrics()
 	return !empty && rightW >= 720
 }
 
-func (a *app) chromeBranchButton(c *ui.Context, tab *repoTab, sidebarOpen, unified bool) {
+func (a *app) chromeBranchButton(tab *repoTab, sidebarOpen, unified bool) {
+	c := ui.Current()
 	th := c.Theme()
 	label := a.dockerTabLabel(tab)
 	branchText := displayBranch(tab.branch)
@@ -609,31 +867,28 @@ func (a *app) chromeBranchButton(c *ui.Context, tab *repoTab, sidebarOpen, unifi
 	if tab.branch != "" {
 		tip += "\n" + branchText
 	}
-	btn := ui.ButtonBase(c.Key("topbar-branch")).Height(28).Padding(0, 10).Gap(5).
-		Radius(14).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Tooltip(tip).Label(label).MinWidth(0).Shrink(1).Transition(colorMotion())
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	btn := ui.ButtonBase().Key("topbar-branch").Style(s.Height(28), s.Padding(0, 10), s.Gap(5), s.Radius(14), s.Align(s.Center), s.Cursor(s.CursorPointer), s.MinWidth(0), s.Shrink(1)).Tooltip(tip).Label(label).Style(colorMotion())
 	if unified {
-		btn.MaxWidth(210)
+		// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
+		btn.Style(s.MaxWidth(210))
 	} else {
-		btn.MaxWidthPercent(55)
+		// TODO(mygo 1.0): .MaxWidthPercent is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
+		btn.Style(s.MaxWidth(s.Percent(55)))
 	}
-	defaultBg := ui.RGBA(15, 23, 42, 0.035)
+	defaultBg := s.RGBA(15, 23, 42, 0.035)
 	if th.Dark {
-		defaultBg = ui.RGBA(255, 255, 255, 0.04)
+		defaultBg = s.RGBA(255, 255, 255, 0.04)
 	}
-	switch {
-	case btn.Pressed():
-		btn.Background(th.SurfacePressed).Border(1, th.Border.Alpha(0.75))
-	case btn.Hovered():
-		btn.Background(th.SurfaceHover).Border(1, th.Border.Alpha(0.7))
-	default:
-		btn.Background(defaultBg).Border(1, th.Border.Alpha(0.5))
-	}
+	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	btn.Style(s.Background(defaultBg), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.5)), s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.7))), s.Pressed(s.Background(s.Palette.SurfacePressed), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.75))))
 	btn.Children(func() {
-		ui.Icon(c, iconGitBranch).Size(13, 13).TextColor(th.TextMuted).Shrink(0)
-		ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(th.Text).SingleLine().MinWidth(0)
+		ui.Icon(iconGitBranch).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true), s.MinWidth(0))
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !tab.unavailable {
-			ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(th.TextMuted).Shrink(0)
+			ui.Icon(iconChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		}
 	})
 	if tab.unavailable {
@@ -648,92 +903,100 @@ func (a *app) chromeBranchButton(c *ui.Context, tab *repoTab, sidebarOpen, unifi
 		slices.Sort(branches)
 		for _, name := range branches {
 			branchName := name
-			if m.Item(branchName).Checked(branchName == tab.branch).Disabled(disabled || branchName == tab.branch).Chosen() {
+			m.Item(branchName).Checked(branchName == tab.branch).Disabled(disabled || branchName == tab.branch).OnClick(func() {
 				a.runCheckoutBranch(tab, branchName)
-			}
+			})
 		}
 		if len(branches) > 0 {
 			m.Separator()
 		}
-		if m.Item(tr("新建分支…")).Disabled(disabled || tab.head == zeroHash || isDockerRepoPath(tab.path)).Chosen() {
+		m.Item(tr("新建分支…")).Disabled(disabled || tab.head == zeroHash || isDockerRepoPath(tab.path)).OnClick(func() {
 			a.openCommitWrite(tab, writeBranch, commit{hash: tab.head})
-		}
+		})
 		if tab.branch != "" && !strings.HasPrefix(tab.branch, "分离头指针") && tab.branch != "尚无提交" {
-			if m.Item(tr("复制分支名")).Chosen() {
-				c.Services().WriteClipboard(tab.branch)
+			m.Item(tr("复制分支名")).OnClick(func() {
+				// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+				c.WriteClipboard(tab.branch)
 				c.Toast(tr("已复制分支名"))
-			}
+			})
 		}
 	})
 }
 
-func (a *app) chrome(c *ui.Context) {
-	bar := c.TitleBar()
-	h, padL, padR, empty, sidebarOpen, rightPadL, rightW := a.chromeMetrics(c)
+func (a *app) chrome() {
+	c := ui.Current()
+	// TODO(mygo 1.0): c.TitleBar() returns a ui.Reader[ui.TitleBar] in 1.0: read it with Get in a binding to follow it
+	bar := c.TitleBar().Peek()
+	h, padL, padR, empty, sidebarOpen, rightPadL, rightW := a.chromeMetrics()
 	tab := a.activeTab()
-	unified := a.unifiedTopToolbar(c, tab)
-	ui.Box(c).Height(h).Shrink(0).DragWindow().Children(func() {
+	unified := a.unifiedTopToolbar(tab)
+	// TODO(mygo 1.0): .Height(h) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Box().Style(s.Height(h), s.NoShrink(true)).DragWindow().Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if sidebarOpen {
-			ui.Box(c).Absolute().Left(a.repoSplit - 1).Top(0).Bottom(0).Width(1).Background(c.Theme().Border)
+			// TODO(mygo 1.0): .Left(a.repoSplit - 1) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(s.Position(s.Absolute), s.Left(a.repoSplit-1), s.Top(0), s.Bottom(0), s.Width(1), s.Background(s.Palette.Border))
 		}
 		btnY := (h - 26) / 2
 		if runtime.GOOS == "darwin" && bar.Left > 0 && h >= 48 {
 			btnY = 13
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if sidebarOpen {
 			sidebarW := a.repoSplit - padL - 6
 			if sidebarW > 0 {
-				ui.Row(c.Key("sidebar-chrome-header")).
-					Absolute().Left(padL).Top(btnY).Width(sidebarW).Height(26).
-					Gap(4).AlignItems(ui.Center).Children(func() {
-					if chromeIconButton(c, "toggle-sidebar", "切换侧边栏", iconPanelLeft).
-						Tooltip(sidebarToggleTip(sidebarOpen)).
-						Clicked() {
+				// TODO(mygo 1.0): .Left(padL) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Top(btnY) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Width(sidebarW) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Key("sidebar-chrome-header").
+					Style(s.Position(s.Absolute), s.Left(padL), s.Top(btnY), s.Width(sidebarW), s.Height(26), s.Gap(4), s.Align(s.Center)).Children(func() {
+					chromeIconButton("toggle-sidebar", "切换侧边栏", iconPanelLeft).
+						Tooltip(sidebarToggleTip(sidebarOpen)).OnClick(func() {
 						a.toggleSidebar()
-					}
-					homeBtn := chromeIconButton(c, "sidebar-home-btn", "返回首页", iconHome).
+					})
+					homeBtn := chromeIconButton("sidebar-home-btn", "返回首页", iconHome).
 						Tooltip(tr("返回首页（右键查看最近仓库）"))
 					if len(a.recent) > 0 {
 						homeBtn.ContextMenu(func(m *ui.Menu) {
 							for _, rp := range a.recent {
 								repoPath := rp
-								if m.Item(repoTitle(repoPath) + " (" + homePath(repoPath) + ")").Chosen() {
+								m.Item(repoTitle(repoPath) + " (" + homePath(repoPath) + ")").OnClick(func() {
 									a.openRepo(repoPath)
-								}
+								})
 							}
 						})
 					}
-					if homeBtn.Clicked() {
+					homeBtn.OnClick(func() {
 						a.goHome()
-					}
-					ui.Box(c).Grow(1)
-					importBtn := chromeIconButton(c, "sidebar-import-btn", "导入仓库", iconFolderPlus).
+					})
+					ui.Box().Style(s.Grow(1))
+					importBtn := chromeIconButton("sidebar-import-btn", "导入仓库", iconFolderPlus).
 						Tooltip(tr("导入本地仓库 (⌘O)"))
 					if dockerReposSupported() {
 						importBtn.ContextMenu(func(m *ui.Menu) {
-							if m.Item(tr("导入本地仓库…")).Chosen() {
+							m.Item(tr("导入本地仓库…")).OnClick(func() {
 								a.pickRepo()
-							}
-							if m.Item(tr("打开容器仓库…")).Chosen() {
+							})
+							m.Item(tr("打开容器仓库…")).OnClick(func() {
 								a.openDockerRepoDialog()
-							}
+							})
 						})
 					}
-					if importBtn.Clicked() {
+					importBtn.OnClick(func() {
 						a.pickRepo()
-					}
-					if chromeIconButton(c, "open-settings", "设置", iconRingSettings).Clicked() {
+					})
+					chromeIconButton("open-settings", "设置", iconRingSettings).OnClick(func() {
 						a.openSettings()
-					}
+					})
 				})
 			}
 		} else if !empty && (len(a.found) > 0 || len(a.tabs) > 0) {
-			btn := chromeIconButton(c, "toggle-sidebar", "切换侧边栏", iconPanelLeft).
-				Absolute().Left(padL).Top(btnY).
+			btn := chromeIconButton("toggle-sidebar", "切换侧边栏", iconPanelLeft).
+				Style(s.Position(s.Absolute)).Style(s.Left(padL)).Style(s.Top(btnY)).
 				Tooltip(sidebarToggleTip(sidebarOpen))
-			if btn.Clicked() {
+			btn.OnClick(func() {
 				a.toggleSidebar()
-			}
+			})
 		}
 		if !sidebarOpen {
 			x := padL
@@ -741,18 +1004,18 @@ func (a *app) chrome(c *ui.Context) {
 				x += 30
 			}
 			if a.showBoard && len(a.found) == 0 && len(a.tabs) == 0 {
-				if chromeIconButton(c, "chrome-home-btn", "返回首页", iconHome).Absolute().Left(x).Top(btnY).Clicked() {
+				chromeIconButton("chrome-home-btn", "返回首页", iconHome).Style(s.Position(s.Absolute)).Style(s.Left(x)).Style(s.Top(btnY)).OnClick(func() {
 					a.goHome()
-				}
+				})
 				x += 30
 			}
 			boardTip := tr("看板")
 			if a.showBoard {
 				boardTip = tr("返回仓库")
 			}
-			boardBtn := chromeIconButton(c, "open-board", "看板", iconKanban).
-				Absolute().Left(x).Top(btnY).Tooltip(boardTip)
-			if boardBtn.Clicked() {
+			boardBtn := chromeIconButton("open-board", "看板", iconKanban).
+				Style(s.Position(s.Absolute)).Style(s.Left(x)).Style(s.Top(btnY)).Tooltip(boardTip)
+			boardBtn.OnClick(func() {
 				if a.showBoard && (len(a.tabs) > 0 || len(a.found) > 0) {
 					a.leaveBoard()
 				} else if a.showBoard {
@@ -760,40 +1023,42 @@ func (a *app) chrome(c *ui.Context) {
 				} else {
 					a.openBoard()
 				}
-			}
+			})
 			x += 30
-			if chromeIconButton(c, "open-settings", "设置", iconRingSettings).Absolute().Left(x).Top(btnY).Clicked() {
+			chromeIconButton("open-settings", "设置", iconRingSettings).Style(s.Position(s.Absolute)).Style(s.Left(x)).Style(s.Top(btnY)).OnClick(func() {
 				a.openSettings()
-			}
+			})
 		}
 		if empty {
 			return
 		}
 		if a.showBoard {
-			a.boardChromeToolbar(c, padR, rightPadL, rightW)
+			a.boardChromeToolbar(padR, rightPadL, rightW)
 			return
 		}
 		if tab == nil {
 			return
 		}
-		ui.Row(c).Fill().Padding(0, padR, 0, rightPadL).Gap(6).AlignItems(ui.Center).Children(func() {
-			a.chromeBranchButton(c, tab, sidebarOpen, unified)
+		// TODO(mygo 1.0): .Padding(padR) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, padR, 0, rightPadL), s.Gap(6), s.Align(s.Center)).Children(func() {
+			a.chromeBranchButton(tab, sidebarOpen, unified)
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if unified {
-				a.historyScopeControls(c, tab)
+				a.historyScopeControls(tab)
 				var searchMax float32
 				if rightW > 1100 {
 					searchMax = 560
 				}
-				a.historySearchControls(c, tab, searchMax)
+				a.historySearchControls(tab, searchMax)
 				if searchMax > 0 && tab.query.term == "" {
-					ui.Box(c).Grow(1).MinWidth(8)
+					ui.Box().Style(s.Grow(1), s.MinWidth(8))
 				}
-				if chromeIconButton(c, "compare", "比较", iconGitCompare).
-					Disabled(tab.loading).Clicked() {
+				chromeIconButton("compare", "比较", iconGitCompare).
+					Disabled(tab.loading).OnClick(func() {
 					a.openCompareModal(tab)
-				}
+				})
 			} else {
-				ui.Box(c).Grow(1).MinWidth(8)
+				ui.Box().Style(s.Grow(1), s.MinWidth(8))
 			}
 			container := isDockerRepoPath(tab.path)
 			remoteBusy := tab.remoteBusy()
@@ -806,61 +1071,60 @@ func (a *app) chrome(c *ui.Context) {
 				pushTip = tr("容器仓库暂不支持远程同步")
 			}
 			// 拉取会改本地代码，藏在菜单里点两下不亏；推送最常用，一颗按钮一步到位（再一次确认）。
-			chromeSyncButton(c, "topbar-pull", "拉取或获取远程更新", pullTip, iconDownload, tab.behind, pullButtonDisabled).
+			chromeSyncButton("topbar-pull", "拉取或获取远程更新", pullTip, iconDownload, tab.behind, pullButtonDisabled).
 				Menu(func(m *ui.Menu) {
+					// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
 					if tab.manualFetchBusy {
-						if m.Item(tr("取消获取远程")).Chosen() {
+						m.Item(tr("取消获取远程")).OnClick(func() {
 							a.cancelManualFetch(tab)
-						}
-					} else if m.Item(tr("获取远程更新")).Disabled(remoteDisabled).
-						Tooltip(tr("git fetch --all：更新远程分支信息，不修改本地代码")).Chosen() {
-						a.quickFetch(tab)
+						})
+					} else {
+						m.Item(tr("获取远程更新")).Disabled(remoteDisabled).
+							Tooltip(tr("git fetch --all：更新远程分支信息，不修改本地代码")).
+							OnClick(func() { a.quickFetch(tab) })
 					}
 					pullLabel := tr("拉取到当前分支")
 					if tab.behind > 0 {
 						pullLabel += fmt.Sprintf(tr("（落后 %d 个提交）"), tab.behind)
 					}
-					if m.Item(pullLabel).Disabled(remoteDisabled).
-						Tooltip(tr("git pull：获取并整合远程更新，会修改本地代码")).Chosen() {
+					m.Item(pullLabel).Disabled(remoteDisabled).
+						Tooltip(tr("git pull：获取并整合远程更新，会修改本地代码")).OnClick(func() {
 						a.quickPull(tab)
-					}
+					})
 					m.Separator()
-					if m.Item(tr("获取选项…")).Disabled(remoteDisabled).Chosen() {
+					m.Item(tr("获取选项…")).Disabled(remoteDisabled).OnClick(func() {
 						a.openFetch(tab)
-					}
+					})
 				})
-			if chromeSyncButton(c, "topbar-push", "推送当前分支", pushTip, iconUpload, tab.ahead, remoteDisabled).Clicked() {
+			chromeSyncButton("topbar-push", "推送当前分支", pushTip, iconUpload, tab.ahead, remoteDisabled).OnClick(func() {
 				a.requestPush(tab)
-			}
+			})
 		})
 	})
 }
 
-func chromeSyncButton(c *ui.Context, key, name, tip string, icon *ui.SVG, count int, disabled bool) ui.Element {
+func chromeSyncButton(key, name, tip string, icon *ui.SVG, count int, disabled bool) ui.Element {
 	if count > 0 && !disabled {
-		t := c.Theme()
-		b := ui.ButtonBase(c.Key(key)).Label(tr(name)).Tooltip(tip).
-			Height(26).Padding(0, 8).Gap(4).Radius(13).Center().Shrink(0).
-			Cursor(ui.CursorPointer).Transition(colorMotion())
-		bg := t.Accent.Alpha(0.12)
-		switch {
-		case b.Pressed():
-			bg = t.Accent.Alpha(0.22)
-		case b.Hovered():
-			bg = t.Accent.Alpha(0.18)
-		}
-		b.Background(bg).Border(1, t.Accent.Alpha(0.38))
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		b := ui.ButtonBase().Key(key).Label(tr(name)).Tooltip(tip).
+			Style(s.Height(26), s.Padding(0, 8), s.Gap(4), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer)).Style(colorMotion())
+		b.Style(s.Background(s.Palette.Accent.Alpha(0.12)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.38)),
+			s.Hover(s.Background(s.Palette.Accent.Alpha(0.18))),
+			s.Pressed(s.Background(s.Palette.Accent.Alpha(0.22))),
+		)
 		b.Children(func() {
-			ui.Icon(c, icon).Size(14, 14).TextColor(t.Accent).Shrink(0)
-			ui.Text(c, fmt.Sprintf("%d", count)).FontSize(11.5).FontWeight(600).
-				FontFeatures("tnum").TextColor(t.Accent).SingleLine().Shrink(0)
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+			ui.Textf("%d", count).Style(s.FontSize(11.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(s.Palette.
+				Accent), s.SingleLine(true), s.NoShrink(true))
 		})
 		return b
 	}
-	return chromeIconButton(c, key, name, icon).Tooltip(tip).Disabled(disabled)
+	return chromeIconButton(key, name, icon).Tooltip(tip).Disabled(disabled)
 }
 
-func (a *app) globalAlertBanner(c *ui.Context, tab *repoTab) {
+func (a *app) globalAlertBanner(tab *repoTab) {
+	c := ui.Current()
 	if a.banner == "" {
 		return
 	}
@@ -875,44 +1139,54 @@ func (a *app) globalAlertBanner(c *ui.Context, tab *repoTab) {
 		location = repoLocation(a.bannerPath)
 	}
 	t := c.Theme()
-	ui.Row(c.Key("global-alert-banner")).FillWidth().Padding(8, 14).Gap(10).AlignItems(ui.Center).
-		Background(t.Danger.Alpha(0.1)).Border(1, t.Danger.Alpha(0.28)).Radius(t.Radius).Shrink(0).Transition(fadeEnter()).Children(func() {
-		ui.Icon(c, iconAlertCircle).Size(16, 16).TextColor(t.Danger).Shrink(0)
-		ui.Column(c.Key("global-alert-text")).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, trMessage(a.banner)).FontSize(13).TextColor(t.Danger).MinWidth(0)
+	// TODO(mygo 1.0): .Background(s.Palette.Danger.Alpha(0.1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(s.Palette.Danger.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	ui.Row().Key("global-alert-banner").Style(s.Width(s.Fill), s.Padding(8, 14), s.Gap(10), s.Align(s.Center), s.Background(s.Palette.
+		Danger.Alpha(0.1)), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Danger.Alpha(0.28)), s.Radius(t.Radius), s.NoShrink(true)).Style(a.enterIn("global-alert-banner")).Children(func() {
+		ui.Icon(iconAlertCircle).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Danger), s.NoShrink(true))
+		ui.Column().Key("global-alert-text").Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(trMessage(a.banner)).Style(s.FontSize(13), s.TextColor(s.Palette.Danger), s.MinWidth(0))
 			if location != "" {
-				ui.Text(c, location).FontSize(11.5).Font(currentMonoFont()).TextColor(t.Danger.Alpha(0.75)).SingleLine().MinWidth(0).Tooltip(repoLocationTooltip(a.bannerPath))
+				// TODO(mygo 1.0): .TextColor(s.Palette.Danger.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(location).Style(s.FontSize(11.5), s.Font(currentMonoFont()), s.TextColor(s.Palette.Danger.Alpha(0.75)), s.SingleLine(true), s.MinWidth(0)).Tooltip(repoLocationTooltip(a.bannerPath))
 			}
 		})
-		a.gitLogBannerButton(c)
+		a.gitLogBannerButton()
 		copyText := a.banner
 		if location != "" {
 			copyText = a.banner + "\n" + location
 		}
-		copyIconButton(c, "banner-copy-err", tr("复制错误信息"), copyText)
-		if closeBtn := closeIconButton(c, "banner-close", tr("关闭提示")); closeBtn.Clicked() {
-			a.setBanner("", "")
-		}
+		copyIconButton("banner-copy-err", tr("复制错误信息"), copyText)
+		closeIconButton("banner-close", tr("关闭提示")).OnClick(func() { a.setBanner("", "") })
 	})
 }
 
-func (a *app) recoveredDraftBanner(c *ui.Context) {
+func (a *app) recoveredDraftBanner() {
+	c := ui.Current()
 	if len(a.recoveredDrafts) == 0 {
 		return
 	}
 	index := a.draftRecoveryIndex % len(a.recoveredDrafts)
 	draft := a.recoveredDrafts[index]
 	subject, _, _ := strings.Cut(strings.TrimSpace(draft.Draft), "\n")
-	ui.Row(c.Key("recovered-draft-banner")).FillWidth().Padding(6, 14).Gap(10).AlignItems(ui.Center).
-		Border(1, c.Theme().Border).Radius(c.Theme().Radius).Shrink(0).Children(func() {
-		ui.Text(c, subject).FontSize(12).SingleLine().MinWidth(0).Grow(1).
+	// TODO(mygo 1.0): .Radius(c.Theme().Radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Key("recovered-draft-banner").Style(s.Width(s.Fill), s.Padding(6, 14), s.Gap(10), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Border), s.Radius(c.Theme().Radius), s.NoShrink(true)).Children(func() {
+		ui.Text(subject).Style(s.FontSize(12), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).
 			Tooltip(subject + "\n" + repoLocationTooltip(draft.Path))
-		if ui.Button(c.Key("banner-copy-draft"), tr("复制草稿")).Clicked() {
-			c.Services().WriteClipboard(draft.Draft)
+		ui.Button(tr("复制草稿")).Key("banner-copy-draft").OnClick(func() {
+			// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+			c.WriteClipboard(draft.Draft)
 			c.Toast(tr("已复制草稿"))
-		}
-		if len(a.recoveredDrafts) > 1 && ui.Button(c.Key("next-recovered-draft"), tr("下一份草稿")).Clicked() {
-			a.draftRecoveryIndex = (index + 1) % len(a.recoveredDrafts)
+		})
+		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		if len(a.recoveredDrafts) > 1 {
+			ui.Button(tr("下一份草稿")).Key("next-recovered-draft").OnClick(func() {
+				a.draftRecoveryIndex = (index + 1) % len(a.recoveredDrafts)
+			})
 		}
 	})
 }
@@ -930,16 +1204,18 @@ func (a *app) defaultFileSplit() float32 {
 	return defaultSidebarWidth
 }
 
-func (a *app) inspectBottomPane(c *ui.Context, tab *repoTab) {
+func (a *app) inspectBottomPane(tab *repoTab) {
+	c := ui.Current()
 	if tab == nil {
 		return
 	}
-	ui.Column(c.Key("inspect-bottom")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+	ui.Column().Key("inspect-bottom").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		if tab.diffMaximized {
-			a.fileDiffPane(c, tab)
+			a.fileDiffPane(tab)
 			return
 		}
-		winW, _ := c.Size()
+		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+		winW := c.Size().Peek().Width
 		mainW := winW
 		if a.repoSidebarVisible(winW, tab) {
 			split := a.repoSplit
@@ -953,16 +1229,21 @@ func (a *app) inspectBottomPane(c *ui.Context, tab *repoTab) {
 		if mainW > 0 {
 			leftW = max(float32(280), mainW-rightW)
 		}
-		expectedLeft := leftW
-		ui.Split(c.Key(fmt.Sprintf("inspect-h-split-%d", tab.id)), &leftW, func() {
-			a.fileDiffPane(c, tab)
+		left := ui.NewSignal(leftW)
+		// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep leftW in a *ui.Signal and pass it
+		// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
+		ui.Split(left, func() {
+			a.fileDiffPane(tab)
 		}, func() {
-			a.inspectFilesPane(c, tab)
-		}).SplitReset(max(float32(280), mainW-defaultInspectorWidth)).Grow(1).MinHeight(0)
-		if mainW > 0 && leftW != expectedLeft {
-			maxRight := max(float32(240), mainW-280)
-			tab.inspectSplit = max(float32(240), min(mainW-leftW, maxRight))
-		}
+			a.inspectFilesPane(tab)
+		}).Reset(max(float32(280), mainW-defaultInspectorWidth)).
+			Key(fmt.Sprintf("inspect-h-split-%d", tab.id)).Style(s.Grow(1), s.MinHeight(0))
+		ui.Watch(left.Get, func(value, previous float32) {
+			if mainW > 0 && value != previous && value != leftW {
+				maxRight := max(float32(240), mainW-280)
+				tab.inspectSplit = max(float32(240), min(mainW-value, maxRight))
+			}
+		})
 	})
 }
 
@@ -1043,6 +1324,7 @@ func Run(assets Assets) {
 			a.commitBoardDrafts()
 			a.flushSessionOnClose()
 			a.closed = true
+			a.stopModelSync()
 			if a.scanCancel != nil {
 				a.scanCancel()
 			}

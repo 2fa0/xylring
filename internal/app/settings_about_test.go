@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,8 +11,8 @@ import (
 func TestAboutSettingsCard(t *testing.T) {
 	newTester := func() *ui.Tester {
 		a := &app{dispatch: func(func()) {}}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).FillWidth().Padding(20).Children(func() { a.aboutSettings(c) })
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() { a.aboutSettings() })
 		}, 640, 200)
 		tt.Frame()
 		t.Cleanup(func() { retireTester(tt) })

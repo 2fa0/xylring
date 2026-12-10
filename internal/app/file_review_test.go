@@ -107,7 +107,7 @@ func TestFileReviewContextSwitchClears(t *testing.T) {
 func TestFileListHeaderShowsReviewedCount(t *testing.T) {
 	tab := reviewTestTab("a.go", "b.go")
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
-	tt := ui.NewTester(func(c *ui.Context) { a.inspectFilesPane(c, tab) }, 900, 500)
+	tt := ui.NewTester(func() { a.inspectFilesPane(tab) }, 900, 500)
 	defer retireTester(tt)
 	tt.Frame()
 	if tt.HasText("已读") {

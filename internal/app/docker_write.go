@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -336,59 +337,65 @@ func (a *app) clearDockerWrite(repo string) error {
 	return nil
 }
 
-func (a *app) dockerRecoveryModal(c *ui.Context) {
+func (a *app) dockerRecoveryModal() {
+	c := ui.Current()
 	d := &a.dockerWrites.recovery
 	if !d.open {
 		return
 	}
 	theme := c.Theme()
-	appModal(c.Key("docker-write-recovery-modal"), &d.open, tr("核对未确认结束的操作"), 560, d.busy, func() {
-		ui.Text(c, tr("上次操作的结果尚未确认，请检查容器后恢复写入。")).FontSize(12.5).LineHeight(1.45).TextColor(theme.Text)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("docker-write-recovery-modal", &d.open, tr("核对未确认结束的操作"), 560, d.busy, func() {
+		ui.Text(tr("上次操作的结果尚未确认，请检查容器后恢复写入。")).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(s.Palette.Text))
 		if d.err != "" {
-			settingsNotice(c, "docker-recovery-err", d.err, theme.Danger)
+			settingsNotice("docker-recovery-err", d.err, s.Palette.Danger)
 		}
 		if d.busy {
-			busyRow(c, "docker-recovery-busy", tr("正在读取容器状态…"), "")
+			busyRow("docker-recovery-busy", tr("正在读取容器状态…"), "")
 			return
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(d.evidence) > 0 {
-			ui.Column(c.Key("docker-recovery-evidence")).FillWidth().Padding(10, 12).Gap(4).
-				Radius(theme.Radius).Background(theme.Surface).Border(1, theme.Border).Children(func() {
+			ui.Column().Key("docker-recovery-evidence").Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(4), s.Radius(theme.Radius), s.Background(s.Palette.
+				Surface), s.BorderWidth(1), s.BorderColor(s.Palette.
+				Border)).Children(func() {
 				for _, line := range d.evidence {
-					color := theme.TextMuted
+					color := s.Palette.TextMuted
 					switch line.tone {
 					case "success":
-						color = theme.Success
+						color = s.Palette.Success
 					case "warning":
-						color = theme.Warning
+						color = s.Palette.Warning
 					}
-					ui.Text(c, line.text).FontSize(12).TextColor(color)
+					ui.Text(line.text).Style(s.FontSize(12), s.TextColor(color))
 				}
 			})
 		}
 
-		ui.Row(c.Key("docker-recovery-tools")).Gap(8).Children(func() {
-			if ui.Button(c.Key("docker-recovery-terminal"), tr("进入容器终端")).Clicked() {
+		ui.Row().Key("docker-recovery-tools").Style(s.Gap(8)).Children(func() {
+			ui.Button(tr("进入容器终端")).Key("docker-recovery-terminal").OnClick(func() {
 				a.enterDockerTerminal(d.repo)
-			}
-			if ui.Button(c.Key("docker-recovery-copy"), tr("复制检查命令")).Clicked() {
+			})
+			ui.Button(tr("复制检查命令")).Key("docker-recovery-copy").OnClick(func() {
 				if target, ok := parseDockerRepoKey(d.repo); ok {
 					words := []string{"docker", "--host", target.endpoint, "exec", "--workdir", target.path, target.container, "sh", "-c", "ps -ef; git --no-optional-locks status; git rev-parse --git-path index.lock"}
 					for i := range words {
 						words[i] = shellQuoteDocker(words[i])
 					}
-					c.Services().WriteClipboard(strings.Join(words, " "))
+					// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+					c.WriteClipboard(strings.Join(words, " "))
 				}
-			}
+			})
 		})
 	}, func() {
-		if ui.Button(c.Key("docker-recovery-recheck"), tr("重新核对")).Disabled(d.busy).Clicked() {
+		ui.Button(tr("重新核对")).Key("docker-recovery-recheck").Disabled(d.busy).OnClick(func() {
 			a.refreshDockerRecovery()
-		}
-		if ui.Button(c.Key("docker-recovery-cancel"), tr("关闭")).Disabled(d.busy).Clicked() {
+		})
+		// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("关闭")).Key("docker-recovery-cancel").Disabled(d.busy).OnClick(func() {
 			d.open = false
-		}
-		if dangerButton(c, "docker-recovery-confirm", tr("已确认结束，解除保护")).Disabled(d.busy).Clicked() {
+		})
+		dangerButton("docker-recovery-confirm", tr("已确认结束，解除保护")).Disabled(d.busy).OnClick(func() {
 			repo := d.repo
 			if err := a.clearDockerWrite(repo); err != nil {
 				d.err = err.Error()
@@ -402,12 +409,13 @@ func (a *app) dockerRecoveryModal(c *ui.Context) {
 				a.reload(t)
 			}
 			a.pendingToast = "已解除写入保护"
-		}
+		})
 	})
 }
 
 // dockerWriteGuardBanner 是恢复入口本身：关掉弹窗、重开标签都不能绕过它。
-func (a *app) dockerWriteGuardBanner(c *ui.Context, tab *repoTab) {
+func (a *app) dockerWriteGuardBanner(tab *repoTab) {
+	c := ui.Current()
 	if tab == nil || !isDockerRepoPath(tab.path) {
 		return
 	}
@@ -416,14 +424,16 @@ func (a *app) dockerWriteGuardBanner(c *ui.Context, tab *repoTab) {
 		return
 	}
 	theme := c.Theme()
-	ui.Row(c.Key("docker-write-guard")).FillWidth().Margin(0, 12, 6, 12).Padding(8, 12).Gap(10).
-		AlignItems(ui.Center).Background(theme.Warning.Alpha(0.12)).Border(1, theme.Warning.Alpha(0.3)).
-		Radius(theme.Radius).Shrink(0).Children(func() {
-		ui.Icon(c, iconAlertCircle).Size(16, 16).TextColor(theme.Warning).Shrink(0)
-		ui.Text(c, tr("上次写操作结果未确认，已暂停写入")).FontSize(12.5).TextColor(theme.Text).Grow(1).MinWidth(0).Tooltip(reason)
-		if ui.Button(c.Key("docker-write-guard-check"), tr("核对…")).Shrink(0).Clicked() {
+	// TODO(mygo 1.0): .Background(s.Palette.Warning.Alpha(0.12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(s.Palette.Warning.Alpha(0.3)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Key("docker-write-guard").Style(s.Width(s.Fill), s.Margin(0, 12, 6, 12), s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Background(s.Palette.
+		Warning.Alpha(0.12)), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Warning.Alpha(0.3)), s.Radius(theme.Radius), s.NoShrink(true)).Children(func() {
+		ui.Icon(iconAlertCircle).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Warning), s.NoShrink(true))
+		ui.Text(tr("上次写操作结果未确认，已暂停写入")).Style(s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).Tooltip(reason)
+		ui.Button(tr("核对…")).Key("docker-write-guard-check").Style(s.NoShrink(true)).OnClick(func() {
 			a.openDockerRecovery(tab)
-		}
+		})
 	})
 }
 

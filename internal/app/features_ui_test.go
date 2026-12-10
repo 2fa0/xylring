@@ -26,14 +26,14 @@ func TestHistoryControlsStayVisible(t *testing.T) {
 		w, h int
 	}{{"wide", 1200, 800}, {"narrow", 860, 560}} {
 		t.Run(size.name, func(t *testing.T) {
-			tt := ui.NewTester(a.view, size.w, size.h)
+			tt := ui.NewTester(a.view, float32(size.w), float32(size.h))
 			tt.SetTitleBar(ui.TitleBar{Height: 40, Left: 72, Right: 12})
 			for _, dark := range []bool{false, true} {
 				tt.SetDark(dark)
 				tt.Frame()
 				if len(tab.compareFiles) > 0 {
 					if r, ok := tt.Find(tab.compareFiles[0].rowLabel()); ok {
-						tt.Move(r.X+r.W/2, r.Y+r.H/2)
+						tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					}
 				}
 				for _, text := range []string{"搜索", "本地分支", "全部分支", "筛选分支", "图谱", "复制哈希", "完整信息", "复制路径", "文件历史", "比较"} {

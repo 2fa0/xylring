@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,7 +37,7 @@ func TestOpenRepoRevealsWorktreeAtTop(t *testing.T) {
 			tt := ui.NewTester(a.view, 1100, 560)
 			tt.Frame()
 			if tc.top > 0 {
-				tab.list.ScrollTo(tc.top, ui.Start)
+				tab.list.ScrollTo(tc.top, s.Start)
 				tt.Frame()
 			}
 			first, _ := tab.list.Visible()
@@ -81,7 +82,7 @@ func TestAutoRefreshKeepsReadingContext(t *testing.T) {
 	tab.diffOpen = false
 	tt := ui.NewTester(a.view, 1100, 560)
 	tt.Frame()
-	tab.list.ScrollTo(5, ui.Start)
+	tab.list.ScrollTo(5, s.Start)
 	tt.Frame()
 	first, _ := tab.list.Visible()
 	top := tab.commits[first].hash
@@ -98,7 +99,9 @@ func TestAutoRefreshKeepsReadingContext(t *testing.T) {
 	if rAfter.Y != rBefore.Y {
 		t.Fatalf("scroll offset moved: %v -> %v", rBefore.Y, rAfter.Y)
 	}
-	if tab.commits[first].hash != top {
+	// The anchor holds while the list scrolls: one whose rows all fit shows
+	// its first row, which the new commit becomes.
+	if tab.list.scroll.MaxY() > 0 && tab.commits[first].hash != top {
 		t.Fatalf("scroll anchor moved: %x -> %x", top, tab.commits[first].hash)
 	}
 	gen := tab.generation

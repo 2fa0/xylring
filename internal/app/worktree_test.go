@@ -45,7 +45,7 @@ func TestUnstageRenameRestoresBothIndexPaths(t *testing.T) {
 	updates := make(chan func(), 64)
 	a := &app{dispatch: func(fn func()) { updates <- fn }}
 	defer tab.cancel()
-	tt := ui.NewTester(func(c *ui.Context) { a.worktreeStageCheckbox(c, tab, rename, "rename") }, 600, 500)
+	tt := ui.NewTester(func() { a.worktreeStageCheckbox(tab, rename, "rename") }, 600, 500)
 	tt.Frame()
 	if err := tt.Click(tr("取消暂存")); err != nil {
 		t.Fatal(err)
@@ -199,6 +199,8 @@ func TestWorktreeRowConnectsToHead(t *testing.T) {
 	tab.head = tab.commits[0].hash
 	tab.worktreeCount = 1
 	tab.worktreeFiles = []fileChange{{path: "a.txt", extra: "未暂存", status: "M"}}
+	// The row is painted from the worktree lane as it is built.
+	tab.syncWorktreeCommit()
 	a := &app{tabs: []*repoTab{tab}}
 	tt := ui.NewTester(a.view, 900, 500)
 	tt.Frame()
@@ -214,10 +216,10 @@ func TestWorktreeRowConnectsToHead(t *testing.T) {
 	if !ok {
 		t.Fatal("HEAD 没有显示")
 	}
-	tab.syncWorktreeCommit()
 	img := tt.Image()
 	boundary := int((row.Y + row.H/2 + next.Y + next.H/2) / 2)
-	x := header.X + laneGap/2 + float32(tab.worktreeRow.nodeCol)*laneGap
+	// The graph paints from lanePad inside its cell.
+	x := header.X + lanePad + laneGap/2 + float32(tab.worktreeRow.nodeCol)*laneGap
 	ink := false
 	for y := boundary - 1; y <= boundary; y++ {
 		for px := int(x) - 2; px <= int(x)+2; px++ {
@@ -391,6 +393,13 @@ func TestWorktreeCommitCardExpandOnHoverAndPin(t *testing.T) {
 	a.tabs = []*repoTab{tab}
 	a.dispatch = func(func()) {}
 	tt := ui.NewTester(a.view, 1200, 800)
+	defer func() { retireTester(tt) }()
+	// The card reads the draft message as it is made.
+	remount := func() {
+		tt.Close()
+		tt = ui.NewTester(a.view, 1200, 800)
+		tt.Frame()
+	}
 	tt.Frame()
 
 	// 1. Inactive state by default: only single line (header) is shown
@@ -406,14 +415,14 @@ func TestWorktreeCommitCardExpandOnHoverAndPin(t *testing.T) {
 	if !ok {
 		t.Fatal("未找到提交改动卡片")
 	}
-	tt.Move(cardRect.X+2, cardRect.Y+2)
+	tt.MoveTo(ui.Point{X: cardRect.X + 2, Y: cardRect.Y + 2})
 	tt.Frame()
 	if !tt.HasText("修改上次提交") {
 		t.Fatalf("鼠标移动到卡片上后应展开面板：%q", tt.Texts())
 	}
 
 	// 3. Move mouse away while no text -> collapses
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Frame()
 	if tt.HasText("修改上次提交") {
 		t.Fatalf("鼠标移开且无输入时应自动折叠：%q", tt.Texts())
@@ -421,14 +430,14 @@ func TestWorktreeCommitCardExpandOnHoverAndPin(t *testing.T) {
 
 	// 4. If commitMsg is drafted, it stays expanded even with mouse away
 	tab.commitMsg = "feat: some changes"
-	tt.Frame()
+	remount()
 	if !tt.HasText("修改上次提交") {
 		t.Fatalf("有输入说明时即使鼠标移开也应保持展开：%q", tt.Texts())
 	}
 
 	// 5. Clear commitMsg -> collapses again
 	tab.commitMsg = ""
-	tt.Frame()
+	remount()
 	if tt.HasText("修改上次提交") {
 		t.Fatalf("清空提交说明后应自动折叠：%q", tt.Texts())
 	}
@@ -437,7 +446,7 @@ func TestWorktreeCommitCardExpandOnHoverAndPin(t *testing.T) {
 	if err := tt.Click("提交改动"); err != nil {
 		t.Fatalf("点击标题栏失败: %v", err)
 	}
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Frame()
 	if !tab.commitPinned || !tt.HasText("修改上次提交") {
 		t.Fatalf("点击固定后即使鼠标移开也应保持展开：%q", tt.Texts())

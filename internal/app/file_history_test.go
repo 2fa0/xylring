@@ -117,6 +117,10 @@ func TestFileHistoryReadsHistoricalPathsAndReturns(t *testing.T) {
 		t.Fatalf("wrong rename diff: files=%+v note=%s", tab.compareFiles, tab.diffNote)
 	}
 	tab.diffOpen = false
+	// A view is made once: the panes above were built around the diff, so
+	// the view is made again from the closed state to show the history rows.
+	tt.Close()
+	tt = ui.NewTester(a.view, 1100, 720)
 	tt.Frame()
 	if err := tt.Click("create"); err != nil {
 		t.Fatal(err)
@@ -129,6 +133,9 @@ func TestFileHistoryReadsHistoricalPathsAndReturns(t *testing.T) {
 		t.Fatal("old path not loaded")
 	}
 	tab.diffOpen = false
+	// Again from the closed state, for the history toolbar's buttons.
+	tt.Close()
+	tt = ui.NewTester(a.view, 1100, 720)
 	tt.Frame()
 	if err := tt.Click("返回"); err != nil {
 		t.Fatal(err)

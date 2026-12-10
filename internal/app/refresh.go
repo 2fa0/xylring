@@ -203,6 +203,12 @@ func (a *app) onMain(fn func()) {
 	if a.dispatch != nil {
 		a.dispatch(fn)
 	} else if a.win == nil {
+		// Without a window the test's loop is the window's: posting keeps
+		// the work off a worker goroutine that a frame may be laying out.
+		if a.viewContext != nil {
+			a.viewContext.Post(fn)
+			return
+		}
 		fn()
 	} else {
 		mygo.RunOnMain(fn)

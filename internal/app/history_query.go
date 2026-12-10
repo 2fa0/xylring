@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -162,7 +163,8 @@ func (a *app) leaveSearch(t *repoTab) {
 
 func (a *app) changeHistory(t *repoTab, q historyQuery) {
 	t.query = q
-	t.list = ui.ListState{}
+	// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
+	t.list = commitListState{}
 	t.selected = -1
 	t.selection.Clear()
 	t.worktree = false
@@ -205,7 +207,7 @@ func (a *app) continueRestore(t *repoTab) {
 		a.showComparison(t, cmp.from, cmp.to, cmp.fromLabel, cmp.toLabel, cmp.threeDot)
 	}
 	if i := t.rowIndex(l.top); i >= 0 {
-		t.list.ScrollTo(i, ui.Start)
+		t.list.ScrollTo(i, style.Start)
 	}
 	if l.worktree {
 		a.showWorktree(t)
@@ -614,65 +616,66 @@ func (a *app) omniSuggestions(t *repoTab, term string) []omniSuggestItem {
 	return items
 }
 
-func (a *app) omniSuggestionsPopover(c *ui.Context, t *repoTab, anchor ui.Element) {
-	ui.Popover(c, anchor, &t.searchSuggestOpen, func() {
-		th := c.Theme()
-		items := a.omniSuggestions(t, t.searchText)
-		if len(items) == 0 {
-			ui.Row(c).Padding(8, 12).Children(func() {
-				ui.Text(c, tr("未找到匹配项，直接回车可搜索提交")).FontSize(12).TextColor(th.TextMuted)
-			})
-			return
-		}
-		ui.Scroll(c.Key(fmt.Sprintf("suggest-scroll-%d", t.id))).MaxHeight(320).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {
-				keySeen := map[string]int{}
-				for _, item := range items {
-					itemCopy := item
-					baseKey := itemCopy.kind + "\x00" + itemCopy.title
-					n := keySeen[baseKey]
-					keySeen[baseKey] = n + 1
-					rowKey := fmt.Sprintf("suggest-item-%d-%s-%d", t.id, baseKey, n)
-					row := ui.ButtonBase(c.Key(rowKey)).
-						FillWidth().
-						Shrink(0).
-						Padding(6, 10).
-						Radius(7).
-						Cursor(ui.CursorPointer).
-						Transition(colorMotion())
-					if row.Pressed() {
-						row.Background(th.SurfacePressed)
-					} else if row.Hovered() {
-						row.Background(th.SurfaceHover)
-					}
-					if row.Clicked() {
-						itemCopy.action()
-					}
-					row.Children(func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-							if itemCopy.icon != nil {
-								ui.Icon(c, itemCopy.icon).Size(14, 14).TextColor(th.TextMuted).Shrink(0)
-							}
-							ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-								ui.Text(c, func() string {
-									if itemCopy.kind == "搜索" || itemCopy.kind == "Agent" || itemCopy.kind == "模型" {
-										return trMessage(itemCopy.title)
-									}
-									return itemCopy.title
-								}()).FontSize(13).FontWeight(500).SingleLine().TextColor(th.Text)
-								if itemCopy.subtitle != "" {
-									ui.Text(c, tr(itemCopy.subtitle)).FontSize(11).SingleLine().TextColor(th.TextMuted)
-								}
-							})
-							ui.Text(c, tr(itemCopy.kind)).FontSize(10).FontFeatures("tnum").
-								Background(th.Border.Alpha(0.4)).
-								Padding(1, 7).
-								Radius(9).
-								TextColor(th.TextMuted).
-								Shrink(0)
+func (a *app) omniSuggestionsPopover(t *repoTab, anchor ui.Element) {
+	// TODO(mygo 1.0): ui.Popover takes a signal in 1.0, not a pointer: keep t.searchSuggestOpen in a *ui.Signal and pass it
+	ui.Popover(anchor, draftSignal(&t.searchSuggestOpen), func(_ ui.Element) {
+		ui.Dynamic(func() {
+			text := t.searchText
+			if t.searchQuery != nil {
+				text = t.searchQuery.Get()
+			}
+			items := a.omniSuggestions(t, text)
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+			if len(items) == 0 {
+				ui.Row().Style(style.Padding(8, 12)).Children(func() {
+					ui.Text(tr("未找到匹配项，直接回车可搜索提交")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				})
+				return
+			}
+			ui.ScrollView().Key(fmt.Sprintf("suggest-scroll-%d", t.id)).Style(style.MaxHeight(320), style.Width(style.Fill)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(4), style.Gap(2)).Children(func() {
+					keySeen := map[string]int{}
+					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+					for _, item := range items {
+						itemCopy := item
+						baseKey := itemCopy.kind + "\x00" + itemCopy.title
+						n := keySeen[baseKey]
+						keySeen[baseKey] = n + 1
+						rowKey := fmt.Sprintf("suggest-item-%d-%s-%d", t.id, baseKey, n)
+						// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+						row := ui.ButtonBase().Key(rowKey).
+							Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(6, 10), style.Radius(7), style.Cursor(style.CursorPointer)).
+							Style(colorMotion())
+						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+						row.Style(style.Pressed(style.Background(style.Palette.SurfacePressed)), style.Hover(style.Background(style.Palette.SurfaceHover)))
+						row.OnClick(func() {
+							itemCopy.action()
 						})
-					})
-				}
+						row.Children(func() {
+							ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Width(style.Fill)).Children(func() {
+								if itemCopy.icon != nil {
+									ui.Icon(itemCopy.icon).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+								}
+								ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+									ui.Text(func() string {
+										if itemCopy.kind == "搜索" || itemCopy.kind == "Agent" || itemCopy.kind == "模型" {
+											return trMessage(itemCopy.title)
+										}
+										return itemCopy.title
+									}()).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.TextColor(style.Palette.Text))
+									if itemCopy.subtitle != "" {
+										ui.Text(tr(itemCopy.subtitle)).Style(style.FontSize(11), style.SingleLine(true), style.TextColor(style.Palette.TextMuted))
+									}
+								})
+								// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(tr(itemCopy.kind)).Style(style.FontSize(10), style.FontFeatures("tnum"), style.Background(style.Palette.
+									Border.Alpha(0.4)), style.Padding(1, 7), style.Radius(9), style.TextColor(style.Palette.
+									TextMuted), style.NoShrink(true))
+							})
+						})
+					}
+				})
 			})
 		})
 	})
@@ -680,159 +683,173 @@ func (a *app) omniSuggestionsPopover(c *ui.Context, t *repoTab, anchor ui.Elemen
 
 type historyScopePillMatch struct{}
 
-func (a *app) historyScopeControls(c *ui.Context, t *repoTab) {
+func (a *app) historyScopeControls(t *repoTab) {
+	c := ui.Current()
 	th := c.Theme()
 	scope := 0
 	if !t.query.hideRemote {
 		scope = 1
 	}
-	trackBg := ui.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := ui.Hex("#FFFFFF")
+	trackBg := style.RGBA(15, 23, 42, 0.045)
+	pillActiveBg := style.Hex("#FFFFFF")
 	if th.Dark {
-		trackBg = ui.RGBA(255, 255, 255, 0.05)
-		pillActiveBg = ui.Hex("#232630")
+		trackBg = style.RGBA(255, 255, 255, 0.05)
+		pillActiveBg = style.Hex("#232630")
 	}
-	seg := ui.SegmentedBase(c.Key("branch-visibility"), &scope, 2)
-	seg.Track.Height(28).Shrink(0).AlignItems(ui.Stretch).Padding(2).Gap(2).Radius(14).
-		Background(trackBg).Border(1, th.Border.Alpha(0.55)).Label(tr("分支显示范围"))
-	seg.Track.Children(func() {
+	// TODO(mygo 1.0): ui.SegmentedBase takes a signal in 1.0, not a pointer: keep scope in a *ui.Signal and pass it
+	scopeSig := draftSignal(&scope)
+	seg := ui.SegmentedBase(scopeSig)
+	seg.Group.Key("branch-visibility")
+	// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
+	seg.Group.Style(style.Height(28)).Style(style.NoShrink(true)).Style(style.Align(style.Stretch)).Style(style.Padding(2)).Style(style.Gap(2)).Style(style.Radius(14)).
+		Style(style.Background(trackBg)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.55))).Label(tr("分支显示范围"))
+	seg.Group.Children(func() {
 		labels := [2]string{"本地分支", "全部分支"}
 		for i, name := range labels {
 			active := i == scope
 			lblText := tr(name)
-			s := seg.Segment(i).Label(lblText).Padding(0, 9).Radius(12).Center().
-				Cursor(ui.CursorPointer).Transition(colorMotion())
-			if !active && s.Hovered() {
-				s.Background(th.SurfaceHover.Alpha(0.7))
+			// TODO(mygo 1.0): .Segment() takes no index in 1.0: the first call makes segment 0, the next segment 1, so call it in their order (it was i)
+			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+			// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Center is an attribute now: put s.Align(s.Center), s.Justify(s.Center) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+			s := seg.Segment().Label(lblText).Style(style.Padding(0, 9)).Style(style.Radius(12)).Style(style.Align(style.Center), style.Justify(style.Center)).
+				Style(style.Cursor(style.CursorPointer)).Style(colorMotion())
+			if !active {
+				s.Style(style.Background(style.Palette.SurfaceHover.Alpha(0.7)))
 			}
 			s.Children(func() {
 				if active {
-					pill := ui.Box(c.Key("branch-visibility-active-pill")).Absolute().Fill().
-						Radius(12).Background(pillActiveBg).
-						Border(1, th.Border.Alpha(0.55)).
-						IgnoreInput(true).ZIndex(0).
-						Transition(ui.ElementTransition{
-							Animation: &uiSpring,
-							Match:     historyScopePillMatch{},
-						})
+					// TODO(mygo 1.0): .Border(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					pill := ui.Box().Key("branch-visibility-active-pill").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Radius(12), style.Background(pillActiveBg), style.BorderWidth(1), style.BorderColor(style.Palette.
+						Border.Alpha(0.55)), style.ZIndex(0), ui.Animate(&ui.Transition{Animation: uiSpring, Position: true, Size: true, Colors: true, Shadow: true, Match: historyScopePillMatch{}})).IgnoreInput(true)
+
 					if th.Dark {
-						pill.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.08))
+						// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+						pill.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.08), Inset: true}))
 					} else {
-						pill.Shadow(0, 1, 3, 0, ui.RGBA(15, 23, 42, 0.10))
+						// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+						pill.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(15, 23, 42, 0.10)}))
 					}
 				}
-				fg := th.TextMuted
+				fg := style.Palette.TextMuted
 				weight := 500
 				if active {
-					fg = th.Text
+					fg = style.Palette.Text
 					weight = 600
 				}
-				ui.Text(c, lblText).FontSize(12).FontWeight(weight).TextColor(fg).SingleLine().ZIndex(1)
+				ui.Text(lblText).Style(style.FontSize(12), style.FontWeight(style.Weight(weight)), style.TextColor(fg), style.SingleLine(true), style.ZIndex(1))
 			})
 		}
 	})
-	if seg.Track.Changed() {
+	// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+	seg.Group.OnChange(func() {
 		q := t.query
-		q.ref, q.hideRemote = "", scope == 0
+		q.ref, q.hideRemote = "", scopeSig.Peek() == 0
 		a.changeScope(t, q)
-	}
-	a.scopeMenu(c, t)
+	})
+	a.scopeMenu(t)
 }
 
-func (a *app) historySearchControls(c *ui.Context, t *repoTab, maxWidth float32) {
+func (a *app) historySearchControls(t *repoTab, maxWidth float32) {
+	c := ui.Current()
 	if t.locate != "" && t.searchText == "" {
 		t.searchText = t.locate
 	}
-	searchBox := ui.Row(c.Key(fmt.Sprintf("search-container-%d", t.id))).
-		Grow(1).
-		MinWidth(160).
-		AlignItems(ui.Center).
-		Gap(4)
+	searchBox := ui.Row().Key(fmt.Sprintf("search-container-%d", t.id)).
+		Style(style.Grow(1), style.MinWidth(160), style.Align(style.Center), style.Gap(4))
 	if maxWidth > 0 && t.query.term == "" {
-		searchBox.MaxWidth(maxWidth)
+		// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
+		searchBox.Style(style.MaxWidth(maxWidth))
 	}
 
 	searchBox.Children(func() {
-		input, submit := omniSearchField(c, t)
+		input := omniSearchField(t, func() { a.omniSubmit(t) })
 
-		if input.Changed() {
+		input.OnChange(func() {
 			t.locate = t.searchText
 			t.locateErr = ""
 			t.locateGen++
 			t.searchSuggestOpen = true
-		}
+		})
 
-		if submit {
-			a.omniSubmit(t)
-		}
-
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if t.query.term != "" {
-			if ui.Button(c.Key("search-locate"), tr("定位到此提交")).Shrink(0).Disabled(t.inspecting == zeroHash).Clicked() {
+			ui.Button(tr("定位到此提交")).Key("search-locate").Style(style.NoShrink(true)).Disabled(t.inspecting == zeroHash).OnClick(func() {
 				a.locateCommitInGraph(t, t.inspecting)
-			}
-			backBtn := ui.ButtonBase(c.Key("search-clear")).
+			})
+			// TODO(mygo 1.0): .Radius(c.Theme().Radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			backBtn := ui.ButtonBase().Key("search-clear").
 				Label(tr("返回")).
 				Tooltip(tr("返回完整提交历史 (Esc)")).
-				Padding(2, 8).
-				Radius(c.Theme().Radius).
-				Background(c.Theme().SurfaceHover).
-				Shrink(0).
-				Cursor(ui.CursorPointer)
+				Style(style.Padding(2, 8), style.Radius(c.Theme().Radius), style.Background(style.Palette.
+					SurfaceHover), style.NoShrink(true), style.Cursor(style.CursorPointer))
 			backBtn.Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconBack).Size(13, 13)
-					ui.Text(c, tr("返回")).FontSize(12)
+				ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+					ui.Icon(iconBack).Style(style.Width(13), style.Height(13))
+					ui.Text(tr("返回")).Style(style.FontSize(12))
 				})
 			})
-			if backBtn.Clicked() {
+			backBtn.OnClick(func() {
 				a.leaveSearch(t)
-			}
+			})
 		}
 	})
 
 	if t.searchSuggestOpen {
-		a.omniSuggestionsPopover(c, t, searchBox)
+		a.omniSuggestionsPopover(t, searchBox)
 	}
 }
 
-func (a *app) historyToolbar(c *ui.Context, t *repoTab) {
+func (a *app) historyToolbar(t *repoTab) {
 	if t.query.filePath != "" {
-		a.fileHistoryToolbar(c, t)
+		a.fileHistoryToolbar(t)
 		return
 	}
-	if !a.unifiedTopToolbar(c, t) {
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	if !a.unifiedTopToolbar(t) {
 		actionButtons := func() {
-			if iconButton(c, "compare", tr("比较"), iconGitCompare).Shrink(0).Disabled(t.loading).Clicked() {
+			iconButton("compare", tr("比较"), iconGitCompare).Style(style.NoShrink(true)).Disabled(t.loading).OnClick(func() {
 				a.openCompareModal(t)
-			}
+			})
 		}
 
-		_, _, _, _, _, _, rightW := a.chromeMetrics(c)
+		_, _, _, _, _, _, rightW := a.chromeMetrics()
 		if rightW >= 660 {
-			ui.Row(c).Padding(4, 12, 8, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				a.historyScopeControls(c, t)
-				a.historySearchControls(c, t, 0)
+			ui.Row().Style(style.Padding(4, 12, 8, 12), style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				a.historyScopeControls(t)
+				a.historySearchControls(t, 0)
 				actionButtons()
 			})
 		} else {
-			ui.Row(c).Padding(4, 12, 4, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				a.historyScopeControls(c, t)
+			ui.Row().Style(style.Padding(4, 12, 4, 12), style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				a.historyScopeControls(t)
 				actionButtons()
 			})
-			ui.Row(c).Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				a.historySearchControls(c, t, 0)
+			ui.Row().Style(style.Padding(0, 12, 8, 12), style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				a.historySearchControls(t, 0)
 			})
 		}
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if t.locateErr != "" {
-		ui.Row(c).Padding(4, 12, 6, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Icon(c, iconAlertCircle).Size(14, 14).TextColor(c.Theme().Danger)
-			ui.Text(c, trMessage(t.locateErr)).FontSize(12).TextColor(c.Theme().Danger).Grow(1).MinWidth(0).SingleLine()
+		ui.Row().Style(style.Padding(4, 12, 6, 12), style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(iconAlertCircle).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.Danger))
+			ui.Text(trMessage(t.locateErr)).Style(style.FontSize(12), style.TextColor(style.Palette.Danger), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 		})
 	}
 }
 
-func (a *app) scopeMenu(c *ui.Context, t *repoTab) {
+func (a *app) scopeMenu(t *repoTab) {
+	c := ui.Current()
 	label := tr("筛选分支")
 	if t.query.ref == "HEAD" {
 		label = tr("当前分支")
@@ -840,36 +857,51 @@ func (a *app) scopeMenu(c *ui.Context, t *repoTab) {
 		label = strings.TrimPrefix(strings.TrimPrefix(t.query.ref, "refs/heads/"), "refs/remotes/")
 	}
 	th := c.Theme()
-	sel := ui.SelectBase(c.Key("history-scope"), &t.query.ref)
+	refSig := draftSignal(&t.query.ref)
+	sel := ui.SelectBase(refSig)
 	activeRef := t.query.ref != ""
-	bg := ui.RGBA(15, 23, 42, 0.035)
+	bg := style.RGBA(15, 23, 42, 0.035)
 	if th.Dark {
-		bg = ui.RGBA(255, 255, 255, 0.04)
+		bg = style.RGBA(255, 255, 255, 0.04)
 	}
-	borderCol := th.Border.Alpha(0.55)
-	fgCol := th.Text
-	chevronCol := th.TextMuted
+	borderCol := style.Palette.Border.Alpha(0.55)
+	fgCol := style.Palette.Text
+	chevronCol := style.Palette.TextMuted
 	fontWeight := 500
+	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	switch {
 	case activeRef:
-		bg = th.Accent.Alpha(0.11)
-		borderCol = th.Accent.Alpha(0.42)
-		fgCol = th.Accent
-		chevronCol = th.Accent
+		bg = style.Palette.Accent.Alpha(0.11)
+		borderCol = style.Palette.Accent.Alpha(0.42)
+		fgCol = style.Palette.Accent
+		chevronCol = style.Palette.Accent
 		fontWeight = 600
-	case sel.Trigger.Pressed():
-		bg = th.SurfacePressed
-		borderCol = th.Border.Alpha(0.75)
-	case sel.Trigger.Hovered():
-		bg = th.SurfaceHover
-		borderCol = th.Border.Alpha(0.7)
+	default:
+		sel.Trigger.Style(
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+			style.Pressed(style.Background(style.Palette.SurfacePressed)),
+		)
 	}
-	sel.Trigger.Height(28).Padding(0, 10).Gap(5).Radius(14).
-		Background(bg).Border(1, borderCol).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-		MinWidth(88).MaxWidth(156).Shrink(0).Label(tr("筛选分支")).Transition(colorMotion())
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Justify is an attribute now: put s.Justify(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+	// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
+	sel.Trigger.Style(style.Height(28)).Style(style.Padding(0, 10)).Style(style.Gap(5)).Style(style.Radius(14)).
+		Style(style.Background(bg)).Style(style.BorderWidth(1), style.BorderColor(borderCol)).Style(style.Justify(style.SpaceBetween)).Style(style.Align(style.Center)).
+		Style(style.MinWidth(88)).Style(style.MaxWidth(156)).Style(style.NoShrink(true)).Label(tr("筛选分支")).Style(colorMotion())
 	sel.Trigger.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(fontWeight).TextColor(fgCol).SingleLine().MinWidth(0)
-		ui.Box(c).Size(th.Space(2.5), th.Space(2.5)).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Text(label).Style(style.FontSize(12), style.FontWeight(style.Weight(fontWeight)), style.TextColor(fgCol), style.SingleLine(true), style.MinWidth(0))
+		// TODO(mygo 1.0): .Size(th.Space(2.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Width(th.Space(2.5)), style.Height(th.Space(2.5)), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 			var path ui.Path
 			path.MoveTo(r.X+r.W*0.1, r.Y+r.H*0.3).LineTo(r.X+r.W*0.5, r.Y+r.H*0.7).LineTo(r.X+r.W*0.9, r.Y+r.H*0.3)
 			p.StrokePath(&path, 1.5, chevronCol)
@@ -877,25 +909,39 @@ func (a *app) scopeMenu(c *ui.Context, t *repoTab) {
 	})
 	maxH := th.Space(70)
 	sel.Popup(func(panel ui.Element) {
-		panel.Margin(th.Space(1), 0, 0, 0).Padding(th.Space(1.5)).Radius(th.Radius+4).Background(th.Background).Border(1, th.Border).MinWidth(220)
-		panel.Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.22))
-		ui.SearchField(c.Key(fmt.Sprintf("branch-filter-%d", t.id)), &t.branchFilter).Placeholder(tr("搜索分支…")).Margin(0, 0, th.Space(1), 0)
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Margin is an attribute now: put s.Margin(…) in the element's Style, given a signal or a function of the state
+		panel.Style(style.Margin(th.Space(1), 0, 0, 0)).Style(style.Padding(th.Space(1.5))).Style(style.Radius(th.Radius+4)).Style(style.Background(style.Palette.Background)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Style(style.MinWidth(220))
+		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+		panel.Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -2, Color: style.RGBA(0, 0, 0, 0.22)}))
+		// TODO(mygo 1.0): ui.SearchField takes a signal in 1.0, not a pointer: keep t.branchFilter in a *ui.Signal and pass it
+		// TODO(mygo 1.0): .Margin(th.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.SearchField(draftSignal(&t.branchFilter)).Placeholder(tr("搜索分支…")).Key(fmt.Sprintf("branch-filter-%d", t.id)).Style(style.Margin(0, 0, th.Space(1), 0))
 		filter := strings.ToLower(strings.TrimSpace(t.branchFilter))
-		ui.Scroll(c).MaxHeight(maxH).Children(func() {
+		// TODO(mygo 1.0): .MaxHeight(maxH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.ScrollView().Style(style.MaxHeight(maxH)).Children(func() {
 			add := func(name, ref string) {
-				item := sel.Item(ref).Padding(th.Space(1.5), th.Space(2.5)).Radius(th.Radius).Shrink(0)
-				switch {
-				case item.Highlighted():
-					item.Background(th.Accent).TextColor(th.AccentText)
-				case t.query.ref == ref:
-					item.Background(th.Surface)
+				// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+				item := sel.Item(ref).Style(style.Padding(th.Space(1.5), th.Space(2.5))).Style(style.Radius(th.Radius)).Style(style.NoShrink(true))
+				item.Style(style.Hover(style.Background(style.Palette.Accent), style.TextColor(style.Palette.AccentText)),
+					style.Focused(style.Background(style.Palette.Accent), style.TextColor(style.Palette.AccentText)))
+				if t.query.ref == ref {
+					item.Style(style.Background(style.Palette.Surface))
 				}
-				item.Children(func() { ui.Text(c, name).SingleLine() })
+				item.Children(func() { ui.Text(name).Style(style.SingleLine(true)) })
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if filter == "" {
 				add(tr("范围内全部分支"), "")
 				add(tr("当前分支"), "HEAD")
-				ui.Box(c).Height(1).Margin(th.Space(1), th.Space(2)).Background(th.Border).Shrink(0)
+				// TODO(mygo 1.0): .Margin(th.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(style.Height(1), style.Margin(th.Space(1), th.Space(2)), style.Background(style.Palette.Border), style.NoShrink(true))
 			}
 			var branches []string
 			for _, refs := range t.refs {
@@ -923,14 +969,20 @@ func (a *app) scopeMenu(c *ui.Context, t *repoTab) {
 				add(name, ref)
 				matched++
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if filter != "" && matched == 0 {
-				ui.Text(c, tr("无匹配分支")).FontSize(12).TextColor(th.TextMuted).Padding(th.Space(1.5), th.Space(2.5))
+				// TODO(mygo 1.0): .Padding(th.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(tr("无匹配分支")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Padding(th.Space(1.5), th.Space(2.5)))
 			}
 		})
 	})
-	if sel.Trigger.Changed() {
-		a.changeScope(t, t.query)
-	}
+	sel.Trigger.OnChange(func() {
+		// The signal holds the choice as the user makes it; the draft it
+		// mirrors is written back once the effects run.
+		q := t.query
+		q.ref = refSig.Peek()
+		a.changeScope(t, q)
+	})
 }
 
 func (a *app) changeScope(t *repoTab, q historyQuery) {

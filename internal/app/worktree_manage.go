@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -1540,11 +1541,11 @@ func (a *app) runRemoveWorktree() {
 	}()
 }
 
-func (a *app) worktreeRemoveModal(c *ui.Context) {
+func (a *app) worktreeRemoveModal() {
 	if !a.showWorktreeRemove {
 		return
 	}
-	theme := c.Theme()
+
 	d := &a.wtRemove
 	wt := d.wt
 	title := tr("移除工作树")
@@ -1556,73 +1557,80 @@ func (a *app) worktreeRemoveModal(c *ui.Context) {
 	hasRisk := d.check.dirty || d.check.ignored || d.check.unmerged || d.check.submodule || d.check.reflogUnreachable || d.check.prunableStaged || d.check.prunableDetached || d.check.hasDraft
 	canConfirm := !d.busy && !d.check.checking && wt.locked == "" && d.check.err == "" && (!hasRisk || d.force)
 
-	appModal(c.Key("worktree-remove-modal"), &a.showWorktreeRemove, title, 440, d.busy, func() {
-		ui.Text(c, worktreeRowLabel(wt)).FontSize(13).Bold().TextColor(theme.Text)
-		ui.Text(c, wt.path).FontSize(12).Font(currentMonoFont()).TextColor(theme.TextMuted)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("worktree-remove-modal", &a.showWorktreeRemove, title, 440, d.busy, func() {
+		ui.Text(worktreeRowLabel(wt)).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+		ui.Text(wt.path).Style(style.FontSize(12), style.Font(currentMonoFont()), style.TextColor(style.Palette.TextMuted))
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.check.checking {
-			ui.Text(c, tr("正在检查工作树状态…")).FontSize(12).TextColor(theme.TextMuted)
+			ui.Text(tr("正在检查工作树状态…")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 		} else if wt.locked != "" {
 			msg := tr("该工作树已锁定，请先解锁后再移除。")
 			if wt.locked != worktreeMarkLocked {
 				msg += " (" + wt.locked + ")"
 			}
-			ui.Text(c, msg).FontSize(12).TextColor(theme.Danger)
+			ui.Text(msg).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		} else if d.check.err != "" {
-			ui.Text(c, tr("安全检查失败，无法确认工作树是否安全移除。")).FontSize(12).TextColor(theme.Danger)
+			ui.Text(tr("安全检查失败，无法确认工作树是否安全移除。")).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		} else if wt.prunable != "" {
 			if hasRisk {
 				if d.check.prunableStaged {
-					ui.Text(c, tr("该失效工作树的索引中仍包含仅暂存的改动，清理后将难以恢复。")).FontSize(12).TextColor(theme.Danger)
+					ui.Text(tr("该失效工作树的索引中仍包含仅暂存的改动，清理后将难以恢复。")).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 				}
 				if d.check.prunableDetached {
-					ui.Text(c, tr("该失效工作树包含未在任何分支上的游离提交或 reflog 记录，清理后将难以恢复。")).FontSize(12).TextColor(theme.Warning)
+					ui.Text(tr("该失效工作树包含未在任何分支上的游离提交或 reflog 记录，清理后将难以恢复。")).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
 				}
 				if d.check.hasDraft {
-					ui.Text(c, tr("应用内仍有未提交的提交说明草稿，清理后将一并清除。")).FontSize(12).TextColor(theme.Warning)
+					ui.Text(tr("应用内仍有未提交的提交说明草稿，清理后将一并清除。")).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
 				}
-				ui.Checkbox(c.Key("wt-force-remove"), &d.force, tr("强制清理（放弃索引、reflog 与草稿）"))
+				// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.force in a *ui.Signal and pass it
+				ui.Checkbox(draftSignal(&d.force), tr("强制清理（放弃索引、reflog 与草稿）")).Key("wt-force-remove")
 			} else {
-				ui.Text(c, tr("该工作树目录已不存在，清理仅移除 Git 中的失效记录。")).FontSize(12).TextColor(theme.TextMuted)
+				ui.Text(tr("该工作树目录已不存在，清理仅移除 Git 中的失效记录。")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			}
 		} else if hasRisk {
 			if d.check.dirty {
-				ui.Text(c, tr("存在未提交或未跟踪的改动，强制移除将丢失这些改动。")).FontSize(12).TextColor(theme.Danger)
+				ui.Text(tr("存在未提交或未跟踪的改动，强制移除将丢失这些改动。")).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 			}
 			if d.check.ignored {
-				ui.Text(c, tr("存在被忽略的文件，移除工作树会一并删除它们。")).FontSize(12).TextColor(theme.Warning)
+				ui.Text(tr("存在被忽略的文件，移除工作树会一并删除它们。")).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
 			}
 			if d.check.submodule {
-				ui.Text(c, tr("包含已初始化的子模块，强制移除将删除子模块目录。")).FontSize(12).TextColor(theme.Warning)
+				ui.Text(tr("包含已初始化的子模块，强制移除将删除子模块目录。")).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
 			}
 			if d.check.unmerged {
 				target := d.check.compareTarget
 				if target == "" {
 					target = tr("父工作树当前 HEAD")
 				}
-				ui.Text(c, fmt.Sprintf(tr("该工作树的提交尚未合并到 %s。"), target)).FontSize(12).TextColor(theme.Warning)
+				ui.Textf(tr("该工作树的提交尚未合并到 %s。"), target).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
 			}
 			if d.check.reflogUnreachable {
-				ui.Text(c, tr("该工作树的 reflog 中仍有未在任何分支上的提交，移除后将难以恢复。")).FontSize(12).TextColor(theme.Warning)
+				ui.Text(tr("该工作树的 reflog 中仍有未在任何分支上的提交，移除后将难以恢复。")).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
 			}
 			if d.check.hasDraft {
-				ui.Text(c, tr("应用内仍有未提交的提交说明草稿，移除后将一并清除。")).FontSize(12).TextColor(theme.Warning)
+				ui.Text(tr("应用内仍有未提交的提交说明草稿，移除后将一并清除。")).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
 			}
-			ui.Checkbox(c.Key("wt-force-remove"), &d.force, tr("强制移除（忽略上述风险并删除目录）"))
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.force in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.force), tr("强制移除（忽略上述风险并删除目录）")).Key("wt-force-remove")
 		} else {
-			ui.Text(c, tr("工作区干净且提交已合并，移除后将删除该工作树目录。")).FontSize(12).TextColor(theme.TextMuted)
+			ui.Text(tr("工作区干净且提交已合并，移除后将删除该工作树目录。")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.check.err != "" {
-			ui.Text(c, d.check.err).FontSize(12).TextColor(theme.Danger)
+			ui.Text(d.check.err).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.err != "" {
-			ui.Text(c, d.err).FontSize(12).TextColor(theme.Danger)
+			ui.Text(d.err).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		}
 	}, func() {
-		if ui.Button(c.Key("wt-remove-cancel"), tr("取消")).Disabled(d.busy).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.showWorktreeRemove, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("wt-remove-cancel").Disabled(d.busy).OnClick(func() {
 			a.showWorktreeRemove = false
-		}
-		if dangerButton(c, "wt-remove-confirm", confirmLabel).Disabled(!canConfirm).Clicked() {
+		})
+		dangerButton("wt-remove-confirm", confirmLabel).Disabled(!canConfirm).OnClick(func() {
 			a.runRemoveWorktree()
-		}
+		})
 	})
 }

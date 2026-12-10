@@ -14,19 +14,36 @@ import (
 
 	"github.com/2fa0/xylring/internal/crashlog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *app) post(fn func()) {
-	if a.dispatch != nil {
-		a.dispatch(fn)
-		return
+	publish := func() {
+		// A dispatch may run on another goroutine: publishing the view's
+		// state there would remake elements off the window's thread, so it
+		// goes to the window's own loop when there is one.
+		if c := a.viewContext; c != nil {
+			c.Post(a.updateWindowPage)
+			return
+		}
+		a.updateWindowPage()
 	}
-	if a.win == nil {
+	run := func() {
 		fn()
+		publish()
+	}
+	if a.dispatch != nil {
+		a.dispatch(run)
 		return
 	}
-	a.win.Update(fn)
+	if a.win != nil {
+		a.win.Update(run)
+	} else if a.viewContext != nil {
+		a.viewContext.Post(run)
+	} else {
+		run()
+	}
 }
 
 func (a *app) setBanner(msg, path string) {
@@ -52,7 +69,7 @@ func bannerWithoutLocation(msg, path string) string {
 
 // gitLogBannerButton 打开命令日志，选中最近一条失败。它只在这次会话真的有过
 // Git 调用失败时出现：磁盘错误、会话保存失败这类横幅背后没有可看的命令。
-func (a *app) gitLogBannerButton(c *ui.Context) {
+func (a *app) gitLogBannerButton() {
 	dir := ""
 	if a.bannerPath != "" {
 		dir = a.bannerPath
@@ -60,9 +77,9 @@ func (a *app) gitLogBannerButton(c *ui.Context) {
 	if _, ok := gitLog.LastFailure(dir); !ok {
 		return
 	}
-	if ui.Button(c.Key("banner-git-log"), tr("查看 Git 日志")).Clicked() {
+	ui.Button(tr("查看 Git 日志")).Key("banner-git-log").OnClick(func() {
 		a.openGitLog(dir, true)
-	}
+	})
 }
 
 func (a *app) notifySuccess(tab *repoTab, msg string) {
@@ -87,6 +104,11 @@ func (a *app) activeTab() *repoTab {
 }
 
 func (a *app) remember(path string) {
+	defer func() {
+		if a.recentVersion != nil {
+			a.recentVersion.Set(a.recentVersion.Peek() + 1)
+		}
+	}()
 	out := []string{path}
 	for _, p := range a.recent {
 		if p != path && len(out) < 12 {
@@ -97,6 +119,11 @@ func (a *app) remember(path string) {
 }
 
 func (a *app) forget(path string) {
+	defer func() {
+		if a.recentVersion != nil {
+			a.recentVersion.Set(a.recentVersion.Peek() + 1)
+		}
+	}()
 	out := make([]string, 0, len(a.recent))
 	for _, p := range a.recent {
 		if p != path {
@@ -414,9 +441,34 @@ type folderImportDialog struct {
 	dir      string
 	repos    []string
 	selected []bool
-	busy     bool
-	err      string
-	gen      int
+	// checks are the boxes the user ticks, one per repository: the
+	// dialog reads the count and the confirm button from them as they
+	// change, rather than from selected, which they write back.
+	checks []*ui.Signal[bool]
+	all    *ui.Signal[bool]
+	busy   bool
+	err    string
+	gen    int
+}
+
+// selectedRepos are the repositories ticked in the dialog.
+func (d *folderImportDialog) selectedRepos() []string {
+	if len(d.checks) == 0 {
+		var repos []string
+		for i, repo := range d.repos {
+			if i < len(d.selected) && d.selected[i] {
+				repos = append(repos, repo)
+			}
+		}
+		return repos
+	}
+	var repos []string
+	for i, repo := range d.repos {
+		if i < len(d.checks) && d.checks[i].Peek() {
+			repos = append(repos, repo)
+		}
+	}
+	return repos
 }
 
 func (a *app) openFolderImportInit(dir string) {
@@ -433,12 +485,16 @@ func (a *app) openFolderImportRepos(dir string, repos []string) {
 	for i := range selected {
 		selected[i] = true
 	}
+	checks := make([]*ui.Signal[bool], len(repos))
+	for i := range checks {
+		checks[i] = ui.NewSignal(true)
+	}
 	a.folderImport = folderImportDialog{
-		open:     true,
-		kind:     folderImportRepos,
-		dir:      dir,
+		open: true, kind: folderImportRepos, dir: dir,
 		repos:    slices.Clone(repos),
 		selected: selected,
+		checks:   checks,
+		all:      ui.NewSignal(true),
 		gen:      a.folderImport.gen + 1,
 	}
 }
@@ -448,12 +504,7 @@ func (a *app) confirmFolderImport() {
 	if !d.open || d.kind != folderImportRepos {
 		return
 	}
-	var selected []string
-	for i, repo := range d.repos {
-		if i < len(d.selected) && d.selected[i] {
-			selected = append(selected, repo)
-		}
-	}
+	selected := d.selectedRepos()
 	if len(selected) == 0 {
 		return
 	}
@@ -501,73 +552,96 @@ func folderImportRepoLabel(rootDir, repoPath string) string {
 	return repoPath
 }
 
-func (a *app) folderImportModal(c *ui.Context) {
+func (a *app) folderImportModal() {
 	d := &a.folderImport
 	if !d.open {
 		return
 	}
 	wasOpen := d.open
-	theme := c.Theme()
+
+	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch d.kind {
 	case folderImportInit:
-		appModal(c.Key("folder-import-init-modal"), &d.open, tr("当前目录不是 Git 仓库"), 460, d.busy, func() {
-			ui.Text(c, d.dir).FontSize(12).Font(currentMonoFont()).TextColor(theme.TextMuted)
+		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+		a.keyedModal("folder-import-init-modal", &d.open, tr("当前目录不是 Git 仓库"), 460, d.busy, func() {
+			ui.Text(d.dir).Style(s.FontSize(12), s.Font(currentMonoFont()), s.TextColor(s.Palette.TextMuted))
 			if d.err != "" {
-				ui.Text(c, trMessage(d.err)).FontSize(12).TextColor(theme.Danger)
+				ui.Text(trMessage(d.err)).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 			}
 			if d.busy {
-				busyRow(c, "folder-import-init-busy", tr("正在初始化 Git 仓库…"), "")
+				busyRow("folder-import-init-busy", tr("正在初始化 Git 仓库…"), "")
 			}
 		}, func() {
-			if ui.Button(c.Key("folder-import-init-cancel"), tr("取消")).Disabled(d.busy).Clicked() {
+			// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			ui.Button(tr("取消")).Key("folder-import-init-cancel").Disabled(d.busy).OnClick(func() {
 				d.open = false
-			}
-			if ui.PrimaryButton(c.Key("folder-import-init-confirm"), tr("初始化 Git 仓库")).Disabled(d.busy).Clicked() {
+			})
+			ui.PrimaryButton(tr("初始化 Git 仓库")).Key("folder-import-init-confirm").Disabled(d.busy).OnClick(func() {
 				a.runFolderImportInit()
-			}
+			})
 		})
 		if wasOpen && !d.open && d.busy {
 			d.open = true
 		}
 	case folderImportRepos:
-		selectedCount := 0
-		for _, ok := range d.selected {
-			if ok {
-				selectedCount++
+		check := func(i int) *ui.Signal[bool] {
+			if i < len(d.checks) {
+				return d.checks[i]
 			}
+			sig := ui.NewSignal(i < len(d.selected) && d.selected[i])
+			d.checks = append(d.checks, sig)
+			return sig
 		}
-		allSelected := len(d.repos) > 0 && selectedCount == len(d.repos)
+		selectedCount := func() int {
+			n := 0
+			for i := range d.repos {
+				if check(i).Get() {
+					n++
+				}
+			}
+			return n
+		}
 		dirName := filepath.Base(d.dir)
 		if dirName == "" || dirName == "." || dirName == string(filepath.Separator) {
 			dirName = d.dir
 		}
-		appModal(c.Key("folder-import-repos-modal"), &d.open, tr("导入 Git 仓库"), 520, false, func() {
-			ui.Row(c.Key("folder-import-header")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Text(c, fmt.Sprintf(tr("在「%s」下发现 %d 个 Git 仓库"), dirName, len(d.repos))).
-					FontSize(13).Grow(1).MinWidth(0)
-				ui.Checkbox(c.Key("folder-import-all"), &allSelected, tr("全选")).OnClick(func() {
+		a.keyedModal("folder-import-repos-modal", &d.open, tr("导入 Git 仓库"), 520, false, func() {
+			ui.Row().Key("folder-import-header").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Textf(tr("在「%s」下发现 %d 个 Git 仓库"), dirName, len(d.repos)).
+					Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
+				ui.Checkbox(d.all, tr("全选")).Key("folder-import-all").OnChange(func() {
+					on := d.all.Peek()
+					for i := range d.repos {
+						check(i).Set(on)
+					}
 					for i := range d.selected {
-						d.selected[i] = allSelected
+						d.selected[i] = on
 					}
 				})
 			})
-			ui.Column(c.Key("folder-import-list")).FillWidth().Gap(6).Children(func() {
+			ui.Column().Key("folder-import-list").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 				for i, repo := range d.repos {
 					if i >= len(d.selected) {
 						break
 					}
 					label := folderImportRepoLabel(d.dir, repo)
-					ui.Checkbox(c.Key(fmt.Sprintf("folder-import-repo-%d", i)), &d.selected[i], label)
+					ui.Checkbox(check(i), label).Key(fmt.Sprintf("folder-import-repo-%d", i)).OnChange(func() {
+						if i < len(d.selected) {
+							d.selected[i] = check(i).Peek()
+						}
+					})
 				}
 			})
 		}, func() {
-			if ui.Button(c.Key("folder-import-repos-cancel"), tr("取消")).Clicked() {
+			ui.Button(tr("取消")).Key("folder-import-repos-cancel").OnClick(func() {
 				d.open = false
-			}
-			confirmLabel := fmt.Sprintf(tr("导入 (%d)"), selectedCount)
-			if ui.PrimaryButton(c.Key("folder-import-repos-confirm"), confirmLabel).Disabled(selectedCount == 0).Clicked() {
-				a.confirmFolderImport()
-			}
+			})
+			ui.PrimaryButton(func() string { return fmt.Sprintf(tr("导入 (%d)"), selectedCount()) }).
+				Key("folder-import-repos-confirm").
+				Disabled(func() bool { return selectedCount() == 0 }).
+				OnClick(func() {
+					a.confirmFolderImport()
+				})
 		})
 	}
 }
@@ -663,6 +737,7 @@ func (a *app) openRoot(root string) {
 }
 
 func (a *app) activate(i int) {
+	defer a.updateWindowPage()
 	if a.active != i {
 		if old := a.activeTab(); old != nil {
 			old.stopHistory()
@@ -681,6 +756,7 @@ func (a *app) activate(i int) {
 }
 
 func (a *app) closeTab(i int) {
+	defer a.updateWindowPage()
 	if i < 0 || i >= len(a.tabs) {
 		return
 	}
@@ -698,7 +774,7 @@ func (a *app) closeTab(i int) {
 		a.active = 0
 	}
 	if len(a.tabs) == 0 {
-		a.recentSearch = ""
+		a.setRecentFilter("")
 	}
 	if t := a.activeTab(); !a.closed && t != nil {
 		if !t.loaded && !t.loading {
@@ -732,12 +808,13 @@ func (a *app) goHome() {
 		a.scanCancel, a.scanPath = nil, ""
 	}
 	a.setBanner("", "")
-	a.recentSearch = ""
-	a.showCompare = false
+	a.setRecentFilter("")
+	a.closeCompareModal()
 	a.showWrite = false
 	a.stopFetch()
 	a.leaveBoard()
 	a.showHome = true
+	a.updateWindowPage()
 }
 
 func (a *app) reload(t *repoTab) {
@@ -846,6 +923,16 @@ func (a *app) reload(t *repoTab) {
 			}
 			t.hasMore = more
 			a.installHistory(t, meta, prepared)
+			// Keep the commit that was at the top at the top, as new ones
+			// arrive above it; a remade table takes it when it mounts.
+			if location.top != zeroHash {
+				t.anchorTop = location.top
+				if t.list.rows != nil && t.list.rows.Valid() {
+					if i := t.rowIndex(location.top); i >= 0 {
+						t.list.ScrollTo(i, s.Start)
+					}
+				}
+			}
 			if len(prepared.commits) == 0 {
 				a.applyWorktree(t, dirty)
 			}
@@ -875,7 +962,7 @@ func (a *app) reload(t *repoTab) {
 					t.worktreeCache = cache
 					a.applyWorktree(t, files)
 					if revealWorktree && t.hasWorktreeRow() {
-						t.list.ScrollTo(0, ui.Start)
+						t.list.ScrollTo(0, s.Start)
 					}
 				}
 			})
@@ -1024,12 +1111,12 @@ func (a *app) installHistoryPage(t *repoTab, p preparedHistory) {
 	t.graph, t.authors, t.commitIndex, t.historyBytes = p.graph, p.authors, p.index, p.bytes
 	t.commits = p.commits
 	t.selected = t.rowIndex(selected)
-	for key := range t.selection.All() {
-		h, ok := key.([20]byte)
-		if !ok || t.rowIndex(h) < 0 {
-			t.selection.Remove(key)
+	for _, hash := range t.selection.PeekKeys() {
+		if t.rowIndex(hash) < 0 {
+			t.selection.Delete(hash)
 		}
 	}
+	t.publishCommitRows()
 	if t.inspecting != zeroHash && t.indexOf(t.inspecting) < 0 {
 		a.closeInspection(t)
 		t.notice = "原提交已不在当前范围内"
@@ -1115,6 +1202,7 @@ func (a *app) selectCommit(t *repoTab, i int) {
 	t.selected = i
 	t.selection.Clear()
 	t.selection.Add(item.hash)
+	t.list.setLead(item.hash)
 	t.list.ScrollIntoView(i)
 	a.showInspection(t, item)
 }
@@ -1122,19 +1210,19 @@ func (a *app) selectCommit(t *repoTab, i int) {
 type repoColorTag struct {
 	id    string
 	label string
-	color ui.Color
+	color s.Color
 }
 
 const repoColorFilterUntagged = "__untagged__"
 
 var repoColorTags = []repoColorTag{
-	{id: "red", label: "玫瑰粉", color: ui.Hex("#E56B8A")},
-	{id: "orange", label: "橙色", color: ui.Hex("#FF9500")},
-	{id: "yellow", label: "黄色", color: ui.Hex("#FFCC00")},
-	{id: "green", label: "绿色", color: ui.Hex("#34C759")},
-	{id: "blue", label: "蓝色", color: ui.Hex("#007AFF")},
-	{id: "purple", label: "紫色", color: ui.Hex("#AF52DE")},
-	{id: "gray", label: "灰色", color: ui.Hex("#8E8E93")},
+	{id: "red", label: "玫瑰粉", color: s.Hex("#E56B8A")},
+	{id: "orange", label: "橙色", color: s.Hex("#FF9500")},
+	{id: "yellow", label: "黄色", color: s.Hex("#FFCC00")},
+	{id: "green", label: "绿色", color: s.Hex("#34C759")},
+	{id: "blue", label: "蓝色", color: s.Hex("#007AFF")},
+	{id: "purple", label: "紫色", color: s.Hex("#AF52DE")},
+	{id: "gray", label: "灰色", color: s.Hex("#8E8E93")},
 }
 
 func repoColorTagByID(id string) (repoColorTag, bool) {
@@ -1168,6 +1256,11 @@ func (a *app) repoColor(path string) (repoColorTag, bool) {
 }
 
 func (a *app) setRepoColor(path, colorID string) {
+	defer func() {
+		if a.repoColorsRev != nil {
+			a.repoColorsRev.Set(a.repoColorsRev.Peek() + 1)
+		}
+	}()
 	if colorID == "" || !validRepoColor(colorID) {
 		if len(a.repoColors) == 0 {
 			return

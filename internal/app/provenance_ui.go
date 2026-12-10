@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -129,11 +130,11 @@ func (a *app) ringAction(t *repoTab, action string) {
 }
 
 // woodColor 是年轮标记的木色：亮色模式深一点，暗色模式浅一点，两种背景上都读得出来。
-func woodColor(t *ui.Theme) ui.Color {
+func woodColor(t *ui.Theme) style.Color {
 	if t.Dark {
-		return ui.Hex("#cba47c")
+		return style.Hex("#cba47c")
 	}
-	return ui.Hex("#986b46")
+	return style.Hex("#986b46")
 }
 
 func ringStatusShort(status string) (short, full string) {
@@ -146,7 +147,7 @@ func ringStatusShort(status string) (short, full string) {
 	return status, ""
 }
 
-func ringStatusColor(status string, th *ui.Theme) ui.Color {
+func ringStatusColor(status string, th *ui.Theme) style.Color {
 	switch {
 	case strings.HasPrefix(status, "已开启"):
 		return th.Success
@@ -157,7 +158,8 @@ func ringStatusColor(status string, th *ui.Theme) ui.Color {
 	}
 }
 
-func (a *app) ringStatusControl(c *ui.Context, t *repoTab, key string) {
+func (a *app) ringStatusControl(t *repoTab, key string) {
+	c := ui.Current()
 	th := c.Theme()
 	wood := woodColor(th)
 	short, full := ringStatusShort(t.ring.status)
@@ -165,7 +167,7 @@ func (a *app) ringStatusControl(c *ui.Context, t *repoTab, key string) {
 	enabled := strings.HasPrefix(t.ring.status, "已开启")
 	hasStamp := t.ring.stamp.p.Agent != "" && t.ring.stamp.expires > time.Now().Unix()
 	if !enabled && t.ring.status != "版本过旧" && !strings.HasPrefix(t.ring.status, "需手动集成") {
-		dot = th.TextMuted.Alpha(0.5)
+		dot = style.Palette.TextMuted.Alpha(0.5)
 	}
 	tip := tr("管理本仓库终端提交的年轮记录")
 	if full != "" {
@@ -176,97 +178,107 @@ func (a *app) ringStatusControl(c *ui.Context, t *repoTab, key string) {
 		mins := max(1, int(time.Until(time.Unix(s.expires, 0)).Minutes()))
 		tip += "\n" + fmt.Sprintf(tr("生效印章：%s · 剩余 %d 分钟"), s.p.Description(), mins)
 	}
-	row := ui.ButtonBase(c.Key(key)).
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	row := ui.ButtonBase().Key(key).
 		Tooltip(tip).
-		FillWidth().MinWidth(0).Shrink(0).Padding(7, 10).Gap(8).
-		Radius(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorMotion())
+		Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Padding(7, 10), style.Gap(8), style.Radius(10), style.Align(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
 	warmGlow := enabled || hasStamp
-	borderCol := th.Border
+	borderCol := style.Palette.Border
 	if warmGlow {
 		borderCol = wood.Alpha(0.35)
-		row.LinearGradient(ui.LinearGradient{From: wood.Alpha(0.10), To: ui.Transparent, Angle: 110, Oklab: true})
+		// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
+		row.Style(ui.GradientFill(ui.LinearGradient{From: wood.Alpha(0.10), To: style.Transparent, Angle: 110, Oklab: true}))
 	}
-	switch {
-	case row.Pressed():
-		row.Background(th.SurfacePressed).Border(1, borderCol)
-	case row.Hovered():
-		if warmGlow {
-			borderCol = wood.Alpha(0.55)
-		}
-		row.Background(th.SurfaceHover).Border(1, borderCol)
-	default:
-		if th.Dark {
-			row.Background(ui.RGBA(255, 255, 255, 0.045)).Border(1, borderCol).
-				InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.06))
-		} else {
-			row.Background(ui.RGBA(255, 255, 255, 0.86)).Border(1, borderCol).
-				Shadow(0, 1, 2, 0, ui.RGBA(15, 23, 42, 0.05))
-		}
+	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	hoverBorder := borderCol
+	if warmGlow {
+		hoverBorder = wood.Alpha(0.55)
 	}
+	row.Style(style.BorderWidth(1), style.BorderColor(borderCol),
+		style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderColor(hoverBorder)),
+		style.Pressed(style.Background(style.Palette.SurfacePressed)))
+	if !warmGlow {
+		row.Style(style.Background(style.LightDark(style.RGBA(255, 255, 255, 0.85), style.RGBA(255, 255, 255, 0.045))))
+	}
+
 	row.Children(func() {
-		ui.Icon(c, iconTreeRings).Size(16, 16).TextColor(wood).Shrink(0)
-		ui.Text(c, tr("年轮")).FontSize(12.5).FontWeight(600).TextColor(th.Text).SingleLine().Shrink(0)
-		dotBox := ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
+		// TODO(mygo 1.0): .TextColor(wood) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Icon(iconTreeRings).Style(style.Width(16), style.Height(16), style.TextColor(wood), style.NoShrink(true))
+		ui.Text(tr("年轮")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
+		// TODO(mygo 1.0): .Background(dot) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		dotBox := ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.NoShrink(true))
 		if warmGlow {
-			dotBox.Shadow(0, 0, 4, 1, dot.Alpha(0.35))
+			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+			dotBox.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 4, Spread: 1, Color: dot.Alpha(0.35)}))
 		}
-		ui.Text(c, trMessage(short)).FontSize(11.5).TextColor(th.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		ui.Icon(c, iconRingSettings).Size(13, 13).TextColor(th.TextMuted).Shrink(0)
+		ui.Text(trMessage(short)).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+		ui.Icon(iconRingSettings).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 	})
-	if row.Clicked() {
+	// TODO(mygo 1.0): this handler changes t.ring.open, t.ring.err, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	row.OnClick(func() {
 		t.ring.open = true
 		t.ring.err = ""
 		a.refreshRing(t)
 		a.refreshRingRules(t)
-	}
-}
-func provenanceInputs(c *ui.Context, key string, p *provenance, disabled bool) bool {
-	changed := false
-	ui.Row(c).Gap(6).FillWidth().Children(func() {
-		if ui.TextInput(c.Key(key+"-agent"), &p.Agent).Placeholder(tr("Agent（严格模式人工填 human）")).Label("AI Agent").Grow(1).MinWidth(0).Disabled(disabled).Changed() {
-			changed = true
-		}
-		if ui.TextInput(c.Key(key+"-model"), &p.Model).Placeholder(tr("AI 提交必填，人工留空")).Label(tr("AI 模型（AI 提交必填）")).Grow(1).MinWidth(0).Disabled(disabled).Changed() {
-			changed = true
-		}
 	})
-	return changed
 }
-func (a *app) commitRingControl(c *ui.Context, t *repoTab) {
+func provenanceInputs(key string, p *provenance, disabled bool, edited func()) {
+	mark := func() {
+		if edited != nil {
+			edited()
+		}
+	}
+	ui.Row().Style(style.Gap(6), style.Width(style.Fill)).Children(func() {
+		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep p.Agent in a *ui.Signal and pass it
+		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		ui.TextInput(draftSignal(&p.Agent)).Placeholder(tr("Agent（严格模式人工填 human）")).Key(key+"-agent").Label("AI Agent").Style(style.Grow(1), style.MinWidth(0)).Disabled(disabled).OnChange(mark)
+		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep p.Model in a *ui.Signal and pass it
+		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		ui.TextInput(draftSignal(&p.Model)).Placeholder(tr("AI 提交必填，人工留空")).Key(key+"-model").Label(tr("AI 模型（AI 提交必填）")).Style(style.Grow(1), style.MinWidth(0)).Disabled(disabled).OnChange(mark)
+	})
+}
+func (a *app) commitRingControl(t *repoTab) {
 	label := tr("◎ 记录 AI 协同…")
 	if t.commitProv.Agent != "" {
 		label = t.commitProv.Description()
 	}
-	if ui.Button(c.Key("commit-ring-toggle"), label).Disabled(t.commitBusy).Clicked() {
+	// TODO(mygo 1.0): this handler changes t.commitRingOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	ui.Button(label).Key("commit-ring-toggle").Disabled(t.commitBusy).OnClick(func() {
 		t.commitRingOpen = !t.commitRingOpen
-	}
+	})
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if t.commitRingOpen {
-		if provenanceInputs(c, "commit-ring", &t.commitProv, t.commitBusy) {
+		provenanceInputs("commit-ring", &t.commitProv, t.commitBusy, func() {
 			t.commitProvEdited = true
-		}
+		})
 		hasStamp := t.ring.stamp.p.Agent != "" && t.ring.stamp.expires > time.Now().Unix()
-		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
 			for i, p := range a.recentProvenance {
 				p := p
-				if ui.Button(c.Key(fmt.Sprintf("recent-prov-%d", i)), p.Description()).Disabled(t.commitBusy).Clicked() {
+				ui.Button(p.Description()).Key(fmt.Sprintf("recent-prov-%d", i)).Disabled(t.commitBusy).OnClick(func() {
 					t.commitProv = p
 					t.commitProvEdited = true
-				}
+				})
 			}
 			if hasStamp {
 				s := t.ring.stamp
-				if ui.Button(c.Key("apply-stamp"), tr("应用建议印章：")+s.p.Description()).Disabled(t.commitBusy).Clicked() {
+				// TODO(mygo 1.0): this handler changes t.commitProv.Attribution, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				ui.Button(tr("应用建议印章：") + s.p.Description()).Key("apply-stamp").Disabled(t.commitBusy).OnClick(func() {
 					t.commitProv = s.p
 					t.commitProv.Attribution = ""
 					t.commitProvEdited = true
-				}
+				})
 			}
-			if ui.Button(c.Key("commit-ring-clear"), tr("清空年轮")).Disabled(t.commitBusy).Clicked() {
+			// TODO(mygo 1.0): this handler changes t.commitProv, t.commitProvEdited, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			ui.Button(tr("清空年轮")).Key("commit-ring-clear").Disabled(t.commitBusy).OnClick(func() {
 				t.commitProv = provenance{}
 				t.commitProvEdited = true
-			}
+			})
 		})
-		a.ringStatusControl(c, t, "commit-ring-settings")
+		a.ringStatusControl(t, "commit-ring-settings")
 	}
 }
 func (a *app) rememberProvenance(p provenance) {
@@ -287,27 +299,14 @@ func (a *app) rememberProvenance(p provenance) {
 	a.recentProvenance = next
 }
 
-func ringCopyButton(c *ui.Context, key, label, tooltip, content string) {
-	b := ui.Button(c.Key(key), "").Shrink(0)
-	if b.Clicked() {
-		c.Services().WriteClipboard(content)
-		b.Jump("copied", 1)
-	}
-	copied := b.AnimateTo("copied", 0, ui.Animation{Duration: 2 * time.Second}) > 0
-	display := label
-	if copied {
-		display = tr("已复制")
-	}
-	b.Label(display)
+func ringCopyButton(key, label, tooltip, content string) {
+	b := copyTextButton(key, label, content)
 	if tooltip != "" {
 		b.Tooltip(tooltip)
 	}
-	b.Children(func() {
-		ui.Text(c, display).SingleLine()
-	})
 }
 
-func renderRuleDiff(c *ui.Context, diff string, th *ui.Theme) {
+func renderRuleDiff(diff string, th *ui.Theme) {
 	lines := strings.Split(strings.TrimSuffix(diff, "\n"), "\n")
 	spans := make([]ui.Span, 0, len(lines)*2)
 	for i, line := range lines {
@@ -323,9 +322,9 @@ func renderRuleDiff(c *ui.Context, diff string, th *ui.Theme) {
 		case strings.HasPrefix(line, "-"):
 			color = th.Danger
 		}
-		spans = append(spans, ui.Span{Text: line, Color: color})
+		spans = append(spans, ui.Span{Text: line, Style: style.TextColor(color)})
 	}
-	ui.RichText(c, spans...).Font(currentMonoFont()).FontSize(11).LineHeight(1.45)
+	ui.Spans(spans).Style(style.Font(currentMonoFont()), style.FontSize(11), style.LineHeight(1.45))
 }
 
 func findRuleStatus(statuses []ruleFileStatus, target string) ruleFileStatus {
@@ -337,7 +336,8 @@ func findRuleStatus(statuses []ruleFileStatus, target string) ruleFileStatus {
 	return ruleFileStatus{Target: target}
 }
 
-func (a *app) ringModal(c *ui.Context) {
+func (a *app) ringModal() {
+	c := ui.Current()
 	t := a.activeTab()
 	if t == nil || !t.ring.open {
 		return
@@ -351,79 +351,84 @@ func (a *app) ringModal(c *ui.Context) {
 	hasStamp := t.ring.stamp.p.Agent != "" && t.ring.stamp.expires > time.Now().Unix()
 	container := isDockerRepoPath(t.path)
 
-	appModal(c.Key("ring-settings-modal"), &t.ring.open, tr("本仓库年轮记录"), 560, t.ring.busy, func() {
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("ring-settings-modal", &t.ring.open, tr("本仓库年轮记录"), 560, t.ring.busy, func() {
 		if reason := provenanceReadStatus(); reason != "" {
-			settingsNotice(c, "ring-read-status", reason, th.Warning)
+			settingsNotice("ring-read-status", reason, style.Palette.Warning)
 		}
 		if container {
-			settingsNotice(c, "ring-docker-readonly", tr("容器仓库只读取年轮状态，暂不支持开启 Hook、设置印章或写入规则文件。"), th.TextMuted)
+			settingsNotice("ring-docker-readonly", tr("容器仓库只读取年轮状态，暂不支持开启 Hook、设置印章或写入规则文件。"), style.Palette.TextMuted)
 		}
 		if t.ring.err != "" {
-			settingsNotice(c, "ring-error", trMessage(t.ring.err), th.Danger)
+			settingsNotice("ring-error", trMessage(t.ring.err), style.Palette.Danger)
 		}
 
 		// Card 1: Terminal commit Hook & active stamp
-		ui.Column(c.Key("ring-hook-card")).FillWidth().Radius(10).Clip().Background(th.Surface).Border(1, th.Border).Children(func() {
-			ui.Row(c.Key("ring-hook-row")).FillWidth().Padding(12, 14).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-						ui.Text(c, tr("终端提交 Hook")).FontSize(13.5).FontWeight(600).TextColor(th.Text)
-						chipSoft(c, "ring-hook-badge", trMessage(shortStatus), statusColor, false)
+		ui.Column().Key("ring-hook-card").Style(style.Width(style.Fill), style.Radius(10), style.Overflow(style.Clip), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+			ui.Row().Key("ring-hook-row").Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(12), style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(6)).Children(func() {
+					ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+						ui.Text(tr("终端提交 Hook")).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(style.Palette.Text))
+						chipSoft("ring-hook-badge", trMessage(shortStatus), statusColor, false)
 					})
+					// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					switch {
 					case isManual:
-						ui.Text(c, tr("已设置 core.hooksPath，请在现有 prepare-commit-msg 中调用年轮脚本。")).FontSize(12).LineHeight(1.4).TextColor(th.TextMuted)
+						ui.Text(tr("已设置 core.hooksPath，请在现有 prepare-commit-msg 中调用年轮脚本。")).Style(style.FontSize(12), style.LineHeight(1.4), style.TextColor(style.Palette.TextMuted))
 					case isOutdated:
-						ui.Text(c, tr("Hook 版本过旧，建议更新到最新脚本。")).FontSize(12).LineHeight(1.4).TextColor(th.TextMuted)
+						ui.Text(tr("Hook 版本过旧，建议更新到最新脚本。")).Style(style.FontSize(12), style.LineHeight(1.4), style.TextColor(style.Palette.TextMuted))
 					case !isEnabled && !a.ringSkipNotice:
-						ui.Text(c, tr("开启后会写入 .git/hooks/prepare-commit-msg，Agent 与模型信息会随提交公开。")).FontSize(12).LineHeight(1.4).TextColor(th.TextMuted)
-						ui.Checkbox(c.Key("ring-skip-notice"), &a.ringSkipNotice, tr("以后开启其他仓库时不再提示"))
+						ui.Text(tr("开启后会写入 .git/hooks/prepare-commit-msg，Agent 与模型信息会随提交公开。")).Style(style.FontSize(12), style.LineHeight(1.4), style.TextColor(style.Palette.TextMuted))
+						// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep a.ringSkipNotice in a *ui.Signal and pass it
+						ui.Checkbox(draftSignal(&a.ringSkipNotice), tr("以后开启其他仓库时不再提示")).Key("ring-skip-notice")
 					}
 				})
 				if container {
 					return
 				}
-				ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row().Style(style.NoShrink(true), style.Gap(8), style.Align(style.Center)).Children(func() {
+					// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					switch {
 					case isManual:
-						ringCopyButton(c, "ring-copy-script", tr("复制脚本"), tr("将年轮脚本保存到现有 Hook 可调用的位置，再在 prepare-commit-msg 中执行该脚本并传入原参数；脚本仅依赖 Git 和 POSIX sh。"), ringHookScript())
+						ringCopyButton("ring-copy-script", tr("复制脚本"), tr("将年轮脚本保存到现有 Hook 可调用的位置，再在 prepare-commit-msg 中执行该脚本并传入原参数；脚本仅依赖 Git 和 POSIX sh。"), ringHookScript())
 					case isEnabled:
-						if ui.Button(c.Key("ring-uninstall"), tr("停用")).Disabled(t.ring.busy).Tooltip(tr("移除年轮 Hook 并还原原 Hook")).Clicked() {
+						ui.Button(tr("停用")).Key("ring-uninstall").Disabled(t.ring.busy).Tooltip(tr("移除年轮 Hook 并还原原 Hook")).OnClick(func() {
 							a.ringAction(t, "uninstall")
-						}
+						})
 					case isOutdated:
-						if ui.Button(c.Key("ring-uninstall"), tr("停用")).Disabled(t.ring.busy).Tooltip(tr("移除年轮 Hook 并还原原 Hook")).Clicked() {
+						ui.Button(tr("停用")).Key("ring-uninstall").Disabled(t.ring.busy).Tooltip(tr("移除年轮 Hook 并还原原 Hook")).OnClick(func() {
 							a.ringAction(t, "uninstall")
-						}
-						if ui.PrimaryButton(c.Key("ring-install"), tr("更新 Hook")).Disabled(t.ring.busy).Clicked() {
+						})
+						ui.PrimaryButton(tr("更新 Hook")).Key("ring-install").Disabled(t.ring.busy).OnClick(func() {
 							a.ringAction(t, "install")
-						}
+						})
 					default:
-						if ui.PrimaryButton(c.Key("ring-install"), tr("开启 Hook")).Disabled(t.ring.busy).Clicked() {
+						ui.PrimaryButton(tr("开启 Hook")).Key("ring-install").Disabled(t.ring.busy).OnClick(func() {
 							a.ringAction(t, "install")
-						}
+						})
 					}
 				})
 			})
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if hasStamp {
-				settingsCardDivider(c)
+				settingsCardDivider()
 				mins := max(1, int(time.Until(time.Unix(t.ring.stamp.expires, 0)).Minutes()))
 				ttlText := fmt.Sprintf(tr("剩余 %d 分钟"), mins)
 				if t.ring.stamp.once {
 					ttlText += tr(" · 单次有效")
 				}
-				ui.Row(c.Key("ring-stamp-row")).FillWidth().Padding(10, 14).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-							ui.Text(c, tr("生效印章")).FontSize(12.5).FontWeight(500).TextColor(th.Text)
-							chipSoft(c, "ring-stamp-desc", t.ring.stamp.p.Description(), woodColor(th), false)
+				ui.Row().Key("ring-stamp-row").Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(12), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+						ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+							ui.Text(tr("生效印章")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text))
+							chipSoft("ring-stamp-desc", t.ring.stamp.p.Description(), woodColor(th), false)
 						})
-						ui.Text(c, ttlText).FontSize(11.5).TextColor(th.TextMuted)
+						ui.Text(ttlText).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted))
 					})
 					if !container {
-						if ui.Button(c.Key("ring-clear-stamp"), tr("清除印章")).Disabled(t.ring.busy).Shrink(0).Clicked() {
+						ui.Button(tr("清除印章")).Key("ring-clear-stamp").Disabled(t.ring.busy).Style(style.NoShrink(true)).OnClick(func() {
 							a.ringAction(t, "clear")
-						}
+						})
 					}
 				})
 			}
@@ -433,78 +438,83 @@ func (a *app) ringModal(c *ui.Context) {
 		if container {
 			return
 		}
-		ui.Column(c.Key("ring-rules-card")).FillWidth().Radius(10).Clip().Background(th.Surface).Border(1, th.Border).Children(func() {
-			ui.Row(c.Key("ring-rules-header")).FillWidth().Padding(10, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("项目规则")).FontSize(13.5).FontWeight(600).TextColor(th.Text).Grow(1).MinWidth(0)
-				ringCopyButton(c, "ring-copy-rules", tr("复制规则片段"), tr("复制到剪贴板，可粘贴到全局或其他规则文件"), provenanceRuleSnippet())
+		ui.Column().Key("ring-rules-card").Style(style.Width(style.Fill), style.Radius(10), style.Overflow(style.Clip), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+			ui.Row().Key("ring-rules-header").Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(tr("项目规则")).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
+				ringCopyButton("ring-copy-rules", tr("复制规则片段"), tr("复制到剪贴板，可粘贴到全局或其他规则文件"), provenanceRuleSnippet())
 			})
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, target := range provenanceRuleTargets {
 				st := findRuleStatus(t.ring.ruleStatuses, target)
-				settingsCardDivider(c)
-				row := ui.Row(c.Key("rule-row-"+target)).FillWidth().Padding(9, 14).Gap(8).AlignItems(ui.Center)
+				settingsCardDivider()
+				row := ui.Row().Key("rule-row-"+target).Style(style.Width(style.Fill), style.Padding(9, 14), style.Gap(8), style.Align(style.Center))
 				if t.ring.preview != nil && t.ring.preview.Target == target {
-					row.Background(th.Accent.Alpha(0.06))
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+					row.Style(style.Background(style.Palette.Accent.Alpha(0.06)))
 				}
 				row.Children(func() {
-					ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, target).Font(currentMonoFont()).FontSize(12).FontWeight(500).TextColor(th.Text).SingleLine().MinWidth(0).Tooltip(target)
+					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Text(target).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.MinWidth(0)).Tooltip(target)
 						switch {
 						case st.HasRule && !st.Outdated:
-							chipSoft(c, "rule-status-"+target, tr("已写入"), th.Success, false)
+							chipSoft("rule-status-"+target, tr("已写入"), style.Palette.Success, false)
 						case st.HasRule && st.Outdated:
-							chipSoft(c, "rule-status-"+target, tr("可更新"), th.Warning, false)
+							chipSoft("rule-status-"+target, tr("可更新"), style.Palette.Warning, false)
 						case st.Exists:
-							chipSoft(c, "rule-status-"+target, tr("已有文件"), th.TextMuted, false)
+							chipSoft("rule-status-"+target, tr("已有文件"), style.Palette.TextMuted, false)
 						}
 					})
-					ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(style.NoShrink(true), style.Gap(6), style.Align(style.Center)).Children(func() {
 						switch {
 						case !st.HasRule:
-							if ui.Button(c.Key("rule-add-"+target), tr("写入…")).Disabled(t.ring.busy).Clicked() {
+							ui.Button(tr("写入…")).Key("rule-add-" + target).Disabled(t.ring.busy).OnClick(func() {
 								a.previewRingRulesFor(t, target, false)
-							}
+							})
 						case st.Outdated:
-							if ui.Button(c.Key("rule-update-"+target), tr("更新…")).Disabled(t.ring.busy).Clicked() {
+							ui.Button(tr("更新…")).Key("rule-update-" + target).Disabled(t.ring.busy).OnClick(func() {
 								a.previewRingRulesFor(t, target, false)
-							}
-							if ui.Button(c.Key("rule-remove-"+target), tr("移除…")).Disabled(t.ring.busy).Clicked() {
+							})
+							ui.Button(tr("移除…")).Key("rule-remove-" + target).Disabled(t.ring.busy).OnClick(func() {
 								a.previewRingRulesFor(t, target, true)
-							}
+							})
 						default:
-							if ui.Button(c.Key("rule-remove-"+target), tr("移除…")).Disabled(t.ring.busy).Clicked() {
+							ui.Button(tr("移除…")).Key("rule-remove-" + target).Disabled(t.ring.busy).OnClick(func() {
 								a.previewRingRulesFor(t, target, true)
-							}
+							})
 						}
 					})
 				})
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if preview := t.ring.preview; preview != nil {
-				settingsCardDivider(c)
+				settingsCardDivider()
 				previewTitle := fmt.Sprintf(tr("预览写入：%s"), preview.Target)
 				confirmLabel := tr("确认写入")
 				if preview.Remove {
 					previewTitle = fmt.Sprintf(tr("预览移除：%s"), preview.Target)
 					confirmLabel = tr("确认移除")
 				}
-				ui.Column(c.Key("ring-rule-preview")).FillWidth().Padding(12, 14).Gap(8).Background(th.Background).Children(func() {
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, previewTitle).FontSize(12).FontWeight(600).TextColor(th.Text).SingleLine().Grow(1).MinWidth(0)
-						if ui.Button(c.Key("rule-preview-cancel"), tr("取消")).Disabled(t.ring.busy).Shrink(0).Clicked() {
+				ui.Column().Key("ring-rule-preview").Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(8), style.Background(style.Palette.Background)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Text(previewTitle).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+						// TODO(mygo 1.0): this handler changes t.ring.preview, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+						ui.Button(tr("取消")).Key("rule-preview-cancel").Disabled(t.ring.busy).Style(style.NoShrink(true)).OnClick(func() {
 							t.ring.preview = nil
-						}
+						})
 						var saveBtn ui.Element
 						if preview.Remove {
-							saveBtn = dangerButton(c, "rule-save", confirmLabel)
+							saveBtn = dangerButton("rule-save", confirmLabel)
 						} else {
-							saveBtn = ui.PrimaryButton(c.Key("rule-save"), confirmLabel)
+							saveBtn = ui.PrimaryButton(confirmLabel).Key("rule-save")
 						}
-						if saveBtn.Disabled(t.ring.busy).Shrink(0).Clicked() {
+						// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+						saveBtn.Disabled(t.ring.busy).Style(style.NoShrink(true)).OnClick(func() {
 							a.saveRingRules(t)
-						}
+						})
 					})
-					ui.Scroll(c.Key("rule-diff-scroll")).Height(160).FillWidth().Radius(8).Border(1, th.Border).Background(th.Surface).Children(func() {
-						ui.Column(c).Padding(8, 10).Children(func() {
-							renderRuleDiff(c, preview.Diff, th)
+					ui.ScrollView().Key("rule-diff-scroll").Style(style.Height(160), style.Width(style.Fill), style.Radius(8), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Background(style.Palette.Surface)).Children(func() {
+						ui.Column().Style(style.Padding(8, 10)).Children(func() {
+							renderRuleDiff(preview.Diff, th)
 						})
 					})
 				})
@@ -512,14 +522,15 @@ func (a *app) ringModal(c *ui.Context) {
 		})
 	}, func() {
 		if t.ring.busy || t.ring.rulesBusy {
-			busyRow(c, "ring-busy", tr("正在处理…"), "")
+			busyRow("ring-busy", tr("正在处理…"), "")
 		}
-		ui.Box(c).Grow(1)
-		if ui.Button(c.Key("ring-close"), tr("关闭")).Disabled(t.ring.busy).Clicked() {
+		ui.Box().Style(style.Grow(1))
+		// TODO(mygo 1.0): this handler changes t.ring.open, t.ring.err, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("关闭")).Key("ring-close").Disabled(t.ring.busy).OnClick(func() {
 			t.ring.open = false
 			t.ring.preview = nil
 			t.ring.err = ""
-		}
+		})
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -150,14 +151,14 @@ func (a *app) locateFileCommit(t *repoTab) {
 	a.locateCommitInGraph(t, t.inspecting)
 }
 
-func (a *app) fileHistoryToolbar(c *ui.Context, t *repoTab) {
-	ui.Row(c).Padding(4, 12, 8, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		pathBreadcrumb(c, "file-history-path", t.query.filePath)
-		if ui.Button(c.Key("file-history-locate"), tr("在图谱中定位")).Disabled(t.inspecting == zeroHash).Clicked() {
+func (a *app) fileHistoryToolbar(t *repoTab) {
+	ui.Row().Style(s.Padding(4, 12, 8, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		pathBreadcrumb("file-history-path", t.query.filePath)
+		ui.Button(tr("在图谱中定位")).Key("file-history-locate").Disabled(t.inspecting == zeroHash).OnClick(func() {
 			a.locateFileCommit(t)
-		}
-		if paneIconButton(c, "file-history-back", tr("返回"), iconBack).Clicked() {
+		})
+		paneIconButton("file-history-back", tr("返回"), iconBack).OnClick(func() {
 			a.leaveFileHistory(t)
-		}
+		})
 	})
 }

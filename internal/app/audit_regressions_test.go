@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -229,10 +230,10 @@ func TestImageCacheCountsSharedImagesAndRestoresSnapshot(t *testing.T) {
 func TestTreeEmptyStateClearsActualFilter(t *testing.T) {
 	repo := newTab(1, "/unused")
 	repo.compareFiles = []fileChange{{path: "a.go"}}
-	repo.fileFilter = "absent"
+	repo.setFileFilter("absent")
 	a := &app{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.fileTreeList(c, repo) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { a.fileTreeList(repo) })
 	}, 500, 400)
 	defer retireTester(tt)
 	tt.Frame()
@@ -293,7 +294,7 @@ func TestFullFilePreviewShowsReadFailures(t *testing.T) {
 			a.openFullFileTab(repo, test.path, test.rev, "version")
 			nextDialogUpdate(t, updates)()
 			tab := repo.fileTabs[0]
-			tt := ui.NewTester(func(c *ui.Context) { a.fullFileTabPane(c, repo, tab) }, 800, 600)
+			tt := ui.NewTester(func() { a.fullFileTabPane(repo, tab) }, 800, 600)
 			defer retireTester(tt)
 			tt.Frame()
 			tt.Frame()
@@ -395,8 +396,10 @@ func TestRightInspectorDoubleClickOpensFileTabAndFocusesList(t *testing.T) {
 				t.Fatal("missing file row in right inspector")
 			}
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			tt.ClickAt(cx, cy)
-			tt.ClickAt(cx, cy)
+			point := ui.Point{X: cx, Y: cy}
+			tt.ClickAt(point)
+			tt.PressButton(point, 0, 2)
+			tt.ReleaseButton(point, 0)
 			tt.Frame()
 			if len(tab.fileTabs) != 1 && tab.pendingFileTabKey == "" {
 				t.Fatalf("double-click from right inspector did not open/queue file tab: tabs=%d pending=%q", len(tab.fileTabs), tab.pendingFileTabKey)
@@ -544,9 +547,11 @@ func TestDoubleClickAThenClickBDoesNotOpenBTab(t *testing.T) {
 			if !ok {
 				t.Fatal("missing a.go in right inspector")
 			}
-			// Double-click A (A's diff load starts async, open tab request is queued).
-			tt.ClickAt(rA.X+rA.W/2, rA.Y+rA.H/2)
-			tt.ClickAt(rA.X+rA.W/2, rA.Y+rA.H/2)
+			// Double-click A (A's diff load starts async, open tab request is queued):
+			// the first press records the row, the second is the double click.
+			tt.ClickAt(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2})
+			tt.PressButton(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2}, 0, 2)
+			tt.ReleaseButton(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2}, 0)
 			tt.Frame()
 			if !tab.diffLoading || tab.pendingFileTabKey != tab.compareFiles[0].rowKey() {
 				t.Fatalf("expected pending file tab for a.go while loading, got loading=%v pending=%q", tab.diffLoading, tab.pendingFileTabKey)
@@ -573,8 +578,9 @@ func TestDoubleClickAThenClickBDoesNotOpenBTab(t *testing.T) {
 			if !ok {
 				t.Fatal("missing a.go after returning to right inspector")
 			}
-			tt.ClickAt(rA.X+rA.W/2, rA.Y+rA.H/2)
-			tt.ClickAt(rA.X+rA.W/2, rA.Y+rA.H/2)
+			tt.ClickAt(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2})
+			tt.PressButton(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2}, 0, 2)
+			tt.ReleaseButton(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2}, 0)
 			tt.Frame()
 			waitUpdates(t, updates, func() bool { return !tab.diffLoading })
 			tt.Frame()
@@ -602,7 +608,7 @@ func TestRightInspectorDoubleClickEdgeCases(t *testing.T) {
 			t.Fatal("missing a.go")
 		}
 		// Click 1 in right inspector enters diff review.
-		tt.ClickAt(r.X+20, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H/2})
 		tt.Frame()
 		if !tab.diffOpen {
 			t.Fatal("expected diff review to open")
@@ -635,13 +641,14 @@ func TestRightInspectorDoubleClickEdgeCases(t *testing.T) {
 			t.Fatal("missing a.go")
 		}
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		tt.ClickAt(cx, cy)
+		tt.ClickAt(ui.Point{X: cx, Y: cy})
 		tt.Frame()
 		tab.diffLoading = false
 		tab.diffNote = "已加载"
 		// Platform recognizes a slow double-click 700ms later (Clicks=2).
+		tt.Advance(700 * time.Millisecond)
 		a.handleRightInspectorDoubleClick(ui.InputEvent{
-			Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: cx, Y: cy, Time: time.Now().Add(700 * time.Millisecond),
+			Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: cx, Y: cy,
 		})
 		if len(tab.fileTabs) != 1 || tab.fileTabs[0].file.path != "a.go" {
 			t.Fatalf("slow platform double-click (700ms) was dropped: tabs=%d pending=%q", len(tab.fileTabs), tab.pendingFileTabKey)
@@ -721,7 +728,7 @@ func TestStepInspectFileSkipsCollapsedDirs(t *testing.T) {
 	if !tab.fileOutline.Open.Has("sub/") {
 		t.Fatal("expected sub/ to start expanded")
 	}
-	tab.fileOutline.Open.Remove("sub/")
+	tab.fileOutline.Open.Delete("sub/")
 	tt.Frame()
 
 	if !a.stepInspectFile(tab, 1) {
@@ -730,7 +737,7 @@ func TestStepInspectFileSkipsCollapsedDirs(t *testing.T) {
 	if tab.fileSel != 2 {
 		t.Fatalf("expected fileSel=2 (z.go) skipping collapsed sub/, got %d (%s)", tab.fileSel, tab.compareFiles[tab.fileSel].path)
 	}
-	row := tree.rowOf(tab.compareFiles[tab.fileSel].treeKey(tab.groupedFileSides()), &tab.fileOutline.Open)
+	row := tree.rowOf(tab.compareFiles[tab.fileSel].treeKey(tab.groupedFileSides()), tab.fileOutline.Open)
 	if row < 0 {
 		t.Fatalf("expected selected file to be visible in tree, got row=%d", row)
 	}

@@ -276,8 +276,8 @@ func TestBranchBadgeDoesNotCheckoutOnDoubleClick(t *testing.T) {
 	}
 	oldGen := a.write.gen
 	// Double click the branch badge
-	tt.ClickAt(rect.X+2, rect.Y+2)
-	tt.ClickAt(rect.X+2, rect.Y+2)
+	tt.ClickAt(ui.Point{X: rect.X + 2, Y: rect.Y + 2})
+	tt.ClickAt(ui.Point{X: rect.X + 2, Y: rect.Y + 2})
 	tt.Frame()
 
 	if a.write.busy || a.write.gen != oldGen {

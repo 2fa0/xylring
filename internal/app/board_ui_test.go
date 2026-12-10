@@ -54,6 +54,7 @@ func TestBoardUIWorkflowAndDrawer(t *testing.T) {
 	}
 	a.board.newTitle = "完善看板交互"
 	a.board.newDesc = "支持备注与多提交绑定"
+	tt.Frame()
 	if err := tt.Click("创建"); err != nil {
 		t.Fatalf("click create: %v", err)
 	}
@@ -256,7 +257,7 @@ func TestBoardUnifiedChromeDrawerAndPreviews(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing status radio segment: %q", tt.Texts())
 			}
-			tt.ClickAt(segItem.Bounds.X+segItem.Bounds.W/2, segItem.Bounds.Y+segItem.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: segItem.Bounds.X + segItem.Bounds.W/2, Y: segItem.Bounds.Y + segItem.Bounds.H/2})
 			tt.Frame()
 			bf, err := loadBoardFile()
 			if err != nil {
@@ -549,7 +550,8 @@ func TestBoardBackgroundDraftWritesKeepSubmissionOrder(t *testing.T) {
 	}
 	updates := make(chan func(), 4)
 	a := &app{win: &mygo.Window{}, dispatch: func(fn func()) { updates <- fn }}
-	a.applyBoardFile(bf, nil)
+	// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	a.applyBoardFile(bf)
 	a.selectBoardTask(task.ID)
 
 	a.board.titleDraft = "first draft"
@@ -575,7 +577,8 @@ func TestBoardExternalSyncKeepsUnsavedDrafts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyBoardFile(bf, nil)
+	// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	a.applyBoardFile(bf)
 	a.selectBoardTask(created.ID)
 
 	a.board.titleDraft = "正在输入的标题"
@@ -586,7 +589,8 @@ func TestBoardExternalSyncKeepsUnsavedDrafts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyBoardFile(external, nil)
+	// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	a.applyBoardFile(external)
 
 	if a.board.titleDraft != "正在输入的标题" || a.board.descDraft != "正在输入的描述" {
 		t.Fatalf("external sync dropped unsaved drafts: title=%q desc=%q", a.board.titleDraft, a.board.descDraft)
@@ -615,7 +619,8 @@ func TestBoardNoteDraftIsKeptPerTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyBoardFile(bf, nil)
+	// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	a.applyBoardFile(bf)
 
 	a.selectBoardTask(first.ID)
 	a.board.noteDraft = "第一个任务的备注草稿"
@@ -648,7 +653,8 @@ func TestBoardEmptyTitleDraftReverts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyBoardFile(bf, nil)
+	// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	a.applyBoardFile(bf)
 	a.selectBoardTask(created.ID)
 
 	a.board.titleDraft = "   "
@@ -887,14 +893,17 @@ func TestBoardNoteEditDeleteAndReorder(t *testing.T) {
 	stepY := secondNote.Y - firstNote.Y
 	fromX, fromY := firstNote.X+firstNote.W/2, firstNote.Y+firstNote.H/2
 	toX, toY := firstNote.X+firstNote.W/2, secondNote.Y+stepY+firstNote.H+2
-	tt.Press(fromX, fromY)
+	tt.Press(ui.Point{X: fromX, Y: fromY}, 0)
 	for k := 1; k <= 4; k++ {
 		f := float32(k) / 4
-		tt.Move(fromX+(toX-fromX)*f, fromY+(toY-fromY)*f)
+		tt.MoveTo(ui.Point{X: fromX + (toX-fromX)*f, Y: fromY + (toY-fromY)*f})
 	}
 	saveLobePreview(t, tt, "board-notes-dragging")
-	tt.Release(toX, toY)
+	tt.Release(ui.Point{X: toX, Y: toY})
 	tt.Frame()
+	// The note cards tween to their new places: let them settle before
+	// reading their boxes for the next drag.
+	tt.Advance(300 * time.Millisecond)
 
 	bf, err := loadBoardFile()
 	if err != nil {
@@ -916,13 +925,14 @@ func TestBoardNoteEditDeleteAndReorder(t *testing.T) {
 	stepY = midNote.Y - topNote.Y
 	fromX, fromY = topNote.X+topNote.W/2, midNote.Y+stepY+topNote.H/2
 	toX, toY = topNote.X+topNote.W/2, topNote.Y-2
-	tt.Press(fromX, fromY)
+	tt.Press(ui.Point{X: fromX, Y: fromY}, 0)
 	for k := 1; k <= 4; k++ {
 		f := float32(k) / 4
-		tt.Move(fromX+(toX-fromX)*f, fromY+(toY-fromY)*f)
+		tt.MoveTo(ui.Point{X: fromX + (toX-fromX)*f, Y: fromY + (toY-fromY)*f})
 	}
-	tt.Release(toX, toY)
+	tt.Release(ui.Point{X: toX, Y: toY})
 	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
 
 	bf, err = loadBoardFile()
 	if err != nil {
@@ -948,6 +958,7 @@ func TestBoardNoteEditDeleteAndReorder(t *testing.T) {
 		t.Fatalf("click save note: %v", err)
 	}
 	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
 	if a.board.editingNoteID != "" {
 		t.Fatalf("expected editingNoteID cleared after save, got %q", a.board.editingNoteID)
 	}
@@ -1225,9 +1236,9 @@ func TestEnglishBoardBackupAndStorageModals(t *testing.T) {
 		},
 		dispatch: func(func()) {},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.settingsModal(c)
-		a.boardModals(c)
+	tt := ui.NewTester(func() {
+		a.settingsModal()
+		a.boardModals()
 	}, 1100, 820)
 	defer retireTester(tt)
 	tt.SetLocale("en")
@@ -1346,7 +1357,7 @@ func TestBoardUIPriorityAndDueDatePickers(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing drawer priority button: %q", tt.Texts())
 	}
-	tt.ClickAt(prioBtn.Bounds.X+prioBtn.Bounds.W/2, prioBtn.Bounds.Y+prioBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: prioBtn.Bounds.X + prioBtn.Bounds.W/2, Y: prioBtn.Bounds.Y + prioBtn.Bounds.H/2})
 	tt.Frame()
 	if !a.board.drawerPriorityOpen {
 		t.Fatalf("drawer priority popover did not open")
@@ -1365,7 +1376,7 @@ func TestBoardUIPriorityAndDueDatePickers(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing updated drawer priority button: %q", tt.Texts())
 	}
-	tt.ClickAt(prioBtn.Bounds.X+prioBtn.Bounds.W/2, prioBtn.Bounds.Y+prioBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: prioBtn.Bounds.X + prioBtn.Bounds.W/2, Y: prioBtn.Bounds.Y + prioBtn.Bounds.H/2})
 	tt.Frame()
 	if err := tt.Click("清除"); err != nil {
 		t.Fatalf("clear drawer priority: %v", err)
@@ -1381,7 +1392,7 @@ func TestBoardUIPriorityAndDueDatePickers(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing drawer due date button: %q", tt.Texts())
 	}
-	tt.ClickAt(dueBtn.Bounds.X+dueBtn.Bounds.W/2, dueBtn.Bounds.Y+dueBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: dueBtn.Bounds.X + dueBtn.Bounds.W/2, Y: dueBtn.Bounds.Y + dueBtn.Bounds.H/2})
 	tt.Frame()
 	if err := tt.Click("明天"); err != nil {
 		t.Fatalf("choose tomorrow: %v", err)
@@ -1459,7 +1470,7 @@ func TestBoardUIDueDateCalendarInteractions(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing today day cell %q in calendar: %q", todayLabel, tt.Texts())
 	}
-	tt.ClickAt(todayCell.Bounds.X+todayCell.Bounds.W/2, todayCell.Bounds.Y+todayCell.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: todayCell.Bounds.X + todayCell.Bounds.W/2, Y: todayCell.Bounds.Y + todayCell.Bounds.H/2})
 	tt.Frame()
 
 	if a.board.drawerDueOpen {
@@ -1484,7 +1495,7 @@ func TestBoardUIDueDateCalendarInteractions(t *testing.T) {
 	}
 
 	// 4. Open calendar, step to next month, switch via year/month picker, and select the 15th
-	tt.ClickAt(dueBtn.Bounds.X+dueBtn.Bounds.W/2, dueBtn.Bounds.Y+dueBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: dueBtn.Bounds.X + dueBtn.Bounds.W/2, Y: dueBtn.Bounds.Y + dueBtn.Bounds.H/2})
 	tt.Frame()
 	if !a.board.drawerDueOpen {
 		t.Fatal("expected calendar popover to reopen")
@@ -1516,7 +1527,7 @@ func TestBoardUIDueDateCalendarInteractions(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing due button after month pick: %q", tt.Texts())
 	}
-	tt.ClickAt(dueBtn.Bounds.X+dueBtn.Bounds.W/2, dueBtn.Bounds.Y+dueBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: dueBtn.Bounds.X + dueBtn.Bounds.W/2, Y: dueBtn.Bounds.Y + dueBtn.Bounds.H/2})
 	tt.Frame()
 	if err := tt.Click(fmt.Sprintf("%d年", nextMonth.Year())); err != nil {
 		t.Fatalf("open year grid: %v", err)
@@ -1593,7 +1604,7 @@ func TestBoardDetailDrawerClearsTitleBar(t *testing.T) {
 			t.Fatalf("drawer close button overlaps titlebar (bar=%+v): bounds=%+v minY=%v", bar, closeBtn.Bounds, minY)
 		}
 
-		tt.ClickAt(closeBtn.Bounds.X+closeBtn.Bounds.W/2, closeBtn.Bounds.Y+closeBtn.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: closeBtn.Bounds.X + closeBtn.Bounds.W/2, Y: closeBtn.Bounds.Y + closeBtn.Bounds.H/2})
 		tt.Frame()
 		if a.board.selectedID != "" {
 			t.Fatalf("expected clicking close button to close drawer, selectedID=%q", a.board.selectedID)
@@ -1609,7 +1620,8 @@ func TestLeaveBoardReleasesFilteredColumns(t *testing.T) {
 		{ID: "T-1", Title: "待办任务", Status: boardTodo},
 		{ID: "T-2", Title: "已完成任务", Status: boardDone},
 	}}
-	a.applyBoardFile(bf, nil)
+	// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	a.applyBoardFile(bf)
 
 	cols, total := a.boardFilteredByStatus()
 	if total != len(bf.Tasks) || len(cols) != len(boardStatuses) {
@@ -1641,7 +1653,7 @@ func TestBoardInlineQuickCapture(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing inline quick capture input: %q", tt.Texts())
 	}
-	tt.ClickAt(quickInput.Bounds.X+quickInput.Bounds.W/2, quickInput.Bounds.Y+quickInput.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: quickInput.Bounds.X + quickInput.Bounds.W/2, Y: quickInput.Bounds.Y + quickInput.Bounds.H/2})
 	a.board.quickTitle = "极简速记新任务"
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)

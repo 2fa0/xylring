@@ -264,24 +264,13 @@ func TestWorktreeListShowsTwoSections(t *testing.T) {
 	tt.Frame()
 
 	texts := tt.Texts()
-	stagedAt, unstagedAt := -1, -1
-	for i, text := range texts {
-		switch text {
-		case fileSideTitle(sideStaged):
-			if stagedAt < 0 {
-				stagedAt = i
-			}
-		case fileSideTitle(sideUnstaged):
-			if unstagedAt < 0 {
-				unstagedAt = i
-			}
-		}
-	}
-	if stagedAt < 0 || unstagedAt < 0 {
+	stagedRect, okStaged := tt.Find(fileSideTitle(sideStaged))
+	unstagedRect, okUnstaged := tt.Find(fileSideTitle(sideUnstaged))
+	if !okStaged || !okUnstaged {
 		t.Fatalf("两组标题都应出现：%q", texts)
 	}
-	if stagedAt > unstagedAt {
-		t.Fatalf("已暂存应在未暂存之前：%q", texts)
+	if stagedRect.Y > unstagedRect.Y {
+		t.Fatalf("已暂存应在未暂存之前：staged=%+v unstaged=%+v", stagedRect, unstagedRect)
 	}
 	both := 0
 	for _, text := range tt.Texts() {
@@ -308,7 +297,7 @@ func TestWorktreeListArrowKeysSkipSectionHeaders(t *testing.T) {
 	}
 	tab.fileSel = 0
 	a := &app{dispatch: func(func()) {}}
-	tt := ui.NewTester(func(c *ui.Context) { a.fileFlatList(c, tab) }, 600, 500)
+	tt := ui.NewTester(func() { a.fileFlatList(tab) }, 600, 500)
 	tt.Frame()
 	if err := tt.Click("staged.txt"); err != nil {
 		t.Fatal(err)
@@ -552,7 +541,7 @@ func TestWorktreeTreeSkipsSectionsForOneSide(t *testing.T) {
 	if tab.fileOutlineSel < 0 {
 		t.Fatal("the selected file was not found in the ungrouped tree")
 	}
-	if row := tree.rowOf(files[1].treeKey(tab.groupedFileSides()), &tab.fileOutline.Open); row != tab.fileOutlineSel {
+	if row := tree.rowOf(files[1].treeKey(tab.groupedFileSides()), tab.fileOutline.Open); row != tab.fileOutlineSel {
 		t.Fatalf("row %d, selection %d", row, tab.fileOutlineSel)
 	}
 }
@@ -585,7 +574,8 @@ func TestFileListRowsKeepSectionsWhenFilterHidesOneSide(t *testing.T) {
 		t.Fatalf("筛选后分组不该消失: %+v", rows)
 	}
 	tab := newTab(1, "/tmp/work/filtered")
-	tab.worktree, tab.compareFiles, tab.fileFilter = true, files, "staged"
+	tab.worktree, tab.compareFiles = true, files
+	tab.setFileFilter("staged")
 	if side := tab.soloFileSide(); side != sideNone {
 		t.Fatalf("两层都有改动时不该走单侧工具栏: %v", side)
 	}
@@ -696,14 +686,14 @@ func TestCachedFileRowsAndCountsFollowFilterAndStaging(t *testing.T) {
 	if tab.fileRowIndex(index) <= index || tab.stagedFileCount() != 2 {
 		t.Fatal("missing initial section or staged count")
 	}
-	tab.fileFilter = "NO MATCH"
+	tab.setFileFilter("NO MATCH")
 	if tab.fileRowIndex(index) != -1 {
 		t.Fatal("filtered file still has a row")
 	}
 	if n, _ := tab.reviewedCount(); n != 1 {
 		t.Fatal("filter changed the review count")
 	}
-	tab.fileFilter = ""
+	tab.setFileFilter("")
 	tab.worktreeFiles = []fileChange{{path: file.path, status: "M", workStatus: 'M'}}
 	tab.setCompareFiles(expandWorktreeRows(tab.worktreeFiles))
 	if tab.fileRowIndex(0) != 0 || tab.stagedFileCount() != 0 {

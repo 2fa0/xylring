@@ -720,16 +720,16 @@ type refInfo struct {
 }
 
 type repoMeta struct {
-	ringStatus  string
-	stamp       ringStamp
-	operation   string
-	branch      string
-	head        [20]byte
-	refs        map[[20]byte][]refInfo
-	ahead       int
-	behind      int
-	incoming    [][20]byte
-	outgoing    [][20]byte
+	ringStatus       string
+	stamp            ringStamp
+	operation        string
+	branch           string
+	head             [20]byte
+	refs             map[[20]byte][]refInfo
+	ahead            int
+	behind           int
+	incoming         [][20]byte
+	outgoing         [][20]byte
 	upstream         string
 	hasUpstream      bool
 	worktrees        []repoWorktree // nil 表示「不知道」，分页重建或查询失败的 meta 用它保留已有列表。

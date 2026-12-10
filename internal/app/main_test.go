@@ -75,14 +75,14 @@ func TestRecentRepoPathTipOnlyWhenCut(t *testing.T) {
 		if !ok {
 			t.Fatalf("没有 %q 这一行：%q", path, tt.Texts())
 		}
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Advance(time.Second)
 	}
 	hover(short)
 	if got := shown(short); got != 1 {
 		t.Fatalf("路径看得全时也弹了 tooltip：%d 处 %q", got, short)
 	}
-	tt.Move(8, 8)
+	tt.MoveTo(ui.Point{X: 8, Y: 8})
 	tt.Advance(time.Second)
 	hover(long)
 	if got := shown(long); got != 2 {
@@ -299,9 +299,9 @@ func TestRepoSidebarResizes(t *testing.T) {
 		t.Fatal("没有仓库侧栏")
 	}
 	x, y := a.repoSplit, label.Y+200
-	tt.Press(x, y)
-	tt.Move(x+80, y)
-	tt.Release(x+80, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 80, Y: y})
+	tt.Release(ui.Point{X: x + 80, Y: y})
 	if a.repoSplit <= defaultSidebarWidth {
 		t.Fatalf("拖拽后宽度没变：%v", a.repoSplit)
 	}

@@ -4,11 +4,12 @@ import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // relativeLuminance 是 WCAG 的相对亮度，用来算两色的对比度。
-func relativeLuminance(c ui.Color) float64 {
+func relativeLuminance(c style.Color) float64 {
 	channel := func(v uint8) float64 {
 		s := float64(v) / 255
 		if s <= 0.04045 {
@@ -19,7 +20,7 @@ func relativeLuminance(c ui.Color) float64 {
 	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
 }
 
-func contrastRatio(a, b ui.Color) float64 {
+func contrastRatio(a, b style.Color) float64 {
 	la, lb := relativeLuminance(a), relativeLuminance(b)
 	if la < lb {
 		la, lb = lb, la

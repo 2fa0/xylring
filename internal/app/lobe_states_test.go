@@ -5,13 +5,14 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestBusyRowShowsLabelAndHint(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		busyRow(c, "busy", "正在读取改动…", "稍候")
-		busyBlock(c, "block", "正在读取提交图谱…", "")
+	tt := ui.NewTester(func() {
+		busyRow("busy", "正在读取改动…", "稍候")
+		busyBlock("block", "正在读取提交图谱…", "")
 	}, 320, 120)
 	defer retireTester(tt)
 	tt.Frame()
@@ -26,15 +27,16 @@ func TestBusyRowShowsLabelAndHint(t *testing.T) {
 
 func TestEmptyHintAction(t *testing.T) {
 	cleared := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		emptyHint(c, "empty", emptyHintProps{
+	tt := ui.NewTester(func() {
+		emptyHint("empty", emptyHintProps{
 			Icon:        iconSearch,
 			Title:       "没有匹配的提交",
 			Description: "换个关键词",
 			Action: func() {
-				if ui.Button(c.Key("clear"), "退出筛选").Clicked() {
+				// TODO(mygo 1.0): this handler changes cleared, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				ui.Button("退出筛选").Key("clear").OnClick(func() {
 					cleared++
-				}
+				})
 			},
 		})
 	}, 320, 200)
@@ -53,8 +55,8 @@ func TestEmptyHintAction(t *testing.T) {
 }
 
 func TestEmptyHintWithoutAction(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		emptyHint(c, "empty", emptyHintProps{Title: "无图片内容"})
+	tt := ui.NewTester(func() {
+		emptyHint("empty", emptyHintProps{Title: "无图片内容"})
 	}, 240, 160)
 	defer retireTester(tt)
 	tt.Frame()
@@ -68,18 +70,18 @@ func TestEmptyHintWithoutAction(t *testing.T) {
 
 func TestChipRendersLabelAndKeepsMenu(t *testing.T) {
 	chose := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		t := c.Theme()
-		head := chip(c, "head", "HEAD", chipStyle{Text: ui.RGBA(255, 255, 255, 1), Background: t.Accent, Bold: true})
+	tt := ui.NewTester(func() {
+		head := chip("head", "HEAD", chipStyle{Text: s.RGBA(255, 255, 255, 1), Background: s.Palette.Accent, Bold: true})
 		head.Tooltip("当前检出位置")
-		branch := chipSoft(c, "branch", "main", t.Accent, true)
+		branch := chipSoft("branch", "main", s.Palette.Accent, true)
 		branch.ContextMenu(func(m *ui.Menu) {
-			if m.Item("检出").Chosen() {
+			// TODO(mygo 1.0): this handler changes chose, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			m.Item("检出").OnClick(func() {
 				chose = "checkout"
-			}
+			})
 		})
-		chip(c, "remote", "origin/main", chipStyle{Text: t.TextMuted, Background: t.Surface, Border: t.Border})
-		chip(c, "tag", "标签 v1.0.0", chipStyle{Text: t.Warning, Background: t.Warning.Alpha(0.14), Border: t.Warning.Alpha(0.45)})
+		chip("remote", "origin/main", chipStyle{Text: s.Palette.TextMuted, Background: s.Palette.Surface, Border: s.Palette.Border})
+		chip("tag", "标签 v1.0.0", chipStyle{Text: s.Palette.Warning, Background: s.Palette.Warning.Alpha(0.14), Border: s.Palette.Warning.Alpha(0.45)})
 	}, 420, 120)
 	defer retireTester(tt)
 	tt.Frame()
@@ -105,8 +107,8 @@ func TestChipRendersLabelAndKeepsMenu(t *testing.T) {
 
 func TestNoMatchingFilesClearsFilter(t *testing.T) {
 	filter := "xyz"
-	tt := ui.NewTester(func(c *ui.Context) {
-		noMatchingFiles(c, &filter)
+	tt := ui.NewTester(func() {
+		noMatchingFiles(func() { filter = "" })
 	}, 360, 220)
 	defer retireTester(tt)
 	tt.Frame()
@@ -170,8 +172,8 @@ func TestCommitListEmptyCopy(t *testing.T) {
 
 func TestCopyTextButtonConfirmsInPlace(t *testing.T) {
 	content := "commit message"
-	tt := ui.NewTester(func(c *ui.Context) {
-		copyTextButton(c, "copy-info", "复制完整信息", content)
+	tt := ui.NewTester(func() {
+		copyTextButton("copy-info", "复制完整信息", content)
 	}, 240, 80)
 	defer retireTester(tt)
 	tt.Frame()
@@ -211,13 +213,13 @@ func TestPathBreadcrumbShowsDirAndFile(t *testing.T) {
 	full := "/work/xylring/cmd/xylring-main/compare.go"
 	for _, width := range []int{420, 160} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Row(c).Padding(8).Children(func() {
-					pathBreadcrumb(c, "path", full)
+			tt := ui.NewTester(func() {
+				ui.Row().Style(s.Padding(8)).Children(func() {
+					pathBreadcrumb("path", full)
 					// The header keeps its own action beside the path.
-					ui.Button(c.Key("copy"), "复制路径")
+					ui.Button("复制路径").Key("copy")
 				})
-			}, width, 60)
+			}, float32(width), 60)
 			defer retireTester(tt)
 			tt.Frame()
 			if !tt.HasText("…/xylring-main/compare.go") {

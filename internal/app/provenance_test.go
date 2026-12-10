@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"image/png"
 	"os"
@@ -281,7 +282,9 @@ func TestRingUIControls(t *testing.T) {
 	tab.ring.status = "未开启"
 	tab.commitRingOpen = true
 	a := &app{tabs: []*repoTab{tab}}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { a.commitRingControl(c, tab) }) }, 500, 350)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { a.commitRingControl(tab) })
+	}, 500, 350)
 	tt.Frame()
 	if _, ok := tt.Find("AI Agent"); !ok {
 		t.Fatal("Agent input absent")
@@ -481,8 +484,16 @@ func TestInspectRuleFilesAndRingModalFlow(t *testing.T) {
 	tab.ring.open = true
 	tab.ring.ruleStatuses = statuses
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(fn func()) { updates <- fn }}
-	tt := ui.NewTester(func(c *ui.Context) { a.ringModal(c) }, 800, 720)
-	defer retireTester(tt)
+	view := func() { a.ringModal() }
+	tt := ui.NewTester(view, 800, 720)
+	defer func() { retireTester(tt) }()
+	// The modal shows the hook as it is made: mount it again after each
+	// background step.
+	remount := func() {
+		tt.Close()
+		tt = ui.NewTester(view, 800, 720)
+		tt.Frame()
+	}
 	tt.Frame()
 
 	// 1-click enable without extra confirmation checkbox.
@@ -490,7 +501,7 @@ func TestInspectRuleFilesAndRingModalFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUpdates(t, updates, func() bool { return !tab.ring.busy && strings.HasPrefix(tab.ring.status, "已开启") })
-	tt.Frame()
+	remount()
 	if tt.HasText("开启后会写入 .git/hooks/prepare-commit-msg，Agent 与模型信息会随提交公开。") {
 		t.Fatal("enable notice should disappear once hook is enabled")
 	}
@@ -500,7 +511,7 @@ func TestInspectRuleFilesAndRingModalFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUpdates(t, updates, func() bool { return !tab.ring.busy && tab.ring.preview != nil })
-	tt.Frame()
+	remount()
 	if !tt.HasText("预览写入：AGENTS.md") {
 		t.Fatalf("missing preview title: %v", tt.Texts())
 	}
@@ -511,7 +522,7 @@ func TestInspectRuleFilesAndRingModalFlow(t *testing.T) {
 	waitUpdates(t, updates, func() bool {
 		return !tab.ring.busy && !tab.ring.rulesBusy && tab.ring.preview == nil && findRuleStatus(tab.ring.ruleStatuses, "AGENTS.md").HasRule
 	})
-	tt.Frame()
+	remount()
 	if !tt.HasText("已写入") {
 		t.Fatalf("missing configured chip after save: %v", tt.Texts())
 	}
@@ -549,9 +560,9 @@ func TestCommitTableSeparatesProvenanceColumn(t *testing.T) {
 	a := &app{tabs: []*repoTab{tab}, refsInline: true}
 
 	var cols []ui.TableColumn
-	tt := ui.NewTester(func(c *ui.Context) {
-		cols = a.commitColumns(c, tab)
-		ui.Column(c).Fill().Children(func() { a.commitPane(c, tab, false) })
+	tt := ui.NewTester(func() {
+		cols = a.commitColumns(tab)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { a.commitPane(tab, false) })
 	}, 1200, 400)
 	tt.Frame()
 	if slices.ContainsFunc(cols, func(col ui.TableColumn) bool { return col.ID == "provenance" }) {
@@ -559,6 +570,13 @@ func TestCommitTableSeparatesProvenanceColumn(t *testing.T) {
 	}
 
 	tab.commits[0].prov = tab.provenance.Intern(provenance{Agent: "Codex", Model: "gpt-5-codex"})
+	// The columns are part of the view: mount it again with the commit's
+	// provenance in place.
+	tt.Close()
+	tt = ui.NewTester(func() {
+		cols = a.commitColumns(tab)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { a.commitPane(tab, false) })
+	}, 1200, 400)
 	tt.Frame()
 	if !slices.ContainsFunc(cols, func(col ui.TableColumn) bool { return col.ID == "provenance" }) {
 		t.Fatalf("expected provenance column when repo has provenance: %+v", cols)
@@ -567,9 +585,9 @@ func TestCommitTableSeparatesProvenanceColumn(t *testing.T) {
 		t.Fatalf("expected provenance header and badge, got: %q", tt.Texts())
 	}
 
-	narrow := ui.NewTester(func(c *ui.Context) {
-		cols = a.commitColumns(c, tab)
-		ui.Column(c).Fill().Children(func() { a.commitPane(c, tab, false) })
+	narrow := ui.NewTester(func() {
+		cols = a.commitColumns(tab)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { a.commitPane(tab, false) })
 	}, 640, 400)
 	narrow.Frame()
 	if slices.ContainsFunc(cols, func(col ui.TableColumn) bool { return col.ID == "provenance" }) {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -425,23 +426,32 @@ func TestFileLineStats(t *testing.T) {
 	if !ok {
 		t.Fatal("missing a.md")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	if tt.HasText("+381") || tt.HasText("-545") {
 		t.Fatalf("树状悬停后行数还露在菜单外：%q", tt.Texts())
 	}
 }
 
 func TestTakeScrollMove(t *testing.T) {
-	var s ui.ScrollState
+	// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
+	scroll := ui.NewScrollState()
+	tt := ui.NewTester(func() {
+		ui.ScrollView().TrackScroll(scroll).Style(s.Width(200), s.Height(100)).Children(func() {
+			ui.Box().Style(s.Height(300), s.NoShrink(true))
+		})
+	}, 200, 100)
+	defer tt.Close()
+	tt.Frame()
 	var last float32
-	if takeScrollMove(&s, &last) {
+	if takeScrollMove(scroll, &last) {
 		t.Fatal("zero should not count as scrolling")
 	}
-	s.Y = 24
-	if !takeScrollMove(&s, &last) {
+	scroll.ScrollTo(0, 24)
+	tt.Frame()
+	if !takeScrollMove(scroll, &last) {
 		t.Fatal("Y change should count as scrolling")
 	}
-	if takeScrollMove(&s, &last) {
+	if takeScrollMove(scroll, &last) {
 		t.Fatal("unchanged Y should not count as scrolling")
 	}
 	if filePathTip("a.go", true) != "" {
@@ -478,17 +488,17 @@ func TestFilePathTooltipHidesWhileScrolling(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s missing file-00.go: %q", view, tt.Texts())
 		}
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Advance(time.Second)
 		if _, ok := tt.Find("pkg/file-00.go"); !ok {
 			t.Fatalf("%s 悬停后没有路径提示：%q", view, tt.Texts())
 		}
-		tt.Wheel(r.X+r.W/2, r.Y+r.H/2, 0, 80)
+		tt.Wheel(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 80, false, 0)
 		tt.Advance(50 * time.Millisecond)
 		if _, ok := tt.Find("pkg/file-00.go"); ok {
 			t.Fatalf("%s 滚动时路径提示还在：%q", view, tt.Texts())
 		}
-		tt.Move(8, 8)
+		tt.MoveTo(ui.Point{X: 8, Y: 8})
 		tt.Advance(time.Second)
 	}
 	check("列表")
@@ -653,7 +663,7 @@ func TestMergeCommitParentSwitch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing radio segment for %q", label2)
 	}
-	tt.ClickAt(seg2.Bounds.X+seg2.Bounds.W/2, seg2.Bounds.Y+seg2.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: seg2.Bounds.X + seg2.Bounds.W/2, Y: seg2.Bounds.Y + seg2.Bounds.H/2})
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	tt.Frame()
 
@@ -669,7 +679,7 @@ func TestMergeCommitParentSwitch(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing radio segment for %q", label1)
 	}
-	tt.ClickAt(seg1.Bounds.X+seg1.Bounds.W/2, seg1.Bounds.Y+seg1.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: seg1.Bounds.X + seg1.Bounds.W/2, Y: seg1.Bounds.Y + seg1.Bounds.H/2})
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	tt.Frame()
 
@@ -731,7 +741,7 @@ func TestMergeParentBarWrapsInNarrowInspector(t *testing.T) {
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 
 	const inspectorWidth = 240
-	tt := ui.NewTester(func(c *ui.Context) { a.mergeParentBar(c, tab) }, inspectorWidth, 160)
+	tt := ui.NewTester(func() { a.mergeParentBar(tab) }, float32(inspectorWidth), 160)
 	tt.Frame()
 	for i, label := range labels {
 		option, ok := tt.AccessByRole(ui.RoleRadio, label)
@@ -739,7 +749,7 @@ func TestMergeParentBarWrapsInNarrowInspector(t *testing.T) {
 		if !ok || bounds.W <= 0 || bounds.H <= 0 || bounds.X < 0 || bounds.X+bounds.W > inspectorWidth {
 			t.Fatalf("parent %q is outside the inspector: %+v", label, bounds)
 		}
-		tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+		tt.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 		waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 		if tab.inspectParent != i || tab.compareErr != "" {
 			t.Fatalf("clicked %q: selected parent %d, error %q", label, tab.inspectParent, tab.compareErr)

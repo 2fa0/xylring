@@ -100,12 +100,20 @@ func TestNoteInputBarSavesAndCancels(t *testing.T) {
 	tab.diff = demoDiff()
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
 	defer tab.cancel()
-	tt := ui.NewTester(func(c *ui.Context) { a.fileDiffPane(c, tab) }, 900, 500)
-	defer retireTester(tt)
+	view := func() { a.fileDiffPane(tab) }
+	tt := ui.NewTester(view, 900, 500)
+	defer func() { retireTester(tt) }()
 	tt.Frame()
 
+	// The input bar is made from the pending note: mount the pane again
+	// once the note is set, as opening it from the gutter does.
+	remount := func() {
+		tt.Close()
+		tt = ui.NewTester(view, 900, 500)
+		tt.Frame()
+	}
 	tab.noteEdit = &diffNote{Path: "a.go", Side: "new", Line: 4}
-	tt.Frame()
+	remount()
 	tt.Type("改个名字")
 	tt.Frame()
 	tt.Key(commandModifier(), ui.KeyEnter)
@@ -116,13 +124,15 @@ func TestNoteInputBarSavesAndCancels(t *testing.T) {
 	if tab.noteEdit != nil {
 		t.Fatal("保存后输入条该关掉")
 	}
+	// The note is drawn from the diff's annotations: make the pane again.
+	remount()
 	if !tt.HasText("改个名字") {
 		t.Fatalf("保存的笔记没有画在行下: %q", tt.Texts())
 	}
 
 	// Esc 取消，草稿不落库。
 	tab.noteEdit = &diffNote{Path: "a.go", Side: "new", Line: 2}
-	tt.Frame()
+	remount()
 	tt.Type("不要了")
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)

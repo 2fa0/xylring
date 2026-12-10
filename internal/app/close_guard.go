@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,9 +60,13 @@ func (a *app) closeGuardHookForOS(e *mygo.CloseEvent, goos string) {
 	e.PreventDefault()
 	a.quitGuard.open = true
 	a.quitGuard.idle = busy == ""
+	if a.win == nil {
+		a.updateWindowPage()
+	}
 	// OnClose 跑在原生关闭回调里，得自己把这一帧要回来，窗口才不会停在关了一半的样子。
 	if a.win != nil {
-		a.win.Invalidate()
+		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
+		a.win.Update(a.updateWindowPage)
 	}
 }
 
@@ -78,25 +83,27 @@ func closeGuardText(busy string, idle bool) string {
 	return tr("操作已完成。")
 }
 
-func (a *app) closeGuardModal(c *ui.Context) {
+func (a *app) closeGuardModal() {
 	d := &a.quitGuard
 	if !d.open {
 		return
 	}
-	appModal(c.Key("close-guard-modal"), &d.open, tr("退出 Xylring？"), 420, false, func() {
-		ui.Text(c, closeGuardText(a.quitBusy(), d.idle)).FontSize(13).TextColor(c.Theme().Text)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("close-guard-modal", &d.open, tr("退出 Xylring？"), 420, false, func() {
+		ui.Text(closeGuardText(a.quitBusy(), d.idle)).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
 	}, func() {
-		if ui.Button(c.Key("close-guard-stay"), tr("先不退出")).Clicked() {
+		// TODO(mygo 1.0): this handler changes d.open, d.idle, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("先不退出")).Key("close-guard-stay").OnClick(func() {
 			d.open = false
 			d.idle = false
-		}
-		if dangerButton(c, "close-guard-quit", tr("仍要退出")).Clicked() {
+		})
+		dangerButton("close-guard-quit", tr("仍要退出")).OnClick(func() {
 			d.open = false
 			d.idle = false
 			d.allow = true
 			if a.win != nil {
 				a.win.Close()
 			}
-		}
+		})
 	})
 }

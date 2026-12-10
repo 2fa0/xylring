@@ -7,18 +7,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func retireTester(tt *ui.Tester) {
-	for i := 0; i < 32; i++ {
-		tt.Frame()
-	}
-}
-
 func TestCopyIconConfirmationAndKeyboard(t *testing.T) {
 	content := "first error"
-	tt := ui.NewTester(func(c *ui.Context) {
-		CopyIconButton(c, "copy", "复制错误信息", content)
+	tt := ui.NewTester(func() {
+		copyIconButton("copy", "复制错误信息", func() string { return content })
 	}, 200, 80)
-	defer retireTester(tt)
+	defer tt.Close()
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
@@ -51,24 +45,24 @@ func TestCopyIconConfirmationAndKeyboard(t *testing.T) {
 }
 
 func TestActionIconDisabledAndKeyboard(t *testing.T) {
-	disabled, clicks := true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if ChromeIconButton(c, "action", "测试操作", IconDownload).Disabled(disabled).Clicked() {
+	disabled, clicks := ui.NewSignal(true), 0
+	tt := ui.NewTester(func() {
+		ChromeIconButton("action", "测试操作", IconDownload).Disabled(disabled).OnClick(func() {
 			clicks++
-		}
+		})
 	}, 200, 80)
-	defer retireTester(tt)
+	defer tt.Close()
 	tt.Frame()
 	info, ok := tt.AccessByRole(ui.RoleButton, "测试操作")
 	if !ok || !info.Disabled || info.Focusable {
 		t.Fatalf("disabled semantics lost: %+v", info)
 	}
-	tt.ClickAt(info.Bounds.X+13, info.Bounds.Y+13)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + 13, Y: info.Bounds.Y + 13})
 	tt.Frame()
 	if clicks != 0 {
 		t.Fatal("disabled button activated")
 	}
-	disabled = false
+	disabled.Set(false)
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)

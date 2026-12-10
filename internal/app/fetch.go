@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -117,6 +118,7 @@ func (a *app) quickFetch(tab *repoTab) {
 }
 
 func (a *app) openFetch(tab *repoTab) {
+	defer a.updateWindowPage()
 	if a.dockerActionBlocked(tab) {
 		return
 	}
@@ -165,27 +167,33 @@ func (a *app) openFetch(tab *repoTab) {
 	}()
 }
 
-func (a *app) fetchModal(c *ui.Context) {
+func (a *app) fetchModal() {
 	wasOpen := a.showFetch
 	d := &a.fetch
 	disabled := d.preparing || d.busy
-	appModal(c.Key("fetch-modal"), &a.showFetch, tr("获取远程"), 500, d.busy, func() {
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("fetch-modal", &a.showFetch, tr("获取远程"), 500, d.busy, func() {
+		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case d.preparing:
-			busyRow(c, "fetch-preparing", tr("正在读取远程…"), "")
+			busyRow("fetch-preparing", tr("正在读取远程…"), "")
 		case len(d.remotes) > 0:
-			ui.Text(c, tr("远程：")+strings.Join(d.remotes, "、")).FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(tr("远程：")+strings.Join(d.remotes, "、")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}
-		ui.Checkbox(c.Key("fetch-prune"), &d.prune, tr("清理远端已删除的分支")).Disabled(disabled)
-		ui.Checkbox(c.Key("fetch-prune-tags"), &d.pruneTags, tr("同时清理远端已删除的标签")).Disabled(disabled)
+		// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.prune in a *ui.Signal and pass it
+		ui.Checkbox(draftSignal(&d.prune), tr("清理远端已删除的分支")).Key("fetch-prune").Disabled(disabled)
+		// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.pruneTags in a *ui.Signal and pass it
+		ui.Checkbox(draftSignal(&d.pruneTags), tr("同时清理远端已删除的标签")).Key("fetch-prune-tags").Disabled(disabled)
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.err != "" {
-			ui.Text(c, trMessage(d.err)).TextColor(c.Theme().Danger)
+			ui.Text(trMessage(d.err)).Style(s.TextColor(s.Palette.Danger))
 		}
 		if d.busy {
-			busyRow(c, "fetch-busy", tr("正在获取远程更新…"), "")
+			busyRow("fetch-busy", tr("正在获取远程更新…"), "")
 		}
 	}, func() {
-		if ui.Button(c.Key("fetch-cancel"), tr("取消")).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.showFetch, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("fetch-cancel").OnClick(func() {
 			if d.busy {
 				if d.cancel != nil {
 					d.cancel()
@@ -193,10 +201,10 @@ func (a *app) fetchModal(c *ui.Context) {
 			} else {
 				a.showFetch = false
 			}
-		}
-		if ui.PrimaryButton(c.Key("fetch-apply"), tr("获取")).Disabled(disabled || len(d.remotes) == 0).Clicked() {
+		})
+		ui.PrimaryButton(tr("获取")).Key("fetch-apply").Disabled(disabled || len(d.remotes) == 0).OnClick(func() {
 			a.runFetch()
-		}
+		})
 	})
 	if wasOpen && !a.showFetch && a.fetch.busy {
 		a.showFetch = true

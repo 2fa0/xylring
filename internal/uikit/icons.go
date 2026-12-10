@@ -4,6 +4,7 @@ import (
 	_ "embed"
 
 	"github.com/2fa0/xylring/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 )
@@ -78,22 +79,22 @@ var (
 	IconStarFilled   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`))
 )
 
-func IconButton(c *ui.Context, key, name string, icon *ui.SVG) ui.Element {
-	return ui.Button(c.Key(key), "").Label(i18n.Tr(name)).Tooltip(i18n.Tr(name)).Children(func() {
-		ui.Icon(c, icon)
+func IconButton(key, name string, icon *ui.SVG) ui.Element {
+	return ui.Button("").Key(key).Label(i18n.Tr(name)).Tooltip(i18n.Tr(name)).Children(func() {
+		ui.Icon(icon)
 	})
 }
 
-func ChromeIconButton(c *ui.Context, key, name string, icon *ui.SVG) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Label(i18n.Tr(name)).Tooltip(i18n.Tr(name))
-	return StyleActionIcon(c, b, icon, 26, 16, c.Theme().Text, false)
+func ChromeIconButton(key, name string, icon *ui.SVG) ui.Element {
+	b := ui.ButtonBase().Key(key).Label(i18n.Tr(name)).Tooltip(i18n.Tr(name))
+	return StyleActionIcon(b, icon, 26, 16, s.Palette.Text, false)
 }
 
-func PaneIconButton(c *ui.Context, key, name string, icon *ui.SVG) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Label(i18n.Tr(name)).Tooltip(i18n.Tr(name))
-	return StyleActionIcon(c, b, icon, 24, 14, c.Theme().TextMuted, false)
+func PaneIconButton(key, name string, icon *ui.SVG) ui.Element {
+	b := ui.ButtonBase().Key(key).Label(i18n.Tr(name)).Tooltip(i18n.Tr(name))
+	return StyleActionIcon(b, icon, 24, 14, s.Palette.TextMuted, false)
 }
 
-func CloseIconButton(c *ui.Context, key, name string) ui.Element {
-	return PaneIconButton(c, key, name, IconClose)
+func CloseIconButton(key, name string) ui.Element {
+	return PaneIconButton(key, name, IconClose)
 }

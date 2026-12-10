@@ -69,7 +69,9 @@ func TestPrepareDiffStateSharesOptionsAndHunkKeys(t *testing.T) {
 func TestDiffHunkNavUsesTheCursorsLine(t *testing.T) {
 	a := &app{}
 	d := preparedDiff(a)
-	tt := ui.NewTester(func(c *ui.Context) { editor.DiffView(c.Key("diff"), d) }, 900, 500)
+	tt := ui.NewTester(func() {
+		editor.DiffView(d).Key("diff")
+	}, 900, 500)
 	defer retireTester(tt)
 	tt.Frame()
 	hunks := d.Hunks()
@@ -116,7 +118,7 @@ func TestDiffHunkNavKeyReachesTheDiff(t *testing.T) {
 	if newSide.Bounds.W == 0 {
 		t.Fatal("找不到 diff 文本")
 	}
-	tt.ClickAt(newSide.Bounds.X+newSide.Bounds.W/2, newSide.Bounds.Y+8)
+	tt.ClickAt(ui.Point{X: newSide.Bounds.X + newSide.Bounds.W/2, Y: newSide.Bounds.Y + 8})
 	tt.Frame()
 	if tab.diff.Cursor() == 0 {
 		t.Fatal("点进 diff 没有产生光标")

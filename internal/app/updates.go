@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
 )
 
 // 更新窗口的图标：插件默认找 resources/icon.png，本项目的应用图标叫 logo.png 且是
@@ -35,7 +34,7 @@ var (
 // 检查、下载、验签都在插件自己的 goroutine 里：这里只是登记。断网、超时、被墙
 // 都只会让那一次检查悄悄失败，界面不等网络，也不出应用横幅。
 func useUpdater() {
-	mygo.Use(native.New(updater.Options{Icon: updateIcon}))
+	mygo.Use(updater.New(updater.Options{Icon: updateIcon}))
 	updaterReady.Store(true)
 }
 

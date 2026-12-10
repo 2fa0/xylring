@@ -4,38 +4,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestMotionTokensStayQuiet(t *testing.T) {
-	if colorMotion().Duration != 120*time.Millisecond {
-		t.Fatal("hover color shifts should stay under 120ms")
+	if motionColor != 120*time.Millisecond || motionPane != 180*time.Millisecond {
+		t.Fatal("hover and pane transitions should retain their short durations")
 	}
-	if paneMotion().Duration != 180*time.Millisecond {
-		t.Fatal("layout motion should stay under 180ms")
-	}
-	fade := fadeEnter()
-	if fade.Enter == nil || fade.Enter.Opacity != 0 || fade.Exit != nil {
-		t.Fatal("page changes should fade in without an exit ghost")
-	}
-	if workspaceMainMotion().Match == nil || commitGraphMotion(1).Match == nil {
-		t.Fatal("pane layout changes need a match identity")
-	}
-	inspectRight := inspectFilesMotion(false)
-	if inspectRight.Enter == nil || inspectRight.Enter.X <= 0 || inspectRight.Animation == nil {
-		t.Fatal("inspectFilesMotion(false) should slide in with a spring")
-	}
-	inspectDiff := inspectFilesMotion(true)
-	if inspectDiff.Match != nil || inspectDiff.Position || inspectDiff.Enter == nil || inspectDiff.Enter.X != 0 || inspectDiff.Animation == nil {
-		t.Fatal("inspectFilesMotion(true) should fade in place without moving out of the target pane")
-	}
-	diff := diffPaneMotion()
-	if diff.Enter == nil || diff.Enter.X <= 0 || diff.Animation == nil {
-		t.Fatal("diffPaneMotion should slide in from the right with a spring")
-	}
-	hist := historyPaneMotion()
-	if hist.Enter == nil || hist.Enter.X >= 0 || hist.Enter.Opacity != 1 {
-		t.Fatal("historyPaneMotion should stay opaque while sliding back in")
+	for _, tc := range []struct {
+		name   string
+		motion style.Attr
+	}{
+		{"page fade", fadeEnter()},
+		{"file inspector", inspectFilesMotion(false)},
+		{"diff file list", inspectFilesMotion(true)},
+		{"diff pane", diffPaneMotion()},
+		{"history pane", historyPaneMotion()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var show *ui.Signal[bool]
+			tt := ui.NewTester(func() {
+				show = ui.NewSignal(false)
+				ui.Show(show.Get, func() { ui.Text("pane").Style(tc.motion) })
+			}, 320, 160)
+			defer tt.Close()
+			show.Set(true)
+			tt.Frame()
+			if !tt.FrameRequested() {
+				t.Fatal("pane did not animate in")
+			}
+			tt.Advance(time.Second)
+			if !tt.HasText("pane") || tt.FrameRequested() {
+				t.Fatal("pane did not settle")
+			}
+		})
 	}
 }
 
@@ -50,6 +53,7 @@ func TestHomeGraphSwitchKeepsLabels(t *testing.T) {
 		t.Fatalf("home faded away: %q", tt.Texts())
 	}
 	a.showHome = false
+	a.updateWindowPage()
 	tt.Frame()
 	if !tt.HasText("图谱") && !tt.HasText("仓库") {
 		t.Fatalf("graph page missing after fade-in: %q", tt.Texts())

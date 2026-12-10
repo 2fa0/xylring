@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -218,7 +219,7 @@ func operationHint(action string) string {
 	}
 	return ""
 }
-func (a *app) operationModal(c *ui.Context) {
+func (a *app) operationModal() {
 	d := &a.op
 	title := d.action
 	if d.hub != "" {
@@ -226,33 +227,41 @@ func (a *app) operationModal(c *ui.Context) {
 	}
 	hub := d.hub == "Stash" || d.hub == "远程" || d.action == "Stash" || d.action == "远程"
 	needConfirm := operationRequiresConfirm(d.action)
-	appModal(c.Key("repo-operation"), &a.showOperation, title, 660, d.busy, func() {
-		ui.Text(c, d.repo).FontSize(11).SingleLine().Tooltip(d.repo)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("repo-operation", &a.showOperation, title, 660, d.busy, func() {
+		ui.Text(d.repo).Style(style.FontSize(11), style.SingleLine(true)).Tooltip(d.repo)
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if hint := operationHint(title); hint != "" {
-			ui.Text(c, tr(hint)).FontSize(12)
+			ui.Text(tr(hint)).Style(style.FontSize(12))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.state != "" {
-			ui.Text(c, tr(operationDisplayName(d.state))+tr(" 进行中")).TextColor(c.Theme().Warning)
+			ui.Text(tr(operationDisplayName(d.state)) + tr(" 进行中")).Style(style.TextColor(style.Palette.Warning))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.target != "" {
-			ui.Text(c, d.target).Font(currentMonoFont()).FontSize(11).TextColor(c.Theme().TextMuted).SingleLine()
+			ui.Text(d.target).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.path != "" && d.action != "克隆仓库" && d.action != "初始化仓库" {
-			ui.Text(c, d.path).Font(currentMonoFont()).FontSize(11).TextColor(c.Theme().TextMuted).SingleLine().Tooltip(d.path)
+			ui.Text(d.path).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(d.path)
 		}
+		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case d.hub == "Stash" || d.action == "Stash":
-			a.stashHub(c, d)
+			a.stashHub(d)
 		case d.hub == "远程" || d.action == "远程":
-			a.remoteHub(c, d)
+			a.remoteHub(d)
 		case d.action == "审阅并暂存" || d.action == "审阅并取消暂存":
 			labels := []string{}
 			for _, h := range d.hunks {
 				labels = append(labels, h.label)
 			}
 			if len(labels) > 0 {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					if ui.Select(c.Key("op-hunk"), &d.hunkChoice, labels).Grow(1).Disabled(d.busy).Changed() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+					// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep d.hunkChoice in a *ui.Signal and pass it
+					// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+					ui.Select(draftSignal(&d.hunkChoice), labels).Key("op-hunk").Style(style.Grow(1)).Disabled(d.busy).OnChange(func() {
 						for i, h := range d.hunks {
 							if h.label == d.hunkChoice {
 								d.hunk = i
@@ -260,101 +269,128 @@ func (a *app) operationModal(c *ui.Context) {
 							}
 						}
 						d.output = d.hunks[d.hunk].patch
-					}
+					})
 					if len(labels) > 1 {
-						if ui.Button(c.Key("op-hunk-prev"), tr("上一块")).Disabled(d.busy || d.hunk <= 0).Clicked() {
+						// TODO(mygo 1.0): this handler changes d.hunk, d.hunkChoice, d.output, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+						ui.Button(tr("上一块")).Key("op-hunk-prev").Disabled(d.busy || d.hunk <= 0).OnClick(func() {
 							d.hunk--
 							d.hunkChoice = d.hunks[d.hunk].label
 							d.output = d.hunks[d.hunk].patch
-						}
-						if ui.Button(c.Key("op-hunk-next"), tr("下一块")).Disabled(d.busy || d.hunk >= len(d.hunks)-1).Clicked() {
+						})
+						ui.Button(tr("下一块")).Key("op-hunk-next").Disabled(d.busy || d.hunk >= len(d.hunks)-1).OnClick(func() {
 							d.hunk++
 							d.hunkChoice = d.hunks[d.hunk].label
 							d.output = d.hunks[d.hunk].patch
-						}
+						})
 					}
 				})
 			} else {
-				ui.Text(c, tr("没有可操作的文本改动块"))
+				ui.Text(tr("没有可操作的文本改动块"))
 			}
 		case d.action == "保存 Stash":
-			ui.TextInput(c.Key("op-value"), &d.value).Placeholder(tr("保存说明")).Disabled(d.busy)
-			ui.Checkbox(c.Key("op-untracked"), &d.includeUntracked, tr("包含未跟踪文件")).Disabled(d.busy)
+			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.value in a *ui.Signal and pass it
+			ui.TextInput(draftSignal(&d.value)).Placeholder(tr("保存说明")).Key("op-value").Disabled(d.busy)
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.includeUntracked in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.includeUntracked), tr("包含未跟踪文件")).Key("op-untracked").Disabled(d.busy)
 		case d.action == "应用 Stash" || d.action == "弹出 Stash" || d.action == "删除 Stash" || d.action == "查看 Stash":
 			labels := []string{}
 			for _, s := range d.stashes {
 				labels = append(labels, s.label)
 			}
 			if len(labels) == 0 {
-				ui.Text(c, tr("没有 Stash"))
+				ui.Text(tr("没有 Stash"))
 			} else {
-				if ui.Select(c.Key("op-stash"), &d.stashChoice, labels).Disabled(d.busy).Changed() {
+				// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep d.stashChoice in a *ui.Signal and pass it
+				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+				ui.Select(draftSignal(&d.stashChoice), labels).Key("op-stash").Disabled(d.busy).OnChange(func() {
 					for i, s := range d.stashes {
 						if s.label == d.stashChoice {
 							d.stash = i
 							break
 						}
 					}
-				}
+				})
 			}
 		case d.action == "新增远程" || d.action == "修改远程地址" || d.action == "删除远程" || d.action == "推送分支" || d.action == "推送标签":
 			if d.action != "新增远程" {
-				if ui.Select(c.Key("op-remote"), &d.remote, d.remotes).Disabled(d.busy).Changed() && d.action == "修改远程地址" {
+				// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep d.remote in a *ui.Signal and pass it
+				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+				ui.Select(draftSignal(&d.remote), d.remotes).Key("op-remote").Disabled(d.busy).OnChange(func() {
+					if !(d.action == "修改远程地址") {
+						return
+					}
 					d.value = d.remoteURLs[d.remote]
-				}
+				})
 				if address := d.remoteURLs[d.remote]; address != "" {
-					ui.Text(c, address).FontSize(11).SingleLine().Tooltip(address)
+					ui.Text(address).Style(style.FontSize(11), style.SingleLine(true)).Tooltip(address)
 				}
 			}
 			if d.action == "新增远程" || strings.HasPrefix(d.action, "推送") {
-				ui.TextInput(c.Key("op-name"), &d.name).Placeholder(tr("名称 / 目标分支或标签")).Disabled(d.busy)
+				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.name in a *ui.Signal and pass it
+				ui.TextInput(draftSignal(&d.name)).Placeholder(tr("名称 / 目标分支或标签")).Key("op-name").Disabled(d.busy)
 			}
 			if d.action == "新增远程" || d.action == "修改远程地址" {
-				ui.TextInput(c.Key("op-value"), &d.value).Placeholder(tr("远程地址")).Disabled(d.busy)
+				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.value in a *ui.Signal and pass it
+				ui.TextInput(draftSignal(&d.value)).Placeholder(tr("远程地址")).Key("op-value").Disabled(d.busy)
 			}
 		case d.action == "设置身份":
-			ui.TextInput(c.Key("op-name"), &d.name).Placeholder(tr("姓名")).Disabled(d.busy)
-			ui.TextInput(c.Key("op-value"), &d.value).Placeholder(tr("邮箱")).Disabled(d.busy)
-			ui.Checkbox(c.Key("op-global"), &d.global, tr("写入全局配置")).Disabled(d.busy)
+			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.name in a *ui.Signal and pass it
+			ui.TextInput(draftSignal(&d.name)).Placeholder(tr("姓名")).Key("op-name").Disabled(d.busy)
+			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.value in a *ui.Signal and pass it
+			ui.TextInput(draftSignal(&d.value)).Placeholder(tr("邮箱")).Key("op-value").Disabled(d.busy)
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.global in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.global), tr("写入全局配置")).Key("op-global").Disabled(d.busy)
 		case d.action == "行历史":
-			ui.TextInput(c.Key("op-value"), &d.value).Placeholder(tr("起始行,结束行，例如 10,20 或 10-20")).Disabled(d.busy)
+			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.value in a *ui.Signal and pass it
+			ui.TextInput(draftSignal(&d.value)).Placeholder(tr("起始行,结束行，例如 10,20 或 10-20")).Key("op-value").Disabled(d.busy)
 		case d.action == "克隆仓库" || d.action == "初始化仓库":
 			if d.action == "克隆仓库" {
-				ui.TextInput(c.Key("op-url"), &d.value).Placeholder(tr("仓库 URL")).Disabled(d.busy)
+				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.value in a *ui.Signal and pass it
+				ui.TextInput(draftSignal(&d.value)).Placeholder(tr("仓库 URL")).Key("op-url").Disabled(d.busy)
 			}
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c.Key("op-path"), &d.path).Placeholder(tr("本地目录（绝对路径）")).Grow(1).Disabled(d.busy)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.path in a *ui.Signal and pass it
+				ui.TextInput(draftSignal(&d.path)).Placeholder(tr("本地目录（绝对路径）")).Key("op-path").Style(style.Grow(1)).Disabled(d.busy)
 				if a.win != nil {
-					if ui.Button(c.Key("op-pick-dir"), tr("选择目录…")).Disabled(d.busy || a.picking).Clicked() {
+					ui.Button(tr("选择目录…")).Key("op-pick-dir").Disabled(d.busy || a.picking).OnClick(func() {
 						a.pickOperationDirectory()
-					}
+					})
 				}
 			})
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.output != "" {
 			height := float32(260)
 			if d.action == "设置身份" {
 				height = 120
 			}
-			ui.TextArea(c.Key("op-output"), &d.output).Font(currentMonoFont()).FontSize(12).ReadOnly(true).Height(height).FillWidth()
+			// TODO(mygo 1.0): ui.TextArea takes a signal in 1.0, not a pointer: keep d.output in a *ui.Signal and pass it
+			ui.TextArea(draftSignal(&d.output)).Key("op-output").Style(style.Font(currentMonoFont()), style.FontSize(12), style.Height(height), style.Width(style.Fill)).ReadOnly(true)
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.err != "" {
-			ui.Text(c, trMessage(d.err)).TextColor(c.Theme().Danger)
+			ui.Text(trMessage(d.err)).Style(style.TextColor(style.Palette.Danger))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if hub {
-			ui.Checkbox(c.Key("op-confirm"), &d.confirmed, tr("确认删除、弹出或覆盖类操作")).Disabled(d.busy)
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.confirmed in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.confirmed), tr("确认删除、弹出或覆盖类操作")).Key("op-confirm").Disabled(d.busy)
 		} else if needConfirm {
-			ui.Checkbox(c.Key("op-confirm"), &d.confirmed, tr("确认对上述仓库和目标执行操作")).Disabled(d.busy)
+			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.confirmed in a *ui.Signal and pass it
+			ui.Checkbox(draftSignal(&d.confirmed), tr("确认对上述仓库和目标执行操作")).Key("op-confirm").Disabled(d.busy)
 		}
 	}, func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.busy && a.opCancel != nil {
-			if ui.Button(c.Key("op-cancel"), tr("取消执行")).Clicked() {
+			ui.Button(tr("取消执行")).Key("op-cancel").OnClick(func() {
 				a.opCancel()
-			}
+			})
 		}
-		if ui.Button(c.Key("op-close"), tr("关闭")).Disabled(d.busy).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.showOperation, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("关闭")).Key("op-close").Disabled(d.busy).OnClick(func() {
 			a.showOperation = false
-		}
+		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !hub {
 			label := "执行"
 			if d.busy {
@@ -362,13 +398,13 @@ func (a *app) operationModal(c *ui.Context) {
 			}
 			var runBtn ui.Element
 			if needConfirm {
-				runBtn = dangerButton(c, "op-run", tr(label))
+				runBtn = dangerButton("op-run", tr(label))
 			} else {
-				runBtn = ui.PrimaryButton(c.Key("op-run"), tr(label))
+				runBtn = ui.PrimaryButton(tr(label)).Key("op-run")
 			}
-			if runBtn.Disabled(d.busy || !d.ready || (needConfirm && !d.confirmed)).Clicked() {
+			runBtn.Disabled(d.busy || !d.ready || (needConfirm && !d.confirmed)).OnClick(func() {
 				a.runOperation()
-			}
+			})
 		}
 	})
 }
@@ -483,74 +519,87 @@ func (a *app) runHubAction(action string, requireConfirm bool) {
 	a.runOperation()
 }
 
-func (a *app) stashHub(c *ui.Context, d *repoOperation) {
-	ui.TextInput(c.Key("op-value"), &d.value).Placeholder(tr("保存说明")).Disabled(d.busy)
-	ui.Checkbox(c.Key("op-untracked"), &d.includeUntracked, tr("包含未跟踪文件")).Disabled(d.busy)
-	if ui.Button(c.Key("op-stash-save"), tr("保存")).Disabled(d.busy || !d.ready).Clicked() {
+func (a *app) stashHub(d *repoOperation) {
+	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.value in a *ui.Signal and pass it
+	ui.TextInput(draftSignal(&d.value)).Placeholder(tr("保存说明")).Key("op-value").Disabled(d.busy)
+	// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.includeUntracked in a *ui.Signal and pass it
+	ui.Checkbox(draftSignal(&d.includeUntracked), tr("包含未跟踪文件")).Key("op-untracked").Disabled(d.busy)
+	ui.Button(tr("保存")).Key("op-stash-save").Disabled(d.busy || !d.ready).OnClick(func() {
 		a.runHubAction("保存 Stash", false)
-	}
+	})
 	labels := []string{}
 	for _, s := range d.stashes {
 		labels = append(labels, s.label)
 	}
 	if len(labels) == 0 {
-		ui.Text(c, tr("没有 Stash"))
+		ui.Text(tr("没有 Stash"))
 		return
 	}
-	if ui.Select(c.Key("op-stash"), &d.stashChoice, labels).Disabled(d.busy).Changed() {
+	// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep d.stashChoice in a *ui.Signal and pass it
+	// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	ui.Select(draftSignal(&d.stashChoice), labels).Key("op-stash").Disabled(d.busy).OnChange(func() {
 		for i, s := range d.stashes {
 			if s.label == d.stashChoice {
 				d.stash = i
 				break
 			}
 		}
-	}
-	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c.Key("op-stash-show"), tr("查看")).Disabled(d.busy || !d.ready).Clicked() {
+	})
+	ui.Row().Style(style.Gap(8)).Children(func() {
+		ui.Button(tr("查看")).Key("op-stash-show").Disabled(d.busy || !d.ready).OnClick(func() {
 			a.runHubAction("查看 Stash", false)
-		}
-		if ui.Button(c.Key("op-stash-apply"), tr("应用")).Disabled(d.busy || !d.ready).Clicked() {
+		})
+		ui.Button(tr("应用")).Key("op-stash-apply").Disabled(d.busy || !d.ready).OnClick(func() {
 			a.runHubAction("应用 Stash", true)
-		}
-		if ui.Button(c.Key("op-stash-pop"), tr("弹出")).Disabled(d.busy || !d.ready).Clicked() {
+		})
+		ui.Button(tr("弹出")).Key("op-stash-pop").Disabled(d.busy || !d.ready).OnClick(func() {
 			a.runHubAction("弹出 Stash", true)
-		}
-		if dangerButton(c, "op-stash-drop", tr("删除")).Disabled(d.busy || !d.ready).Clicked() {
+		})
+		dangerButton("op-stash-drop", tr("删除")).Disabled(d.busy || !d.ready).OnClick(func() {
 			a.runHubAction("删除 Stash", true)
-		}
+		})
 	})
 }
 
-func (a *app) remoteHub(c *ui.Context, d *repoOperation) {
+func (a *app) remoteHub(d *repoOperation) {
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(d.remotes) == 0 {
-		ui.Text(c, tr("还没有远程"))
+		ui.Text(tr("还没有远程"))
 	} else {
-		if ui.Select(c.Key("op-remote"), &d.remote, d.remotes).Disabled(d.busy).Changed() {
+		// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep d.remote in a *ui.Signal and pass it
+		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+		ui.Select(draftSignal(&d.remote), d.remotes).Key("op-remote").Disabled(d.busy).OnChange(func() {
 			d.value = d.remoteURLs[d.remote]
-		}
-		ui.TextInput(c.Key("op-value"), &d.value).Placeholder(tr("远程地址")).Disabled(d.busy)
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c.Key("op-remote-save"), tr("保存地址")).Disabled(d.busy || !d.ready || d.remote == "").Clicked() {
+		})
+		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.value in a *ui.Signal and pass it
+		ui.TextInput(draftSignal(&d.value)).Placeholder(tr("远程地址")).Key("op-value").Disabled(d.busy)
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Button(tr("保存地址")).Key("op-remote-save").Disabled(d.busy || !d.ready || d.remote == "").OnClick(func() {
 				a.runHubAction("修改远程地址", false)
-			}
-			if dangerButton(c, "op-remote-delete", tr("删除远程")).Disabled(d.busy || !d.ready || d.remote == "").Clicked() {
+			})
+			dangerButton("op-remote-delete", tr("删除远程")).Disabled(d.busy || !d.ready || d.remote == "").OnClick(func() {
 				a.runHubAction("删除远程", true)
-			}
+			})
 		})
 	}
-	ui.Text(c, tr("新增远程")).FontSize(12)
-	ui.TextInput(c.Key("op-new-remote"), &d.newRemote).Placeholder(tr("名称")).Disabled(d.busy)
-	ui.TextInput(c.Key("op-new-url"), &d.newURL).Placeholder(tr("远程地址")).Disabled(d.busy)
-	if ui.Button(c.Key("op-remote-add"), tr("添加")).Disabled(d.busy || !d.ready).Clicked() {
+	ui.Text(tr("新增远程")).Style(style.FontSize(12))
+	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.newRemote in a *ui.Signal and pass it
+	ui.TextInput(draftSignal(&d.newRemote)).Placeholder(tr("名称")).Key("op-new-remote").Disabled(d.busy)
+	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.newURL in a *ui.Signal and pass it
+	ui.TextInput(draftSignal(&d.newURL)).Placeholder(tr("远程地址")).Key("op-new-url").Disabled(d.busy)
+	ui.Button(tr("添加")).Key("op-remote-add").Disabled(d.busy || !d.ready).OnClick(func() {
 		a.runHubAction("新增远程", false)
-	}
-	ui.Text(c, tr("推送到所选远程")).FontSize(12)
-	ui.TextInput(c.Key("op-name"), &d.name).Placeholder(tr("目标分支")).Disabled(d.busy)
-	if ui.Button(c.Key("op-push-branch"), tr("推送分支")).Disabled(d.busy || !d.ready || d.remote == "").Clicked() {
+	})
+	ui.Text(tr("推送到所选远程")).Style(style.FontSize(12))
+	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.name in a *ui.Signal and pass it
+	ui.TextInput(draftSignal(&d.name)).Placeholder(tr("目标分支")).Key("op-name").Disabled(d.busy)
+	ui.Button(tr("推送分支")).Key("op-push-branch").Disabled(d.busy || !d.ready || d.remote == "").OnClick(func() {
 		a.runHubAction("推送分支", false)
-	}
-	ui.TextInput(c.Key("op-ref-name"), &d.refName).Placeholder(tr("标签名")).Disabled(d.busy)
-	if ui.Button(c.Key("op-push-tag"), tr("推送标签")).Disabled(d.busy || !d.ready || d.remote == "").Clicked() {
+	})
+	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.refName in a *ui.Signal and pass it
+	ui.TextInput(draftSignal(&d.refName)).Placeholder(tr("标签名")).Key("op-ref-name").Disabled(d.busy)
+	ui.Button(tr("推送标签")).Key("op-push-tag").Disabled(d.busy || !d.ready || d.remote == "").OnClick(func() {
 		a.runHubAction("推送标签", false)
-	}
+	})
 }

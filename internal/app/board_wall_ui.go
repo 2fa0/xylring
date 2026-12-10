@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -299,23 +300,26 @@ func boardCardSignature(task boardTask, checklistItems int) uint64 {
 	return h.Sum64()
 }
 
-func (a *app) boardWallAvailWidth(c *ui.Context) float32 {
-	availW, _ := c.Size()
+func (a *app) boardWallAvailWidth() float32 {
+	c := ui.Current()
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+	availW := c.Size().Peek().Width
 	if a.showRepoSidebar() {
 		availW -= a.repoSplit + 1
 	}
 	return availW
 }
 
+// TODO(mygo 1.0): ui.Element is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 // boardWallCardHandle keeps the identity assistive technology and the
 // keyboard use, and reads the card's laid-out height a frame later.
-func (a *app) boardWallCardHandle(id string) *ui.Handle {
+func (a *app) boardWallCardHandle(id string) *ui.Element {
 	if a.board.wallHandles == nil {
-		a.board.wallHandles = make(map[string]*ui.Handle)
+		a.board.wallHandles = make(map[string]*ui.Element)
 	}
 	h := a.board.wallHandles[id]
 	if h == nil {
-		h = &ui.Handle{}
+		h = &ui.Element{}
 		a.board.wallHandles[id] = h
 	}
 	return h
@@ -348,8 +352,8 @@ func (a *app) boardWallMakeCard(task boardTask, width float32) boardWallCard {
 
 // boardWallLayoutFrom returns the swimlane layout for the current data and
 // window, rebuilding it only when one of them changed.
-func (a *app) boardWallLayoutFrom(c *ui.Context) *boardWallLayout {
-	availW := a.boardWallAvailWidth(c)
+func (a *app) boardWallLayoutFrom() *boardWallLayout {
+	availW := a.boardWallAvailWidth()
 	key := boardWallKey{
 		dataGen: a.board.dataGen,
 		filter:  boardFilterKey{repo: a.board.repoFilter, search: a.board.search, archived: a.board.showArchived, english: englishUI.Load()},
@@ -431,7 +435,8 @@ func (a *app) boardWallRelayout(l *boardWallLayout) {
 
 // boardWallNoteBuilt remembers a card the frame built, to read its real height
 // once the frame is laid out. Cards keep the estimate until then.
-func (a *app) boardWallNoteBuilt(c *ui.Context, id string) {
+func (a *app) boardWallNoteBuilt(id string) {
+	c := ui.Current()
 	card, ok := a.board.wall.byID[id]
 	if !ok || card.measured {
 		return
@@ -448,17 +453,58 @@ func (a *app) boardWallNoteBuilt(c *ui.Context, id string) {
 	}
 	if !card.measureRequested {
 		card.measureRequested = true
-		if !c.WindowHidden() {
-			if w, h := c.Size(); w > 0 && h > 0 {
-				c.Invalidate()
-			}
+		if !c.WindowHidden().Peek() {
+			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+			c.After(0, func() {
+				if a.board.wallMeasure != nil {
+					a.board.wallMeasure.Set(a.board.wallMeasure.Peek() + 1)
+				}
+			})
 		}
 	}
 }
 
+// boardWallTrackCard records the size a card takes, once the frame that laid
+// it out is done, and lays the lanes out again from the real heights.
+func (a *app) boardWallTrackCard(el ui.Element, id string, signature uint64, width float32) {
+	size := el.Size()
+	ui.Watch(func() ui.Size { return size.Get() }, func(sz, _ ui.Size) {
+		if sz.Width <= 0 || sz.Height <= 0 || max(sz.Width-width, width-sz.Width) > 4 {
+			return
+		}
+		card, ok := a.board.wall.byID[id]
+		if !ok || card.signature != signature {
+			return
+		}
+		if card.measured && max(card.height-sz.Height, sz.Height-card.height) < 0.5 {
+			return
+		}
+		card.height, card.measured = sz.Height, true
+		if a.board.wallHeights == nil {
+			a.board.wallHeights = make(map[string]boardWallHeight)
+		}
+		a.board.wallHeights[id] = boardWallHeight{signature: signature, width: sz.Width, height: sz.Height}
+		a.boardWallRelayout(&a.board.wall)
+		// Lay the lanes out again from the sizes, once this frame's other
+		// cards recorded theirs too: writing now would remake the wall and
+		// dispose the watches before they ran.
+		if a.board.wallMeasure != nil && !a.board.measureQueued {
+			a.board.measureQueued = true
+			if c := a.viewContext; c != nil {
+				c.After(0, func() {
+					a.board.measureQueued = false
+					if a.board.wallMeasure != nil {
+						a.board.wallMeasure.Set(a.board.wallMeasure.Peek() + 1)
+					}
+				})
+			}
+		}
+	})
+}
+
 // boardWallSyncMeasured reads the heights of the cards the last frame built and
 // relayouts when any card's real height differs from its estimate.
-func (a *app) boardWallSyncMeasured(c *ui.Context, l *boardWallLayout) {
+func (a *app) boardWallSyncMeasured(l *boardWallLayout) {
 	if len(a.board.wallPending) == 0 {
 		return
 	}
@@ -474,7 +520,7 @@ func (a *app) boardWallSyncMeasured(c *ui.Context, l *boardWallLayout) {
 		if h == nil {
 			continue
 		}
-		b := h.Bounds(c)
+		b := h.Bounds()
 		if b.W <= 0 || b.H <= 0 || max(b.W-card.width, card.width-b.W) > 4 {
 			continue
 		}
@@ -494,11 +540,14 @@ func (a *app) boardWallSyncMeasured(c *ui.Context, l *boardWallLayout) {
 
 // boardWallCardInWindow reports whether a card is near the scroll place, or
 // holds the keyboard focus and must stay reachable however far it scrolled.
-func (a *app) boardWallCardInWindow(c *ui.Context, card *boardWallCard, top, bottom float32) bool {
+func (a *app) boardWallCardInWindow(card *boardWallCard, top, bottom float32) bool {
 	if card.y+card.height >= top && card.y <= bottom {
 		return true
 	}
-	if h := a.board.wallHandles[card.task.ID]; h != nil && h.FocusWithin(c) {
+	if h := a.board.wallHandles[card.task.ID]; h != nil && h.FocusWithin() {
+		// The card stays for the focus it holds; the window remake that
+		// follows replaces it, so note it to give the focus back.
+		a.board.wallFocus = card.task.ID
 		return true
 	}
 	return false
@@ -560,28 +609,26 @@ func (a *app) boardScheduleRefresh(layout *boardWallLayout) {
 
 // boardWallEmpty is the board's only words when nothing matches: what is empty
 // and, while filtering, the one action that brings tasks back.
-func (a *app) boardWallEmpty(c *ui.Context, msg string, clearable bool) {
-	t := c.Theme()
-	ui.Row(c.Key("board-wall-empty")).FillWidth().Padding(24, 16).Gap(10).
-		Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+func (a *app) boardWallEmpty(msg string, clearable bool) {
+	ui.Row().Key("board-wall-empty").Style(style.Width(style.Fill), style.Padding(24, 16), style.Gap(10), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 		if clearable {
-			ui.Icon(c, iconSearch).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
+			ui.Icon(iconSearch).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		}
-		ui.Text(c, msg).FontSize(13.5).TextColor(t.TextMuted)
+		ui.Text(msg).Style(style.FontSize(13.5), style.TextColor(style.Palette.TextMuted))
 		if clearable {
-			if ui.Button(c.Key("board-clear-filter"), tr("清除筛选")).Padding(2, 8).FontSize(12).Clicked() {
+			// TODO(mygo 1.0): this handler changes a.board.repoFilter, a.board.search, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			ui.Button(tr("清除筛选")).Key("board-clear-filter").Style(style.Padding(2, 8), style.FontSize(12)).OnClick(func() {
 				a.board.repoFilter = ""
 				a.board.search = ""
-			}
+			})
 		}
 	})
 }
 
-func (a *app) boardContextWall(c *ui.Context) {
-	t := c.Theme()
+func (a *app) boardContextWall() {
 	filtering := a.board.repoFilter != "" || strings.TrimSpace(a.board.search) != ""
-	layout := a.boardWallLayoutFrom(c)
-	a.boardWallSyncMeasured(c, layout)
+	layout := a.boardWallLayoutFrom()
+	a.boardWallSyncMeasured(layout)
 	holdTasks := layout.hold
 	doneTasks := layout.done
 	holdExpanded := a.board.holdExpanded || (filtering && len(holdTasks) > 0)
@@ -590,32 +637,52 @@ func (a *app) boardContextWall(c *ui.Context) {
 
 	allEmpty := layout.total == 0 && len(holdTasks) == 0 && len(doneTasks) == 0
 
+	if a.board.wallScroll == nil {
+		a.board.wallScroll = ui.NewScrollState()
+	}
+	for i := range a.board.laneScrolls {
+		if a.board.laneScrolls[i] == nil {
+			a.board.laneScrolls[i] = ui.NewScrollState()
+		}
+	}
+	if a.board.wallMeasure == nil {
+		a.board.wallMeasure = ui.NewSignal(uint64(0))
+	}
 	renderSwimlanes := func(inSplit bool) {
 		var lanes ui.Element
 		if layout.stacked {
-			lanes = ui.Scroll(c.Key("board-wall-scroll")).TrackScroll(&a.board.wallScroll)
+			lanes = ui.ScrollView().Key("board-wall-scroll").TrackScroll(a.board.wallScroll)
 		} else {
-			lanes = ui.Row(c.Key("board-swimlanes")).
-				Padding(8, 16, 10, 16).Gap(boardLaneGap).AlignItems(ui.Stretch)
+			lanes = ui.Row().Key("board-swimlanes").
+				Style(style.Padding(8, 16, 10, 16), style.Gap(boardLaneGap), style.Align(style.Stretch))
 		}
-		lanes.MinWidth(0).MinHeight(0)
+		// TODO(mygo 1.0): .MinHeight is an attribute now: put s.MinHeight(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		lanes.Style(style.MinWidth(0)).Style(style.MinHeight(0))
 		if inSplit {
-			lanes.Fill()
+			// TODO(mygo 1.0): .Fill is an attribute now: put s.Width(s.Fill), s.Height(s.Fill) in the element's Style, given a signal or a function of the state
+			lanes.Style(style.Width(style.Fill), style.Height(style.Fill))
 		} else {
-			lanes.FillWidth().Grow(1)
+			// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+			lanes.Style(style.Width(style.Fill)).Style(style.Grow(1))
 		}
 		if layout.stacked {
 			scrollTop := a.board.wallScroll.Y
-			viewportH := float32(600)
-			if b := a.board.wallScroll.Handle.Bounds(c); b.H > 0 {
-				viewportH = b.H
+			viewport := func() float32 {
+				height := lanes.Size().Get().Height
+				if height > 0 {
+					return height
+				}
+				return 600
 			}
 			lanes.Children(func() {
-				ui.Column(c.Key("board-wall-content")).FillWidth().Padding(8, 16, 20, 16).Gap(12).Children(func() {
+				ui.Column().Key("board-wall-content").Style(style.Width(style.Fill), style.Padding(8, 16, 20, 16), style.Gap(12)).Children(func() {
 					var laneOffset float32 = 8
 					for li := range layout.lanes {
 						lane := &layout.lanes[li]
-						a.boardSwimlane(c, li, lane, true, filtering, scrollTop-laneOffset-40, viewportH)
+						offset := laneOffset
+						a.boardSwimlane(li, lane, true, filtering, func() float32 { return scrollTop() - offset - 40 }, viewport)
 						laneOffset += lane.totalH + 64
 					}
 				})
@@ -625,27 +692,29 @@ func (a *app) boardContextWall(c *ui.Context) {
 		lanes.Children(func() {
 			for li := range layout.lanes {
 				lane := &layout.lanes[li]
-				scrollTop := a.board.laneScrolls[li].Y
-				viewportH := float32(600)
-				if b := a.board.laneScrolls[li].Handle.Bounds(c); b.H > 0 {
-					viewportH = b.H
-				}
-				a.boardSwimlane(c, li, lane, false, filtering, scrollTop, viewportH)
+				a.boardSwimlane(li, lane, false, filtering, a.board.laneScrolls[li].Y, func() float32 {
+					height := lanes.Size().Get().Height
+					if height > 0 {
+						return height
+					}
+					return 600
+				})
 			}
 		})
 	}
 
-	ui.Column(c.Key("board-swimlanes-root")).Fill().MinWidth(0).MinHeight(0).Children(func() {
+	ui.Column().Key("board-swimlanes-root").Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0)).Children(func() {
 		if allEmpty && filtering {
-			a.boardWallEmpty(c, tr("没有匹配的任务"), true)
+			a.boardWallEmpty(tr("没有匹配的任务"), true)
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !holdExpanded && !doneExpanded {
 			renderSwimlanes(false)
-			ui.Column(c.Key("board-shelves")).FillWidth().Shrink(0).
-				BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.55)).
-				Padding(6, 16, 10, 16).Gap(4).Children(func() {
-				a.boardHoldSection(c, holdTasks, false, false, false)
-				a.boardDoneSection(c, doneTasks, false, false, false)
+			// TODO(mygo 1.0): .BorderColor(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Key("board-shelves").Style(style.Width(style.Fill), style.NoShrink(true), style.BorderColor(style.Palette.
+				Border.Alpha(0.55)), style.Padding(6, 16, 10, 16), style.Gap(4), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+				a.boardHoldSection(holdTasks, false, false, false)
+				a.boardDoneSection(doneTasks, false, false, false)
 			})
 			return
 		}
@@ -653,204 +722,241 @@ func (a *app) boardContextWall(c *ui.Context) {
 		if a.board.shelvesPercent <= 0 {
 			a.board.shelvesPercent = boardShelvesDefaultPercent
 		}
-		ui.SplitVerticalPercent(c.Key("board-shelves-split"), &a.board.shelvesPercent, func() {
+		// TODO(mygo 1.0): ui.SplitVerticalPercent takes a signal in 1.0, not a pointer: keep a.board.shelvesPercent in a *ui.Signal and pass it
+		// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
+		// TODO(mygo 1.0): SplitLimits is a split's .Limits in 1.0, called before Style
+		// TODO(mygo 1.0): SplitSecond is a split's .Second in 1.0, called before Style
+		ui.SplitVerticalPercent(draftSignal(&a.board.shelvesPercent), func() {
 			renderSwimlanes(true)
 		}, func() {
-			ui.Column(c.Key("board-shelves")).Fill().MinWidth(0).MinHeight(0).
-				Padding(6, 16, 10, 16).Gap(4).Children(func() {
+			ui.Column().Key("board-shelves").Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Padding(6, 16, 10, 16), style.Gap(4)).Children(func() {
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if !layout.stacked && holdExpanded && doneExpanded {
-					ui.Row(c.Key("board-shelves-columns")).Fill().MinWidth(0).MinHeight(0).
-						Gap(12).AlignItems(ui.Stretch).Children(func() {
-						a.boardHoldSection(c, holdTasks, true, true, true)
-						ui.Box(c.Key("board-shelves-divider")).Width(1).FillHeight().
-							Background(t.Border.Alpha(0.45)).Shrink(0)
-						a.boardDoneSection(c, doneTasks, true, true, true)
+					ui.Row().Key("board-shelves-columns").Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Gap(12), style.Align(style.Stretch)).Children(func() {
+						a.boardHoldSection(holdTasks, true, true, true)
+						// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Box().Key("board-shelves-divider").Style(style.Width(1), style.Height(style.Fill), style.Background(style.Palette.
+							Border.Alpha(0.45)), style.NoShrink(true))
+						a.boardDoneSection(doneTasks, true, true, true)
 					})
 					return
 				}
-				a.boardHoldSection(c, holdTasks, holdExpanded, holdExpanded, false)
-				a.boardDoneSection(c, doneTasks, doneExpanded, doneExpanded, false)
+				a.boardHoldSection(holdTasks, holdExpanded, holdExpanded, false)
+				a.boardDoneSection(doneTasks, doneExpanded, doneExpanded, false)
 			})
-		}).SplitSecond().
-			SplitLimits(ui.SplitLimits{FirstMin: 180, SecondMin: 140}).
-			SplitReset(boardShelvesDefaultPercent).
-			FillWidth().Grow(1).MinWidth(0).MinHeight(0)
+		}).Second().Limits(ui.SplitLimits{FirstMin: 180, SecondMin: 140}).
+			Reset(boardShelvesDefaultPercent).Key("board-shelves-split").
+			Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.MinHeight(0))
 	})
 }
 
-func (a *app) boardSwimlane(c *ui.Context, laneIdx int, lane *boardLaneLayout, stacked, filtering bool, scrollTop, viewportH float32) {
+func (a *app) boardSwimlane(laneIdx int, lane *boardLaneLayout, stacked, filtering bool, scrollTop, viewportHeight func() float32) {
+	c := ui.Current()
 	t := c.Theme()
 	st := lane.status
-	stCol := boardStatusColor(c, st)
+	stCol := boardStatusColor(st)
 
-	laneBg := ui.RGBA(255, 255, 255, 0.45)
-	laneBorder := t.Border.Alpha(0.50)
+	laneBg := style.RGBA(255, 255, 255, 0.45)
+	laneBorder := style.Palette.Border.Alpha(0.50)
 	if t.Dark {
-		laneBg = ui.RGBA(255, 255, 255, 0.025)
-		laneBorder = ui.RGBA(255, 255, 255, 0.07)
+		laneBg = style.RGBA(255, 255, 255, 0.025)
+		laneBorder = style.RGBA(255, 255, 255, 0.07)
 	}
 
-	col := ui.Column(c.Key("board-lane-" + string(st))).
-		Radius(12).Background(laneBg).Border(1, laneBorder).
-		Clip().Transition(colorMotion())
+	// TODO(mygo 1.0): .Border(laneBorder) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	col := ui.Column().Key("board-lane-"+string(st)).
+		Style(style.Radius(12), style.Background(laneBg), style.BorderWidth(1), style.BorderColor(laneBorder), style.Overflow(style.Clip)).Style(colorMotion())
 	if stacked {
-		col.FillWidth().Shrink(0)
+		// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+		col.Style(style.Width(style.Fill)).Style(style.NoShrink(true))
 	} else {
-		col.Grow(1).MinWidth(0).FillHeight().MinHeight(0)
+		// TODO(mygo 1.0): .MinHeight is an attribute now: put s.MinHeight(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .FillHeight is an attribute now: put s.Height(s.Fill) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
+		col.Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Height(style.Fill)).Style(style.MinHeight(0))
 	}
 
-	if dragged, over := ui.DragOver[boardTaskDrag](col); over && dragged.status != st {
-		col.Background(stCol.Alpha(0.10)).Border(1.5, stCol.Alpha(0.60))
-	}
-
-	top := scrollTop - viewportH*0.5
-	bottom := scrollTop + viewportH*1.5
-	cardDropped := false
+	// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	over := ui.NewSignal(false)
+	col.OnDragOver(func(drag boardTaskDrag, in bool) { over.Set(in && drag.status != st) }).
+		OnDrop(func(drag boardTaskDrag, _ ui.Point) {
+			if drag.status != st {
+				a.moveBoardTaskToStatus(drag.taskID, st)
+			}
+		}).
+		Style(style.When(over.Get, style.Background(stCol.Alpha(0.10)),
+			style.BorderWidth(1.5), style.BorderColor(stCol.Alpha(0.60))))
 
 	renderCards := func() {
 		if len(lane.cards) == 0 {
 			if !filtering {
-				ui.Row(c.Key("board-lane-empty-" + string(st))).FillWidth().Padding(24, 10).
-					Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tr("暂无任务")).FontSize(12.5).TextColor(t.TextMuted.Alpha(0.65)).SingleLine()
+				ui.Row().Key("board-lane-empty-"+string(st)).Style(style.Width(style.Fill), style.Padding(24, 10), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+					// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.65)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(tr("暂无任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted.Alpha(0.65)), style.SingleLine(true))
 				})
 			}
 			return
 		}
-		ui.Box(c.Key("board-lane-cards-" + string(st))).FillWidth().Height(lane.totalH).Children(func() {
-			for ci := range lane.cards {
-				card := &lane.cards[ci]
-				if !a.boardWallCardInWindow(c, card, top, bottom) {
-					continue
-				}
-				ui.Box(c.Key("board-lane-slot-" + card.task.ID)).Absolute().
-					Left(0).Top(card.y).FillWidth().Children(func() {
-					if a.boardCard(c, *card, card.task.Pinned) {
-						cardDropped = true
-					}
-				})
+		// TODO(mygo 1.0): .Height(lane.totalH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Key("board-lane-cards-"+string(st)).Style(style.Width(style.Fill),
+			style.Height(func() float32 { _ = a.board.wallMeasure.Get(); return lane.totalH }),
+		).Children(func() {
+			type window struct {
+				first, end int
 			}
+			ui.DynamicOn(func() window {
+				top, height := scrollTop(), viewportHeight()
+				_ = a.board.wallMeasure.Get()
+				first, end := len(lane.cards), 0
+				for i := range lane.cards {
+					if a.boardWallCardInWindow(&lane.cards[i], top-height*0.5, top+height*1.5) {
+						first, end = min(first, i), i+1
+					}
+				}
+				return window{first, end}
+			}, func(vis window) {
+				for ci := vis.first; ci < vis.end; ci++ {
+					card := &lane.cards[ci]
+					ui.Box().Key("board-lane-slot-"+card.task.ID).Style(style.Position(style.Absolute), style.Left(0),
+						style.Top(func() float32 { _ = a.board.wallMeasure.Get(); return card.y }), style.Width(style.Fill),
+					).Children(func() {
+						a.boardCard(*card, card.task.Pinned)
+						if a.board.wallFocus == card.task.ID {
+							a.board.wallFocus = ""
+							if h := a.board.wallHandles[card.task.ID]; h != nil {
+								h.Focus()
+							}
+						}
+					})
+				}
+			})
 		})
 	}
 
 	col.Children(func() {
 		// Lane header
-		ui.Row(c.Key("board-lane-header-"+string(st))).FillWidth().
-			Padding(10, 12, 8, 12).Gap(7).AlignItems(ui.Center).Shrink(0).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(0.35)).Children(func() {
-			boardStatusDot(c, st, 8)
-			ui.Text(c, tr(boardStatusLabel(st))).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine()
-			ui.Text(c, fmt.Sprintf("%d", len(lane.cards))).FontSize(12).FontFeatures("tnum").
-				TextColor(t.TextMuted.Alpha(0.85)).SingleLine()
-			ui.Box(c).Grow(1)
-			addBtn := ui.ButtonBase(c.Key("board-lane-add-"+string(st))).
+		// TODO(mygo 1.0): .BorderColor(style.Palette.Border.Alpha(0.35)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Key("board-lane-header-"+string(st)).Style(style.Width(style.Fill), style.Padding(10, 12, 8, 12), style.Gap(7), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.
+			Border.Alpha(0.35)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			boardStatusDot(st, 8)
+			ui.Text(tr(boardStatusLabel(st))).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
+			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Textf("%d", len(lane.cards)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.
+				TextMuted.Alpha(0.85)), style.SingleLine(true))
+			ui.Box().Style(style.Grow(1))
+			addBtn := ui.ButtonBase().Key("board-lane-add-"+string(st)).
 				Label(tr("新建任务")).Tooltip(tr("新建任务")).
-				Size(24, 24).Radius(6).Center().Shrink(0).
-				Cursor(ui.CursorPointer).Transition(colorMotion())
-			addFg := t.TextMuted
-			switch {
-			case addBtn.Pressed():
-				addBtn.Background(t.SurfacePressed)
-				addFg = t.Text
-			case addBtn.Hovered():
-				addBtn.Background(t.SurfaceHover)
-				addFg = t.Text
-			}
+				Style(style.Width(24), style.Height(24), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).Style(colorMotion())
+
+			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+			addBtn.Style(style.TextColor(style.Palette.TextMuted), style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)), style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text)))
 			addBtn.Children(func() {
-				ui.Icon(c, iconPlus).Size(13.5, 13.5).TextColor(addFg)
+				ui.Icon(iconPlus).Style(style.Width(13.5), style.Height(13.5))
 			})
-			if addBtn.Clicked() {
+			addBtn.OnClick(func() {
 				a.openNewBoardTaskModal(st)
-			}
+			})
 		})
 
 		if stacked {
-			ui.Box(c.Key("board-lane-body-" + string(st))).FillWidth().Padding(10).Children(renderCards)
+			ui.Box().Key("board-lane-body-"+string(st)).Style(style.Width(style.Fill), style.Padding(10)).Children(renderCards)
 			return
 		}
-		ui.Scroll(c.Key("board-lane-scroll-" + string(st))).FillWidth().Grow(1).MinWidth(0).MinHeight(0).
-			TrackScroll(&a.board.laneScrolls[laneIdx]).Children(func() {
-			ui.Box(c.Key("board-lane-body-" + string(st))).FillWidth().Padding(10, 10, 14, 10).Children(renderCards)
+		ui.ScrollView().Key("board-lane-scroll-"+string(st)).Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.MinHeight(0)).
+			TrackScroll(a.board.laneScrolls[laneIdx]).Children(func() {
+			ui.Box().Key("board-lane-body-"+string(st)).Style(style.Width(style.Fill), style.Padding(10, 10, 14, 10)).Children(renderCards)
 		})
 	})
 
-	if !cardDropped {
-		if dropped, ok := ui.Drop[boardTaskDrag](col); ok && dropped.status != st {
-			a.moveBoardTaskToStatus(dropped.taskID, st)
-		}
-	}
 }
 
-func (a *app) boardHoldSection(c *ui.Context, holdTasks []boardTask, expanded, scrollable, sideBySide bool) {
-	t := c.Theme()
-	holdCol := boardStatusColor(c, boardHold)
-	sec := ui.Column(c.Key("board-hold-section")).Gap(6).Radius(8).Padding(2).Transition(colorMotion())
+func (a *app) boardHoldSection(holdTasks []boardTask, expanded, scrollable, sideBySide bool) {
+	holdCol := boardStatusColor(boardHold)
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	sec := ui.Column().Key("board-hold-section").Style(style.Gap(6), style.Radius(8), style.Padding(2)).Style(colorMotion())
 	switch {
 	case sideBySide:
-		sec.Grow(1).MinWidth(0).FillHeight().MinHeight(0)
+		// TODO(mygo 1.0): .MinHeight is an attribute now: put s.MinHeight(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .FillHeight is an attribute now: put s.Height(s.Fill) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
+		sec.Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Height(style.Fill)).Style(style.MinHeight(0))
 	case scrollable:
-		sec.FillWidth().Grow(1).MinWidth(0).MinHeight(0)
+		// TODO(mygo 1.0): .MinHeight is an attribute now: put s.MinHeight(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+		sec.Style(style.Width(style.Fill)).Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.MinHeight(0))
 	default:
-		sec.FillWidth().Shrink(0)
+		// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+		sec.Style(style.Width(style.Fill)).Style(style.NoShrink(true))
 	}
-	if dragged, over := ui.DragOver[boardTaskDrag](sec); over && dragged.status != boardHold {
-		sec.Background(holdCol.Alpha(0.14)).Border(1, holdCol.Alpha(0.6))
-	} else {
-		sec.Border(1, ui.Transparent)
-	}
-	if dropped, ok := ui.Drop[boardTaskDrag](sec); ok && dropped.status != boardHold {
-		next := boardHold
-		a.applyBoardTaskPatch(dropped.taskID, boardTaskPatch{Status: &next})
-	}
+	// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	over := ui.NewSignal(false)
+	sec.OnDragOver(func(drag boardTaskDrag, in bool) { over.Set(in && drag.status != boardHold) }).
+		OnDrop(func(drag boardTaskDrag, _ ui.Point) {
+			if drag.status != boardHold {
+				next := boardHold
+				a.applyBoardTaskPatch(drag.taskID, boardTaskPatch{Status: &next})
+			}
+		}).
+		Style(style.BorderWidth(1), style.BorderColor(style.Transparent),
+			style.When(over.Get, style.Background(holdCol.Alpha(0.14)), style.BorderColor(holdCol.Alpha(0.6))))
+
 	sec.Children(func() {
-		header := ui.Row(c.Key("board-hold-header")).FillWidth().Gap(8).Padding(2, 4).
-			AlignItems(ui.Center).Shrink(0)
+		header := ui.Row().Key("board-hold-header").Style(style.Width(style.Fill), style.Gap(8), style.Padding(2, 4), style.Align(style.Center), style.NoShrink(true))
 		header.Children(func() {
 			chev := iconChevronRight
 			if expanded {
 				chev = iconChevronDown
 			}
-			toggleBtn := ui.ButtonBase(c.Key("board-hold-toggle")).
+			toggleBtn := ui.ButtonBase().Key("board-hold-toggle").
 				Label(tr("挂起")).
 				Expanded(expanded).
-				Height(26).Padding(0, 8).Gap(6).Radius(6).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Transition(colorMotion())
-			switch {
-			case toggleBtn.Pressed():
-				toggleBtn.Background(t.SurfacePressed)
-			case toggleBtn.Hovered():
-				toggleBtn.Background(t.SurfaceHover)
-			}
+				Style(style.Height(26), style.Padding(0, 8), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+				Style(colorMotion())
+			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+			toggleBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
 			toggleBtn.Children(func() {
-				ui.Icon(c, chev).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-				boardStatusDot(c, boardHold, 7)
-				ui.Text(c, tr("挂起")).FontSize(13).FontWeight(600).TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, fmt.Sprintf("%d", len(holdTasks))).FontSize(12).FontFeatures("tnum").
-					TextColor(t.TextMuted.Alpha(0.8)).SingleLine()
+				ui.Icon(chev).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				boardStatusDot(boardHold, 7)
+				ui.Text(tr("挂起")).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Textf("%d", len(holdTasks)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.
+					TextMuted.Alpha(0.8)), style.SingleLine(true))
 			})
-			if toggleBtn.Clicked() {
+			// TODO(mygo 1.0): this handler changes a.board.holdExpanded, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			toggleBtn.OnClick(func() {
 				a.board.holdExpanded = !expanded
-			}
-			ui.Box(c).Grow(1)
+			})
+			ui.Box().Style(style.Grow(1))
 		})
 
 		if !expanded {
 			return
 		}
 		if len(holdTasks) == 0 {
-			ui.Text(c, tr("暂无挂起任务")).FontSize(12.5).TextColor(t.TextMuted.Alpha(0.8)).Padding(4, 10)
+			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(tr("暂无挂起任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted.Alpha(0.8)), style.Padding(4, 10))
 			return
 		}
 		renderList := func() {
-			ui.Column(c.Key("board-hold-list")).FillWidth().Gap(4).Children(func() {
+			ui.Column().Key("board-hold-list").Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
 				for _, task := range holdTasks {
-					a.boardShelfRow(c, task, false)
+					a.boardShelfRow(task, false)
 				}
 			})
 		}
 		if scrollable {
-			ui.Scroll(c.Key("board-hold-scroll")).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Children(renderList)
+			ui.ScrollView().Key("board-hold-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(renderList)
 			return
 		}
 		renderList()
@@ -859,76 +965,83 @@ func (a *app) boardHoldSection(c *ui.Context, holdTasks []boardTask, expanded, s
 
 // boardDoneSection shows the completed tasks. expanded is how the list shows
 // this frame, which search makes true without changing the user's preference.
-func (a *app) boardDoneSection(c *ui.Context, doneTasks []boardTask, expanded, scrollable, sideBySide bool) {
-	t := c.Theme()
-	doneSec := ui.Column(c.Key("board-done-section")).Gap(6).Radius(8).Padding(2).Transition(colorMotion())
+func (a *app) boardDoneSection(doneTasks []boardTask, expanded, scrollable, sideBySide bool) {
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	doneSec := ui.Column().Key("board-done-section").Style(style.Gap(6), style.Radius(8), style.Padding(2)).Style(colorMotion())
 	switch {
 	case sideBySide:
-		doneSec.Grow(1).MinWidth(0).FillHeight().MinHeight(0)
+		// TODO(mygo 1.0): .MinHeight is an attribute now: put s.MinHeight(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .FillHeight is an attribute now: put s.Height(s.Fill) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
+		doneSec.Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Height(style.Fill)).Style(style.MinHeight(0))
 	case scrollable:
-		doneSec.FillWidth().Grow(1).MinWidth(0).MinHeight(0)
+		// TODO(mygo 1.0): .MinHeight is an attribute now: put s.MinHeight(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+		doneSec.Style(style.Width(style.Fill)).Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.MinHeight(0))
 	default:
-		doneSec.FillWidth().Shrink(0)
+		// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+		doneSec.Style(style.Width(style.Fill)).Style(style.NoShrink(true))
 	}
-	if dragged, over := ui.DragOver[boardTaskDrag](doneSec); over && dragged.status != boardDone {
-		doneSec.Background(t.Success.Alpha(0.12)).Border(1, t.Success.Alpha(0.55))
-	} else {
-		doneSec.Border(1, ui.Transparent)
-	}
-	if dropped, ok := ui.Drop[boardTaskDrag](doneSec); ok && dropped.status != boardDone {
-		next := boardDone
-		a.applyBoardTaskPatch(dropped.taskID, boardTaskPatch{Status: &next})
-	}
+	// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	over := ui.NewSignal(false)
+	doneSec.OnDragOver(func(drag boardTaskDrag, in bool) { over.Set(in && drag.status != boardDone) }).
+		OnDrop(func(drag boardTaskDrag, _ ui.Point) {
+			if drag.status != boardDone {
+				next := boardDone
+				a.applyBoardTaskPatch(drag.taskID, boardTaskPatch{Status: &next})
+			}
+		}).
+		Style(style.BorderWidth(1), style.BorderColor(style.Transparent),
+			style.When(over.Get, style.Background(style.Palette.Success.Alpha(0.12)), style.BorderColor(style.Palette.Success.Alpha(0.55))))
+
 	doneSec.Children(func() {
-		doneHeader := ui.Row(c.Key("board-done-header")).FillWidth().Gap(8).Padding(2, 4).
-			AlignItems(ui.Center).Shrink(0)
+		doneHeader := ui.Row().Key("board-done-header").Style(style.Width(style.Fill), style.Gap(8), style.Padding(2, 4), style.Align(style.Center), style.NoShrink(true))
 		doneHeader.Children(func() {
 			chev := iconChevronRight
 			if expanded {
 				chev = iconChevronDown
 			}
-			toggleBtn := ui.ButtonBase(c.Key("board-done-toggle")).
+			toggleBtn := ui.ButtonBase().Key("board-done-toggle").
 				Label(tr("已完成")).
 				Expanded(expanded).
-				Height(26).Padding(0, 8).Gap(6).Radius(6).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Transition(colorMotion())
-			switch {
-			case toggleBtn.Pressed():
-				toggleBtn.Background(t.SurfacePressed)
-			case toggleBtn.Hovered():
-				toggleBtn.Background(t.SurfaceHover)
-			}
+				Style(style.Height(26), style.Padding(0, 8), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+				Style(colorMotion())
+			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+			toggleBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
 			toggleBtn.Children(func() {
-				ui.Icon(c, chev).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-				boardStatusDot(c, boardDone, 7)
-				ui.Text(c, tr("已完成")).FontSize(13).FontWeight(600).TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, fmt.Sprintf("%d", len(doneTasks))).FontSize(12).FontFeatures("tnum").
-					TextColor(t.TextMuted.Alpha(0.8)).SingleLine()
+				ui.Icon(chev).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				boardStatusDot(boardDone, 7)
+				ui.Text(tr("已完成")).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Textf("%d", len(doneTasks)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.
+					TextMuted.Alpha(0.8)), style.SingleLine(true))
 			})
-			if toggleBtn.Clicked() {
+			// TODO(mygo 1.0): this handler changes a.board.doneExpanded, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			toggleBtn.OnClick(func() {
 				a.board.doneExpanded = !expanded
-			}
+			})
 
-			ui.Box(c).Grow(1)
+			ui.Box().Style(style.Grow(1))
 
 			if expanded && len(doneTasks) > 0 {
-				archBtn := ui.ButtonBase(c.Key("board-done-archive")).
+				archBtn := ui.ButtonBase().Key("board-done-archive").
 					Label(tr("归档已完成任务")).
-					Height(26).Padding(0, 10).Gap(5).Radius(6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Transition(colorMotion())
-				switch {
-				case archBtn.Pressed():
-					archBtn.Background(t.SurfacePressed)
-				case archBtn.Hovered():
-					archBtn.Background(t.SurfaceHover)
-				}
+					Style(style.Height(26), style.Padding(0, 10), style.Gap(5), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+					Style(colorMotion())
+				// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+				archBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
 				archBtn.Children(func() {
-					ui.Icon(c, iconArchive).Size(13, 13).TextColor(t.TextMuted).Shrink(0)
-					ui.Text(c, tr("归档已完成任务")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+					ui.Icon(iconArchive).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					ui.Text(tr("归档已完成任务")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				})
-				if archBtn.Clicked() {
+				archBtn.OnClick(func() {
 					ids := make([]string, 0, len(doneTasks))
 					for _, task := range doneTasks {
 						if !task.Archived {
@@ -947,7 +1060,7 @@ func (a *app) boardDoneSection(c *ui.Context, doneTasks []boardTask, expanded, s
 							a.pendingToast = fmt.Sprintf(tr("已归档 %d 个任务"), count)
 						}
 					})
-				}
+				})
 			}
 		})
 
@@ -955,104 +1068,90 @@ func (a *app) boardDoneSection(c *ui.Context, doneTasks []boardTask, expanded, s
 			return
 		}
 		if len(doneTasks) == 0 {
-			ui.Text(c, tr("暂无已完成任务")).FontSize(12.5).TextColor(t.TextMuted.Alpha(0.8)).Padding(4, 10)
+			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(tr("暂无已完成任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted.Alpha(0.8)), style.Padding(4, 10))
 			return
 		}
 		renderList := func() {
-			ui.Column(c.Key("board-done-list")).FillWidth().Gap(4).Children(func() {
+			ui.Column().Key("board-done-list").Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
 				for _, task := range doneTasks {
-					a.boardShelfRow(c, task, true)
+					a.boardShelfRow(task, true)
 				}
 			})
 		}
 		if scrollable {
-			ui.Scroll(c.Key("board-done-scroll")).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Children(renderList)
+			ui.ScrollView().Key("board-done-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(renderList)
 			return
 		}
 		renderList()
 	})
 }
 
-func (a *app) boardShelfRow(c *ui.Context, task boardTask, isDone bool) {
-	t := c.Theme()
+func (a *app) boardShelfRow(task boardTask, isDone bool) {
 	selected := a.board.selectedID == task.ID
 	prefix := "board-hold-row-"
 	if isDone {
 		prefix = "board-done-row-"
 	}
-	row := ui.ButtonBase(c.Key(prefix+task.ID)).
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	row := ui.ButtonBase().Key(prefix+task.ID).
 		Label(task.ID+" "+task.Title).
-		FillWidth().Padding(7, 10).Gap(8).Radius(7).
-		AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).
+		Style(style.Width(style.Fill), style.Padding(7, 10), style.Gap(8), style.Radius(7), style.Align(style.Center), style.Justify(style.Start), style.Cursor(style.CursorPointer)).
 		Drag(boardTaskDrag{taskID: task.ID, status: task.Status, pinned: false}).
-		Transition(colorMotion())
+		Style(colorMotion())
 
-	switch {
-	case selected:
-		row.Background(t.Accent.Alpha(0.10)).Border(1, t.Accent.Alpha(0.55))
-	case row.Pressed():
-		row.Background(t.SurfacePressed).Border(1, t.Border.Alpha(0.5))
-	case row.Hovered():
-		row.Background(t.SurfaceHover).Border(1, t.Border.Alpha(0.45))
-	default:
-		row.Background(t.Surface.Alpha(0.45)).Border(1, t.Border.Alpha(0.3))
-	}
+	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	row.Style(style.Background(style.Palette.Surface.Alpha(0.45)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.3)), style.When(func() bool { return selected }, style.Background(style.Palette.Accent.Alpha(0.10)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.55))), style.When(func() bool { return !(selected) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.45)))), style.When(func() bool { return !(selected) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)))))
 
-	restoreClicked := false
 	row.Children(func() {
 		if isDone {
-			ui.Icon(c, iconCheckCircle2).Size(14, 14).TextColor(t.Success.Alpha(0.75)).Shrink(0)
+			// TODO(mygo 1.0): .TextColor(style.Palette.Success.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Icon(iconCheckCircle2).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.Success.Alpha(0.75)), style.NoShrink(true))
 		} else {
-			boardStatusDot(c, boardHold, 7)
+			boardStatusDot(boardHold, 7)
 		}
 		repos := boardTaskAllRepos(task)
 		if a.board.repoFilter == "" && len(repos) > 0 {
-			boardRepoDot(c, repos[0], 6)
+			boardRepoDot(repos[0], 6)
 		}
-		ui.Text(c, task.ID).Font(currentMonoFont()).FontSize(11.5).TextColor(t.TextMuted.Alpha(0.85)).SingleLine().Shrink(0)
-		titleCol := t.TextMuted
+		// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(task.ID).Style(style.Font(currentMonoFont()), style.FontSize(11.5), style.TextColor(style.Palette.TextMuted.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
+		titleCol := style.Palette.TextMuted
 		if !isDone {
-			titleCol = t.Text.Alpha(0.88)
+			titleCol = style.Palette.Text.Alpha(0.88)
 		}
-		ui.Text(c, task.Title).FontSize(13).TextColor(titleCol).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(task.Title).Style(style.FontSize(13), style.TextColor(titleCol), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 		if task.Priority != boardPriorityNone && !isDone {
-			boardPriorityPill(c, prefix+"prio-"+task.ID, task.Priority, 11)
+			boardPriorityPill(prefix+"prio-"+task.ID, task.Priority, 11)
 		}
 		if task.Archived {
-			ui.Text(c, tr("已归档")).FontSize(11.5).TextColor(t.TextMuted.Alpha(0.75)).SingleLine().Shrink(0)
+			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(tr("已归档")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted.Alpha(0.75)), style.SingleLine(true), style.NoShrink(true))
 		}
-		restoreBtn := ui.ButtonBase(c.Key(prefix+"restore-"+task.ID)).
+		restoreBtn := ui.ButtonBase().Key(prefix+"restore-"+task.ID).
 			Label(tr("移回待办")).Tooltip(tr("移回待办")).
-			Size(22, 22).Radius(5).Center().Shrink(0).
-			Cursor(ui.CursorPointer).Transition(colorMotion())
-		restoreFg := t.TextMuted.Alpha(0.75)
-		switch {
-		case restoreBtn.Pressed():
-			restoreBtn.Background(t.SurfacePressed)
-			restoreFg = t.Text
-		case restoreBtn.Hovered():
-			restoreBtn.Background(t.SurfaceHover)
-			restoreFg = t.Accent
-		}
+			Style(style.Width(22), style.Height(22), style.Radius(5), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).Style(colorMotion())
+
+		// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+		restoreBtn.Style(style.TextColor(style.Palette.TextMuted), style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)), style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text)))
 		restoreBtn.Children(func() {
-			ui.Icon(c, iconRotateCcw).Size(13, 13).TextColor(restoreFg)
+			// TODO(mygo 1.0): .TextColor(restoreFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Icon(iconRotateCcw).Style(style.Width(13), style.Height(13))
 		})
-		if restoreBtn.Clicked() {
-			restoreClicked = true
-		}
+		restoreBtn.OnClick(func() {
+			next, archived := boardTodo, false
+			a.applyBoardTaskPatch(task.ID, boardTaskPatch{Status: &next, Archived: &archived})
+		})
 	})
 
-	if restoreClicked {
-		next, archived := boardTodo, false
-		a.applyBoardTaskPatch(task.ID, boardTaskPatch{Status: &next, Archived: &archived})
-		return
-	}
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.selectBoardTask(task.ID)
-	}
+	})
 }
 
-func drawBoardDropLine(p *ui.Painter, r ui.Rect, after bool, accent ui.Color) {
+func drawBoardDropLine(p *ui.Painter, r ui.Rect, after bool, accent style.Color) {
 	y := r.Y + 2
 	if after {
 		y = r.Y + r.H - 2
@@ -1102,12 +1201,13 @@ func (a *app) boardRepoActiveBranch(repo string) string {
 	return ""
 }
 
-func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
+func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
+	c := ui.Current()
 	task := wallCard.task
 	t := c.Theme()
 	selected := a.board.selectedID == task.ID
 	isFocus := task.Pinned && task.Status != boardDone && task.Status != boardHold
-	stCol := boardStatusColor(c, task.Status)
+	stCol := boardStatusColor(task.Status)
 
 	recentPulse := false
 	if ts, ok := a.board.recentUpdated[task.ID]; ok && time.Since(ts) < 12*time.Second {
@@ -1116,68 +1216,77 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 
 	const radius = float32(14)
 
-	primaryText := t.Text
-	mutedText := t.TextMuted
-	accentOnCard := t.Accent
-	chipBg := t.Surface.Alpha(0.85)
-	chipHoverBg := t.SurfaceHover
-	chipBorder := t.Border.Alpha(0.6)
-	dividerCol := t.Border.Alpha(0.55)
-	actionHoverBg := t.SurfaceHover
-	actionPillBg := t.Surface.Alpha(0.88)
+	primaryText := style.Palette.Text
+	mutedText := style.Palette.TextMuted
+	accentOnCard := style.Palette.Accent
+	chipBg := style.Palette.Surface.Alpha(0.85)
+	chipHoverBg := style.Palette.SurfaceHover
+	chipBorder := style.Palette.Border.Alpha(0.6)
+	dividerCol := style.Palette.Border.Alpha(0.55)
+	actionHoverBg := style.Palette.SurfaceHover
+	actionPillBg := style.Palette.Surface.Alpha(0.88)
 
 	if isFocus {
-		accentOnCard = ui.Hex("#60A5FA")
+		accentOnCard = style.Hex("#60A5FA")
 		if t.Dark {
-			primaryText = ui.Hex("#F5F6FA")
-			mutedText = ui.Hex("#A5AAB8")
+			primaryText = style.Hex("#F5F6FA")
+			mutedText = style.Hex("#A5AAB8")
 		} else {
-			primaryText = ui.Hex("#F4F5F7")
-			mutedText = ui.Hex("#A1A6B3")
+			primaryText = style.Hex("#F4F5F7")
+			mutedText = style.Hex("#A1A6B3")
 		}
-		chipBg = ui.RGBA(255, 255, 255, 0.08)
-		chipHoverBg = ui.RGBA(255, 255, 255, 0.14)
-		chipBorder = ui.RGBA(255, 255, 255, 0.14)
-		dividerCol = ui.RGBA(255, 255, 255, 0.14)
-		actionHoverBg = ui.RGBA(255, 255, 255, 0.14)
-		actionPillBg = ui.RGBA(255, 255, 255, 0.09)
+		chipBg = style.RGBA(255, 255, 255, 0.08)
+		chipHoverBg = style.RGBA(255, 255, 255, 0.14)
+		chipBorder = style.RGBA(255, 255, 255, 0.14)
+		dividerCol = style.RGBA(255, 255, 255, 0.14)
+		actionHoverBg = style.RGBA(255, 255, 255, 0.14)
+		actionPillBg = style.RGBA(255, 255, 255, 0.09)
 	}
 
 	// The card is a group, not one big button: its copy, pin, done and
 	// checklist actions must stay reachable to assistive technology, which
 	// reads nothing inside a button. A click anywhere else still opens it.
-	card := ui.ButtonBase(c.Key("board-card-" + task.ID)).
-		Label(task.ID + " " + task.Title).
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	card := ui.ButtonBase().Key("board-card-"+task.ID).
+		Label(task.ID+" "+task.Title).
 		Role(ui.RoleGroup).
-		FillWidth().
-		Radius(radius).
-		Cursor(ui.CursorPointer).
+		Style(style.Width(style.Fill), style.Radius(radius), style.Cursor(style.CursorPointer)).
 		Drag(boardTaskDrag{taskID: task.ID, status: task.Status, pinned: isFocus}).
-		Transition(boardCardMotion(task.ID))
-	// The card keeps its identity for focus and assistive technology, and the
-	// wall reads the height it took once the frame is laid out.
-	card.Bind(a.boardWallCardHandle(task.ID))
-	a.boardWallNoteBuilt(c, task.ID)
+		Style(boardCardMotion(task.ID))
+	// The card keeps its identity for focus and assistive technology, and
+	// follows the size it takes so the wall can lay cards out from the real
+	// heights instead of the estimate.
+	card.Ref(a.boardWallCardHandle(task.ID))
+	a.boardWallTrackCard(card, task.ID, wallCard.signature, wallCard.width)
 	if selected {
-		card.Padding(14, 15)
+		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+		card.Style(style.Padding(14, 15))
 	} else {
-		card.Padding(15, 16)
+		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+		card.Style(style.Padding(15, 16))
 	}
 
 	switch {
 	case isFocus:
 		if t.Dark {
-			card.LinearGradient(ui.LinearGradient{From: ui.Hex("#252A3A"), To: ui.Hex("#1A1D28"), Angle: 155, Oklab: true})
+			// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
+			card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#252A3A"), To: style.Hex("#1A1D28"), Angle: 155, Oklab: true}))
 		} else {
-			card.LinearGradient(ui.LinearGradient{From: ui.Hex("#222633"), To: ui.Hex("#171922"), Angle: 155, Oklab: true})
+			// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
+			card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#222633"), To: style.Hex("#171922"), Angle: 155, Oklab: true}))
 		}
-		card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.14))
+		// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+		card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.14), Inset: true}))
 	case t.Dark:
-		card.LinearGradient(ui.LinearGradient{From: ui.Hex("#1D2028"), To: ui.Hex("#171920"), Angle: 180})
-		card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.06))
+		// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
+		card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#1D2028"), To: style.Hex("#171920"), Angle: 180}))
+		// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+		card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.06), Inset: true}))
 	default:
-		card.LinearGradient(ui.LinearGradient{From: ui.Hex("#FFFFFF"), To: ui.Hex("#FCFBF9"), Angle: 180})
-		card.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.95))
+		// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
+		card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#FFFFFF"), To: style.Hex("#FCFBF9"), Angle: 180}))
+		// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+		card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.95), Inset: true}))
 	}
 
 	card.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1191,8 +1300,8 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 				Radius: min(max(r.W*0.65, 160), 280),
 				Oklab:  true,
 				Stops: []ui.GradientStop{
-					{Color: t.Warning.Alpha(0.14), At: 0},
-					{Color: ui.Transparent, At: 1},
+					{Color: style.Palette.Warning.Alpha(0.14), At: 0},
+					{Color: style.Transparent, At: 1},
 				},
 			}, radius)
 		case task.Status == boardReview || task.Status == boardDoing:
@@ -1206,142 +1315,139 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 				Oklab:  true,
 				Stops: []ui.GradientStop{
 					{Color: stCol.Alpha(glowAlpha), At: 0},
-					{Color: ui.Transparent, At: 1},
+					{Color: style.Transparent, At: 1},
 				},
 			}, radius)
 		}
 	})
 
-	hovered := card.Hovered()
-	dragging := card.Dragging()
-	liftTarget := float32(0)
-	if hovered && !dragging {
-		liftTarget = -2
-	}
-	if liftY := card.AnimateTo("hover-lift", liftTarget, boardSpring); liftY != 0 {
-		card.Translate(0, liftY)
-	}
-	if dragging {
-		card.Opacity(0.42).Cursor(ui.CursorGrabbing)
-	}
-
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	hovered, dragging := ui.NewSignal(false), ui.NewSignal(false)
+	card.OnHover(hovered.Set).OnDragging(dragging.Set)
+	card.Style(
+		style.When(func() bool { return hovered.Get() && !dragging.Get() }, style.Y(-2)),
+		style.When(dragging.Get, style.Opacity(0.42), style.Cursor(style.CursorGrabbing)),
+	)
 	switch {
 	case selected:
-		card.Border(2, t.Accent).Shadow(0, 0, 0, 3, t.Accent.Alpha(0.20))
+		card.Style(style.BorderWidth(2), style.BorderColor(style.Palette.Accent),
+			style.Shadow(style.BoxShadow{Spread: 3, Color: style.Palette.Accent.Alpha(0.20)}),
+		)
 	case isFocus:
-		if hovered {
-			card.Border(1, t.Warning.Alpha(0.85)).
-				Shadow(0, 4, 10, 0, ui.RGBA(15, 23, 42, 0.22)).
-				Shadow(0, 16, 34, -4, ui.RGBA(15, 23, 42, 0.30))
-		} else {
-			card.Border(1, ui.RGBA(255, 255, 255, 0.14)).
-				BorderLinearGradient(ui.LinearGradient{
-					From:  t.Warning.Alpha(0.55),
-					To:    ui.RGBA(255, 255, 255, 0.08),
-					Angle: 165,
-					Oklab: true,
-				}).
-				Shadow(0, 2, 6, 0, ui.RGBA(15, 23, 42, 0.18)).
-				Shadow(0, 10, 24, -4, ui.RGBA(15, 23, 42, 0.22))
-		}
-	case hovered:
-		if t.Dark {
-			card.Border(1, t.Accent.Alpha(0.50)).
-				Shadow(0, 4, 10, 0, ui.RGBA(0, 0, 0, 0.30)).
-				Shadow(0, 14, 30, -4, ui.RGBA(0, 0, 0, 0.40))
-		} else {
-			card.Border(1, t.Accent.Alpha(0.38)).
-				Shadow(0, 2, 4, 0, ui.RGBA(15, 23, 42, 0.06)).
-				Shadow(0, 12, 28, -4, ui.RGBA(15, 23, 42, 0.11))
-		}
+		card.Style(style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, 0.14)),
+			ui.BorderGradient(ui.LinearGradient{From: style.Palette.Warning.Alpha(0.55), To: style.RGBA(255, 255, 255, 0.08), Angle: 165, Oklab: true}),
+			style.Shadow(
+				style.BoxShadow{Y: 2, Blur: 6, Color: style.RGBA(15, 23, 42, 0.18)},
+				style.BoxShadow{Y: 10, Blur: 24, Spread: -4, Color: style.RGBA(15, 23, 42, 0.22)},
+			),
+			style.Hover(style.BorderColor(style.Palette.Warning.Alpha(0.85)),
+				style.Shadow(
+					style.BoxShadow{Y: 4, Blur: 10, Color: style.RGBA(15, 23, 42, 0.22)},
+					style.BoxShadow{Y: 16, Blur: 34, Spread: -4, Color: style.RGBA(15, 23, 42, 0.30)},
+				)),
+		)
 	default:
+		card.Style(style.BorderWidth(1), style.BorderColor(style.LightDark(style.RGBA(15, 23, 42, 0.085), style.RGBA(255, 255, 255, 0.08))),
+			style.Shadow(
+				style.BoxShadow{Y: 2, Blur: 5, Color: style.LightDark(style.RGBA(15, 23, 42, 0.05), style.RGBA(0, 0, 0, 0.24))},
+				style.BoxShadow{Y: 8, Blur: 20, Spread: -4, Color: style.LightDark(style.RGBA(15, 23, 42, 0.06), style.RGBA(0, 0, 0, 0.28))},
+			),
+			style.Hover(style.BorderColor(style.Palette.Accent.Alpha(0.45)),
+				style.Shadow(
+					style.BoxShadow{Y: 4, Blur: 8, Color: style.LightDark(style.RGBA(15, 23, 42, 0.06), style.RGBA(0, 0, 0, 0.30))},
+					style.BoxShadow{Y: 13, Blur: 29, Spread: -4, Color: style.LightDark(style.RGBA(15, 23, 42, 0.11), style.RGBA(0, 0, 0, 0.40))},
+				)),
+		)
 		if t.Dark {
-			card.Border(1, ui.RGBA(255, 255, 255, 0.08)).
-				BorderLinearGradient(ui.LinearGradient{
-					From:  ui.RGBA(255, 255, 255, 0.13),
-					To:    ui.RGBA(255, 255, 255, 0.04),
-					Angle: 180,
-				}).
-				Shadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, 0.24)).
-				Shadow(0, 8, 22, -4, ui.RGBA(0, 0, 0, 0.28))
-		} else {
-			card.Border(1, ui.RGBA(15, 23, 42, 0.085)).
-				Shadow(0, 1, 2, 0, ui.RGBA(15, 23, 42, 0.05)).
-				Shadow(0, 6, 18, -3, ui.RGBA(15, 23, 42, 0.06))
+			card.Style(ui.BorderGradient(ui.LinearGradient{From: style.RGBA(255, 255, 255, 0.13), To: style.RGBA(255, 255, 255, 0.04), Angle: 180}))
 		}
 	}
 	if recentPulse && !selected {
-		card.Shadow(0, 0, 12, 2, t.Accent.Alpha(0.24))
+		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+		card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 12, Spread: 2, Color: style.Palette.Accent.Alpha(0.24)}))
 	}
 
-	var moveStatus boardStatus
-	hasMove := false
-	doPinToggle := false
-	doCopyCtx := false
-	doArchive := false
-	doUnarchive := false
-	doDelete := false
+	copyContext := func() {
+		c.WriteClipboard(formatBoardAgentContext(task))
+		c.Toast(tr("已复制 Agent 上下文"))
+	}
+	togglePin := func() {
+		next := !task.Pinned
+		a.applyBoardTaskPatch(task.ID, boardTaskPatch{Pinned: &next})
+	}
+	toggleDone := func() {
+		next := boardDone
+		if task.Status == boardDone {
+			next = boardTodo
+		}
+		a.applyBoardTaskPatch(task.ID, boardTaskPatch{Status: &next})
+	}
 
 	card.ContextMenu(func(m *ui.Menu) {
 		for _, st := range boardStatuses {
 			target := st
-			if m.Item(tr("移至") + " " + tr(boardStatusLabel(target))).Checked(task.Status == target).Disabled(task.Status == target).Chosen() {
-				moveStatus = target
-				hasMove = true
-			}
+			// TODO(mygo 1.0): this handler changes moveStatus, hasMove, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			m.Item(tr("移至") + " " + tr(boardStatusLabel(target))).Checked(task.Status == target).Disabled(task.Status == target).OnClick(func() {
+				a.applyBoardTaskPatch(task.ID, boardTaskPatch{Status: &target})
+			})
 		}
 		m.Separator()
 		pinLabel := tr("置顶聚焦")
 		if task.Pinned {
 			pinLabel = tr("取消置顶")
 		}
-		if m.Item(pinLabel).Chosen() {
-			doPinToggle = true
-		}
-		if m.Item(tr("复制 Agent 上下文")).Chosen() {
-			doCopyCtx = true
-		}
-		if m.Item(tr("复制任务编号")).Chosen() {
-			c.Services().WriteClipboard(task.ID)
+		// TODO(mygo 1.0): this handler changes doPinToggle, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		m.Item(pinLabel).OnClick(func() {
+			togglePin()
+		})
+		// TODO(mygo 1.0): this handler changes doCopyCtx, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		m.Item(tr("复制 Agent 上下文")).OnClick(func() {
+			copyContext()
+		})
+		m.Item(tr("复制任务编号")).OnClick(func() {
+			// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+			c.WriteClipboard(task.ID)
 			c.Toast(tr("已复制任务编号"))
-		}
+		})
 		if task.Archived {
-			if m.Item(tr("取消归档")).Chosen() {
-				doUnarchive = true
-			}
+			// TODO(mygo 1.0): this handler changes doUnarchive, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			m.Item(tr("取消归档")).OnClick(func() {
+				archived := false
+				a.applyBoardTaskPatch(task.ID, boardTaskPatch{Archived: &archived})
+			})
 		} else if task.Status == boardDone || task.Status == boardHold {
-			if m.Item(tr("归档任务")).Chosen() {
-				doArchive = true
-			}
+			// TODO(mygo 1.0): this handler changes doArchive, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			m.Item(tr("归档任务")).OnClick(func() {
+				archived := true
+				a.applyBoardTaskPatch(task.ID, boardTaskPatch{Archived: &archived})
+			})
 		}
-		if m.Item(tr("删除任务")).Chosen() {
-			doDelete = true
-		}
+		// TODO(mygo 1.0): this handler changes doDelete, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		m.Item(tr("删除任务")).OnClick(func() {
+			a.board.deleteTaskID = task.ID
+		})
 	})
-
-	copyClicked := false
-	pinClicked := false
-	checkClicked := false
-	var toggledItem *boardChecklistItem
-	var clickedCommit *boardCommitLink
 
 	repos, checklist := wallCard.repos, wallCard.items
 
 	card.Children(func() {
-		ui.Column(c).FillWidth().Gap(9).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(9)).Children(func() {
 			// Card Header
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(6), style.Align(style.Center)).Children(func() {
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if a.board.repoFilter == "" && len(repos) > 0 {
-						boardRepoDot(c, repos[0], 7)
+						boardRepoDot(repos[0], 7)
 						repoText := repoTitle(repos[0])
 						if len(repos) > 1 {
 							repoText += fmt.Sprintf(" +%d", len(repos)-1)
 						}
-						ui.Text(c, repoText).FontSize(11.5).FontWeight(500).TextColor(mutedText).SingleLine().MinWidth(0)
+						ui.Text(repoText).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(mutedText), style.SingleLine(true), style.MinWidth(0))
 					}
-					ui.Text(c, task.ID).Font(currentMonoFont()).FontSize(11.5).TextColor(mutedText.Alpha(0.85)).SingleLine().Shrink(0)
+					// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(task.ID).Style(style.Font(currentMonoFont()), style.FontSize(11.5), style.TextColor(mutedText.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
 					if hero {
+						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if chosen, branch := a.boardCardBranch(repos); branch != "" {
 							label := branch
 							if len(repos) > 1 {
@@ -1349,116 +1455,71 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 								// say whose it is once the project row is hidden.
 								label = repoTitle(chosen) + " · " + branch
 							}
-							ui.Row(c).Padding(1, 6).Gap(4).Radius(9).Background(chipBg).
-								AlignItems(ui.Center).Shrink(0).
+							// TODO(mygo 1.0): .Background(chipBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Row().Style(style.Padding(1, 6), style.Gap(4), style.Radius(9), style.Background(chipBg), style.Align(style.Center), style.NoShrink(true)).
 								Tooltip(repoTitle(chosen) + " · " + branch + "\n" + chosen).
 								Children(func() {
-									boardRepoDot(c, chosen, 6)
-									ui.Icon(c, iconGitBranch).Size(10.5, 10.5).TextColor(mutedText).Shrink(0)
-									ui.Text(c, label).FontSize(11).TextColor(mutedText).SingleLine()
+									boardRepoDot(chosen, 6)
+									ui.Icon(iconGitBranch).Style(style.Width(10.5), style.Height(10.5), style.TextColor(mutedText), style.NoShrink(true))
+									ui.Text(label).Style(style.FontSize(11), style.TextColor(mutedText), style.SingleLine(true))
 								})
 						}
 					}
 				})
 
 				// Quiet-at-rest floating action capsule: Copy Agent Context, Pin/Unpin, Mark Done
-				actionRow := ui.Row(c.Key("board-card-actions-" + task.ID)).Gap(2).Padding(2).Radius(8).
-					AlignItems(ui.Center).Shrink(0).Transition(colorMotion())
-				var actionActive bool
+				actionRow := ui.Row().Key("board-card-actions-"+task.ID).Style(style.Gap(2), style.Padding(2), style.Radius(8), style.Align(style.Center), style.NoShrink(true)).Style(colorMotion())
+				actionRow.Style(style.When(func() bool { return hovered.Get() || selected }, style.Background(actionPillBg)))
 				actionRow.Children(func() {
-					copyBtn := ui.ButtonBase(c.Key("board-card-copy-ctx-"+task.ID)).
-						Label(tr("复制 Agent 上下文")).Tooltip(tr("复制 Agent 上下文")).
-						Size(22, 22).Radius(6).Center().Shrink(0).
-						Cursor(ui.CursorPointer).Transition(colorMotion())
-					if copyBtn.Clicked() {
-						copyClicked = true
-						copyBtn.Jump("copied", 1)
-					}
-					copied := copyBtn.AnimateTo("copied", 0, ui.Animation{Duration: 2 * time.Second}) > 0
-					copyIcon := iconCopy
-					copyFg := mutedText.Alpha(0.75)
-					if copied {
-						copyIcon = iconCheck
-						copyFg = t.Success
-						copyBtn.Background(t.Success.Alpha(0.16))
-					} else if copyBtn.Hovered() || copyBtn.Pressed() {
-						copyBtn.Background(actionHoverBg)
-						copyFg = primaryText
-					} else if hovered || selected {
-						copyFg = mutedText
-					}
-					if copied || hovered || selected || copyBtn.Hovered() {
-						copyBtn.Opacity(1)
-					} else {
-						copyBtn.Opacity(0.22)
-					}
-					copyBtn.Children(func() {
-						ui.Icon(c, copyIcon).Size(12.5, 12.5).TextColor(copyFg)
-					})
-
-					pinTip := tr("置顶聚焦")
-					pinIcon := iconStar
-					pinFg := mutedText.Alpha(0.75)
-					if task.Pinned {
-						pinTip = tr("取消置顶")
-						pinIcon = iconStarFilled
-						pinFg = t.Warning
-					}
-					pinBtn := ui.ButtonBase(c.Key("board-card-pin-"+task.ID)).
-						Label(pinTip).Tooltip(pinTip).
-						Size(22, 22).Radius(6).Center().Shrink(0).
-						Cursor(ui.CursorPointer).Transition(colorMotion())
-					if pinBtn.Hovered() || pinBtn.Pressed() {
-						pinBtn.Background(actionHoverBg)
-						if !task.Pinned {
-							pinFg = t.Warning
+					copied := ui.NewSignal(false)
+					var cancelCopy func()
+					ui.OnCleanup(func() {
+						if cancelCopy != nil {
+							cancelCopy()
 						}
-					} else if !task.Pinned && (hovered || selected) {
-						pinFg = mutedText
-					}
-					if task.Pinned || hovered || selected || pinBtn.Hovered() {
-						pinBtn.Opacity(1)
-					} else {
-						pinBtn.Opacity(0.22)
-					}
-					pinBtn.Children(func() {
-						ui.Icon(c, pinIcon).Size(13, 13).TextColor(pinFg)
 					})
-					if pinBtn.Clicked() {
-						pinClicked = true
+					actionButton := func(key, tip string, active func() bool, glyph func() *ui.SVG, fg, bg style.Color, size float32, action func()) {
+						b := ui.ButtonBase().Key(key + task.ID).Label(tip).Tooltip(tip)
+						over := ui.NewSignal(false)
+						b.OnHover(over.Set).OnClick(action).Style(
+							style.Width(22), style.Height(22), style.Radius(6), style.Align(style.Center), style.Justify(style.Center),
+							style.NoShrink(true), style.Cursor(style.CursorPointer), colorMotion(),
+							style.TextColor(mutedText.Alpha(0.75)),
+							style.When(func() bool { return hovered.Get() || selected }, style.TextColor(mutedText)),
+							style.Hover(style.Background(bg), style.TextColor(fg)),
+							style.Pressed(style.Background(bg), style.TextColor(fg)),
+							ui.LiveOpacity(func() float32 {
+								if hovered.Get() || selected || over.Get() || active() {
+									return 1
+								}
+								return 0.22
+							}),
+							style.When(active, style.TextColor(fg)),
+						)
+						b.Children(func() { ui.Icon(glyph).Style(style.Width(size), style.Height(size)) })
 					}
-
-					chkTip := tr("标记为已完成")
-					chkBtn := ui.ButtonBase(c.Key("board-card-check-"+task.ID)).
-						Label(chkTip).Tooltip(chkTip).
-						Size(22, 22).Radius(11).Center().Shrink(0).
-						Cursor(ui.CursorPointer).Transition(colorMotion())
-					chkIcon := iconCircle
-					chkColor := mutedText.Alpha(0.7)
-					if chkBtn.Hovered() || chkBtn.Pressed() {
-						chkIcon = iconCheckCircle2
-						chkColor = t.Success
-						chkBtn.Background(t.Success.Alpha(0.16))
-					} else if hovered || selected {
-						chkColor = mutedText
-					}
-					if hovered || selected || chkBtn.Hovered() {
-						chkBtn.Opacity(1)
-					} else {
-						chkBtn.Opacity(0.22)
-					}
-					chkBtn.Children(func() {
-						ui.Icon(c, chkIcon).Size(14, 14).TextColor(chkColor)
+					actionButton("board-card-copy-ctx-", tr("复制 Agent 上下文"), copied.Get, func() *ui.SVG {
+						if copied.Get() {
+							return iconCheck
+						}
+						return iconCopy
+					}, style.Palette.Success, actionHoverBg, 12.5, func() {
+						copyContext()
+						copied.Set(true)
+						if cancelCopy != nil {
+							cancelCopy()
+						}
+						cancelCopy = c.After(2*time.Second, func() { copied.Set(false) })
 					})
-					if chkBtn.Clicked() {
-						checkClicked = true
+					pinTip, pinIcon := tr("置顶聚焦"), iconStar
+					if task.Pinned {
+						pinTip, pinIcon = tr("取消置顶"), iconStarFilled
 					}
-
-					actionActive = hovered || selected || copyBtn.Hovered() || pinBtn.Hovered() || chkBtn.Hovered()
+					actionButton("board-card-pin-", pinTip, func() bool { return task.Pinned }, func() *ui.SVG { return pinIcon },
+						style.Palette.Warning, actionHoverBg, 13, togglePin)
+					actionButton("board-card-check-", tr("标记为已完成"), func() bool { return false }, func() *ui.SVG { return iconCircle },
+						style.Palette.Success, style.Palette.Success.Alpha(0.16), 14, toggleDone)
 				})
-				if actionActive {
-					actionRow.Background(actionPillBg)
-				}
 			})
 
 			// Title
@@ -1470,32 +1531,36 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 				titleWeight = 700
 				titleLH = 1.35
 			}
-			ui.Text(c, task.Title).FontSize(titleSize).FontWeight(titleWeight).LineHeight(titleLH).
-				MaxLines(2).FillWidth().MinWidth(0).TextColor(primaryText)
+			ui.Text(task.Title).Style(style.FontSize(titleSize), style.FontWeight(style.Weight(titleWeight)), style.LineHeight(titleLH), style.MaxLines(2), style.Width(style.Fill), style.MinWidth(0), style.TextColor(primaryText))
 
 			// Priority & Due chips
 			dueParsed, dueState, hasDue := boardTaskDueInfo(task.DueDate, task.Status == boardDone || task.Archived, time.Now())
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if task.Priority != boardPriorityNone || hasDue || task.Archived {
-				ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
 					if task.Priority != boardPriorityNone {
-						boardPriorityPill(c, "board-card-prio-"+task.ID, task.Priority, 11.5)
+						boardPriorityPill("board-card-prio-"+task.ID, task.Priority, 11.5)
 					}
 					if hasDue {
-						dueText, dueTip, dueFg, dueBg := boardCardDueAppearance(c, task.DueDate, dueParsed, dueState)
-						dueChip := ui.Row(c.Key("board-card-due-"+task.ID)).Padding(2, 7).Gap(4).Radius(4).
-							Background(dueBg).AlignItems(ui.Center).Shrink(0).Tooltip(dueTip)
+						dueText, dueTip, dueFg, dueBg := boardCardDueAppearance(task.DueDate, dueParsed, dueState)
+						// TODO(mygo 1.0): .Background(dueBg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						dueChip := ui.Row().Key("board-card-due-"+task.ID).Style(style.Padding(2, 7), style.Gap(4), style.Radius(4), style.Background(dueBg), style.Align(style.Center), style.NoShrink(true)).Tooltip(dueTip)
 						dueChip.Children(func() {
-							ui.Icon(c, iconCalendar).Size(11, 11).TextColor(dueFg).Shrink(0)
-							lbl := ui.Text(c, dueText).FontSize(11.5).TextColor(dueFg).FontFeatures("tnum").SingleLine()
+							// TODO(mygo 1.0): .TextColor(dueFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Icon(iconCalendar).Style(style.Width(11), style.Height(11), style.TextColor(dueFg), style.NoShrink(true))
+							// TODO(mygo 1.0): .TextColor(dueFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							lbl := ui.Text(dueText).Style(style.FontSize(11.5), style.TextColor(dueFg), style.FontFeatures("tnum"), style.SingleLine(true))
 							if dueState == boardDueOverdue || dueState == boardDueToday {
-								lbl.FontWeight(600)
+								// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+								lbl.Style(style.FontWeight(600))
 							} else {
-								lbl.FontWeight(500)
+								// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+								lbl.Style(style.FontWeight(500))
 							}
 						})
 					}
 					if task.Archived {
-						ui.Text(c, tr("已归档")).FontSize(11.5).TextColor(mutedText).SingleLine()
+						ui.Text(tr("已归档")).Style(style.FontSize(11.5), style.TextColor(mutedText), style.SingleLine(true))
 					}
 				})
 			}
@@ -1511,63 +1576,63 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 				pct := float32(doneCount) * 100 / float32(len(checklist))
 				barCol := accentOnCard
 				if doneCount == len(checklist) {
-					barCol = t.Success
+					barCol = style.Palette.Success
 				}
-				trackCol := t.Border.Alpha(0.5)
+				trackCol := style.Palette.Border.Alpha(0.5)
 				if isFocus {
-					trackCol = ui.RGBA(255, 255, 255, 0.14)
+					trackCol = style.RGBA(255, 255, 255, 0.14)
 				}
 
-				ui.Column(c.Key("board-card-checklist-" + task.ID)).FillWidth().Gap(3).Children(func() {
-					ui.Row(c.Key("board-card-chk-prog-"+task.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Padding(0, 4, 2, 4).Children(func() {
-						ui.Box(c).Grow(1).MinWidth(0).Height(3).Radius(1.5).Background(trackCol).Clip().Children(func() {
-							ui.Box(c.Key("board-card-chk-fill-" + task.ID)).Height(3).WidthPercent(pct).Radius(1.5).
-								Background(barCol).Transition(ui.ElementTransition{Animation: &boardSpring, Width: true, Colors: true})
+				ui.Column().Key("board-card-checklist-"+task.ID).Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
+					ui.Row().Key("board-card-chk-prog-"+task.ID).Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Padding(0, 4, 2, 4)).Children(func() {
+						// TODO(mygo 1.0): .Background(trackCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Height(3), style.Radius(1.5), style.Background(trackCol), style.Overflow(style.Clip)).Children(func() {
+							// TODO(mygo 1.0): .WidthPercent(pct) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Box().Key("board-card-chk-fill-"+task.ID).Style(style.Height(3), style.Width(style.Percent(pct)), style.Radius(1.5), style.Background(barCol), ui.Animate(&ui.Transition{Animation: boardSpring, Width: true, Colors: true}))
 						})
-						ui.Text(c, fmt.Sprintf("%d/%d", doneCount, len(checklist))).FontSize(11).FontFeatures("tnum").
-							TextColor(mutedText.Alpha(0.85)).SingleLine().Shrink(0)
+						// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Textf("%d/%d", doneCount, len(checklist)).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(mutedText.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
 					})
 					limit := min(len(checklist), 5)
 					for i := range limit {
 						item := checklist[i]
-						rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("board-card-chk-%s-%d", task.ID, item.LineIndex))).
+						rowBtn := ui.ButtonBase().Key(fmt.Sprintf("board-card-chk-%s-%d", task.ID, item.LineIndex)).
 							Label(item.Text).
 							Role(ui.RoleCheckBox).Checked(item.Checked).
-							FillWidth().Padding(3, 5).Gap(6).Radius(5).
-							AlignItems(ui.Center).Justify(ui.Start).
-							Cursor(ui.CursorPointer).Transition(colorMotion())
-						if rowBtn.Hovered() || rowBtn.Pressed() {
-							rowBtn.Background(actionHoverBg)
-						}
+							Style(style.Width(style.Fill), style.Padding(3, 5), style.Gap(6), style.Radius(5), style.Align(style.Center), style.Justify(style.Start), style.Cursor(style.CursorPointer)).Style(colorMotion())
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+						rowBtn.Style(style.Hover(style.Background(actionHoverBg)), style.Pressed(style.Background(actionHoverBg)))
 						rowBtn.Children(func() {
 							if item.Checked {
-								ui.Icon(c, iconCheckCircle2).Size(13.5, 13.5).TextColor(t.Success).Shrink(0)
-								ui.Text(c, item.Text).FontSize(12.5).TextColor(mutedText.Alpha(0.68)).
-									Strikethrough().SingleLine().Grow(1).MinWidth(0)
+								ui.Icon(iconCheckCircle2).Style(style.Width(13.5), style.Height(13.5), style.TextColor(style.Palette.Success), style.NoShrink(true))
+								// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.68)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(item.Text).Style(style.FontSize(12.5), style.TextColor(mutedText.Alpha(0.68)), style.Strikethrough(true), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 							} else {
-								ui.Icon(c, iconCircle).Size(13.5, 13.5).TextColor(mutedText.Alpha(0.75)).Shrink(0)
-								ui.Text(c, item.Text).FontSize(12.5).TextColor(primaryText.Alpha(0.92)).
-									SingleLine().Grow(1).MinWidth(0)
+								// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Icon(iconCircle).Style(style.Width(13.5), style.Height(13.5), style.TextColor(mutedText.Alpha(0.75)), style.NoShrink(true))
+								// TODO(mygo 1.0): .TextColor(primaryText.Alpha(0.92)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(item.Text).Style(style.FontSize(12.5), style.TextColor(primaryText.Alpha(0.92)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 							}
 						})
-						if rowBtn.Clicked() {
-							picked := item
-							toggledItem = &picked
-						}
+						// TODO(mygo 1.0): this handler changes toggledItem, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+						rowBtn.OnClick(func() {
+							a.toggleBoardChecklistItem(task.ID, item)
+						})
 					}
 					if len(checklist) > 5 {
-						ui.Text(c, fmt.Sprintf("+%d", len(checklist)-5)).FontSize(11.5).
-							TextColor(mutedText.Alpha(0.8)).Padding(1, 5).SingleLine()
+						// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Textf("+%d", len(checklist)-5).Style(style.FontSize(11.5), style.TextColor(mutedText.Alpha(0.8)), style.Padding(1, 5), style.SingleLine(true))
 					}
 				})
 			} else if desc := strings.TrimSpace(task.Description); desc != "" {
-				ui.Text(c, desc).FontSize(12.5).LineHeight(1.45).MaxLines(3).
-					FillWidth().MinWidth(0).TextColor(mutedText)
+				ui.Text(desc).Style(style.FontSize(12.5), style.LineHeight(1.45), style.MaxLines(3), style.Width(style.Fill), style.MinWidth(0), style.TextColor(mutedText))
 			}
 
 			// Embedded Recent Commits (latest 1–2)
 			if len(task.Commits) > 0 {
-				ui.Column(c.Key("board-card-commits-" + task.ID)).FillWidth().Gap(4).Children(func() {
+				ui.Column().Key("board-card-commits-"+task.ID).Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+					// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					for _, link := range boardNewestCommits(task.Commits, 2) {
 						short := link.Hash
 						if len(short) > 7 {
@@ -1580,66 +1645,67 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 						// The same commit can hang off a task from two repositories,
 						// so the chip's identity names both.
 						linkKey := boardCommitCacheKey(link.Repo, link.Hash)
-						cBtn := ui.ButtonBase(c.Key("board-card-commit-"+task.ID+"-"+linkKey)).
+						cBtn := ui.ButtonBase().Key("board-card-commit-"+task.ID+"-"+linkKey).
 							Label(label).
 							Tooltip(link.Repo+" @ "+link.Hash).
-							FillWidth().Padding(5, 8).Gap(5).Radius(8).
-							AlignItems(ui.Center).Justify(ui.Start).
-							Cursor(ui.CursorPointer).Transition(colorMotion())
-						if cBtn.Hovered() || cBtn.Pressed() {
-							cBtn.Background(chipHoverBg).Border(1, t.Accent.Alpha(0.5))
-						} else {
-							cBtn.Background(chipBg).Border(1, chipBorder)
-						}
+							Style(style.Width(style.Fill), style.Padding(5, 8), style.Gap(5), style.Radius(8), style.Align(style.Center), style.Justify(style.Start), style.Cursor(style.CursorPointer)).Style(colorMotion())
+						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+						cBtn.Style(style.Background(chipBg), style.BorderWidth(1), style.BorderColor(chipBorder),
+							style.Hover(style.Background(chipHoverBg), style.BorderColor(style.Palette.Accent.Alpha(0.5))),
+							style.Pressed(style.Background(chipHoverBg), style.BorderColor(style.Palette.Accent.Alpha(0.5))),
+						)
 						cBtn.Children(func() {
-							ui.Icon(c, iconGitCommit).Size(12, 12).TextColor(mutedText).Shrink(0)
-							ui.Text(c, short).Font(currentMonoFont()).FontSize(11).TextColor(mutedText).SingleLine().Shrink(0)
+							ui.Icon(iconGitCommit).Style(style.Width(12), style.Height(12), style.TextColor(mutedText), style.NoShrink(true))
+							ui.Text(short).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(mutedText), style.SingleLine(true), style.NoShrink(true))
 							if link.Subject != "" {
-								ui.Text(c, link.Subject).FontSize(11.5).TextColor(primaryText.Alpha(0.9)).SingleLine().Grow(1).MinWidth(0)
+								// TODO(mygo 1.0): .TextColor(primaryText.Alpha(0.9)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Text(link.Subject).Style(style.FontSize(11.5), style.TextColor(primaryText.Alpha(0.9)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 							} else {
-								ui.Box(c).Grow(1)
+								ui.Box().Style(style.Grow(1))
 							}
 							if link.Agent != "" {
-								ui.Row(c).Padding(1, 5).Radius(4).Background(accentOnCard.Alpha(0.14)).Shrink(0).Children(func() {
-									ui.Text(c, link.Agent).FontSize(10.5).FontWeight(500).TextColor(accentOnCard).SingleLine()
+								// TODO(mygo 1.0): .Background(accentOnCard.Alpha(0.14)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+								ui.Row().Style(style.Padding(1, 5), style.Radius(4), style.Background(accentOnCard.Alpha(0.14)), style.NoShrink(true)).Children(func() {
+									ui.Text(link.Agent).Style(style.FontSize(10.5), style.FontWeight(500), style.TextColor(accentOnCard), style.SingleLine(true))
 								})
 							}
 						})
-						if cBtn.Clicked() {
-							copyLink := link
-							clickedCommit = &copyLink
-						}
+						// TODO(mygo 1.0): this handler changes clickedCommit, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+						cBtn.OnClick(func() {
+							a.openBoardCommit(link)
+						})
 					}
 				})
 			}
 
 			// Latest Breakpoint Note
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if latest, ok := latestBoardNote(task.Notes); ok {
 				isHuman := strings.EqualFold(latest.Author, "human") || latest.Author == ""
 				who := latest.Author
 				if isHuman {
 					who = tr("人工")
 				}
-				ui.Column(c.Key("board-card-note-"+task.ID)).FillWidth().Gap(3).
-					Padding(8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(dividerCol).Children(func() {
-					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+				// TODO(mygo 1.0): .BorderColor(dividerCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Column().Key("board-card-note-"+task.ID).Style(style.Width(style.Fill), style.Gap(3), style.Padding(8, 0, 0, 0), style.BorderColor(dividerCol), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Gap(5), style.Align(style.Center)).Children(func() {
 						if !isHuman {
-							ui.Icon(c, iconBot).Size(11.5, 11.5).TextColor(accentOnCard).Shrink(0)
-							ui.Text(c, who).FontSize(11.5).FontWeight(600).TextColor(accentOnCard).SingleLine()
+							ui.Icon(iconBot).Style(style.Width(11.5), style.Height(11.5), style.TextColor(accentOnCard), style.NoShrink(true))
+							ui.Text(who).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(accentOnCard), style.SingleLine(true))
 						} else {
-							ui.Text(c, who).FontSize(11.5).FontWeight(500).TextColor(mutedText).SingleLine()
+							ui.Text(who).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(mutedText), style.SingleLine(true))
 						}
 						if ts := latest.DisplayTime(); !ts.IsZero() {
-							ui.Text(c, "· "+formatBoardRelativeTime(ts)).FontSize(11).
-								Tooltip(ts.Local().Format("2006-01-02 15:04:05")).
-								TextColor(mutedText.Alpha(0.8)).SingleLine().Shrink(0)
+							// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							ui.Text("· "+formatBoardRelativeTime(ts)).Style(style.FontSize(11), style.TextColor(mutedText.Alpha(0.8)), style.SingleLine(true), style.NoShrink(true)).Tooltip(ts.Local().Format("2006-01-02 15:04:05"))
+
 						}
 						if recentPulse {
-							ui.Box(c).Size(6, 6).Radius(3).Background(accentOnCard).Shrink(0)
+							ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(accentOnCard), style.NoShrink(true))
 						}
 					})
-					ui.Text(c, latest.Text).FontSize(12).LineHeight(1.4).MaxLines(2).
-						FillWidth().MinWidth(0).TextColor(mutedText)
+					ui.Text(latest.Text).Style(style.FontSize(12), style.LineHeight(1.4), style.MaxLines(2), style.Width(style.Fill), style.MinWidth(0), style.TextColor(mutedText))
 				})
 			}
 		})
@@ -1648,67 +1714,34 @@ func (a *app) boardCard(c *ui.Context, wallCard boardWallCard, hero bool) bool {
 	// In the default sort a card can be dropped on another to take its place,
 	// inside the same pin group; a status drop there also moves the card. The
 	// other sorts would put it back, so they offer no target.
-	if dragged, over := ui.DragOver[boardTaskDrag](card); over && a.boardCardDropAllowed(dragged, task) {
-		_, y, _ := card.PointerPosition()
-		after := y > card.Bounds().H/2
-		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			drawBoardDropLine(p, r, after, t.Accent)
-		})
-	}
-	if dropped, ok := ui.Drop[boardTaskDrag](card); ok {
-		if a.boardCardDropAllowed(dropped, task) {
-			_, y, _ := card.PointerPosition()
-			a.moveBoardTaskNear(dropped.taskID, task, y > card.Bounds().H/2)
-			return true
+	// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	drop := ui.NewSignal(struct{ visible, after bool }{})
+	card.OnDragMove(func(drag boardTaskDrag, at ui.Point) {
+		bounds := card.Bounds()
+		drop.Set(struct{ visible, after bool }{a.boardCardDropAllowed(drag, task), at.Y > bounds.Y+bounds.H/2})
+	}).OnDragOver(func(_ boardTaskDrag, in bool) {
+		if !in {
+			drop.Set(struct{ visible, after bool }{})
 		}
-		if dropped.taskID != task.ID && dropped.status != task.Status {
-			a.moveBoardTaskToStatus(dropped.taskID, task.Status)
-			return true
+	}).OnDrop(func(drag boardTaskDrag, at ui.Point) {
+		if a.boardCardDropAllowed(drag, task) {
+			bounds := card.Bounds()
+			a.moveBoardTaskNear(drag.taskID, task, at.Y > bounds.Y+bounds.H/2)
+		} else if drag.taskID != task.ID && drag.status != task.Status {
+			a.moveBoardTaskToStatus(drag.taskID, task.Status)
 		}
-	}
+	})
+	card.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if state := drop.Peek(); state.visible {
+			drawBoardDropLine(p, r, state.after, style.Palette.Accent)
+		}
+	})
+	ui.Watch(drop.Get, func(_, _ struct{ visible, after bool }) { card.Repaint() })
 
-	if copyClicked || doCopyCtx {
-		c.Services().WriteClipboard(formatBoardAgentContext(task))
-		c.Toast(tr("已复制 Agent 上下文"))
-		return false
-	}
-	if pinClicked || doPinToggle {
-		next := !task.Pinned
-		a.applyBoardTaskPatch(task.ID, boardTaskPatch{Pinned: &next})
-		return false
-	}
-	if checkClicked {
-		next := boardDone
-		if task.Status == boardDone {
-			next = boardTodo
-		}
-		a.applyBoardTaskPatch(task.ID, boardTaskPatch{Status: &next})
-		return false
-	}
-	if toggledItem != nil {
-		a.toggleBoardChecklistItem(task.ID, *toggledItem)
-		return false
-	}
-	if clickedCommit != nil {
-		a.openBoardCommit(*clickedCommit)
-		return false
-	}
-	if hasMove {
-		a.applyBoardTaskPatch(task.ID, boardTaskPatch{Status: &moveStatus})
-		return false
-	}
-	if doArchive || doUnarchive {
-		v := doArchive
-		a.applyBoardTaskPatch(task.ID, boardTaskPatch{Archived: &v})
-		return false
-	}
-	if doDelete {
-		a.board.deleteTaskID = task.ID
-		return false
-	}
-	if card.Clicked() {
+	card.OnClick(func() {
 		a.selectBoardTask(task.ID)
-	}
+	})
 	return false
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -122,6 +123,7 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	count := len(files)
 	same := slices.Equal(t.worktreeFiles, files)
 	t.worktreeCount = count
+	t.publishCommitRows()
 	t.worktreeFiles = files
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
@@ -162,7 +164,7 @@ func (a *app) shiftSelectionForWorktreeRow(t *repoTab, had, has bool) {
 		t.selected++
 	case had && !has && t.selected == 0:
 		t.selected = -1
-		t.selection.Remove(worktreeHash)
+		t.selection.Delete(worktreeHash)
 	case had && !has && t.selected > 0:
 		t.selected--
 	}
@@ -195,6 +197,7 @@ func (a *app) showWorktree(t *repoTab) {
 func (a *app) fillWorktree(t *repoTab, files []fileChange) {
 	t.worktreeFiles = files
 	t.worktreeCount = len(files)
+	t.publishCommitRows()
 	// 列表按侧拆成两行：同一文件两侧都有改动时各占一行，各自看自己那半段 diff。
 	rows := expandWorktreeRows(files)
 	a.startDiff(t, t.head, zeroHash, func(context.Context, string) ([]fileChange, error) {
@@ -626,112 +629,130 @@ func (t *repoTab) stagedFileCount() int {
 	return t.stagedCount
 }
 
-func (a *app) worktreeCommitCard(c *ui.Context, t *repoTab) {
+func (a *app) worktreeCommitCard(t *repoTab) {
+	c := ui.Current()
 	if t == nil {
 		return
 	}
 	theme := c.Theme()
 	stagedCount := t.stagedFileCount()
-	ui.Column(c.Key(fmt.Sprintf("worktree-commit-wrap-%d", t.id))).FillWidth().Padding(6, 8, 8, 8).Shrink(0).Children(func() {
-		card := ui.Column(c.Key(fmt.Sprintf("worktree-commit-card-%d", t.id))).
-			FillWidth().
-			Padding(8, 10).
-			Radius(10).
-			Transition(colorMotion())
+	ui.Column().Key(fmt.Sprintf("worktree-commit-wrap-%d", t.id)).Style(s.Width(s.Fill), s.Padding(6, 8, 8, 8), s.NoShrink(true)).Children(func() {
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		card := ui.Column().Key(fmt.Sprintf("worktree-commit-card-%d", t.id)).
+			Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(10)).
+			Style(colorMotion())
 		if theme.Dark {
-			card.Background(ui.RGBA(255, 255, 255, 0.045)).Border(1, theme.Border.Alpha(0.7)).
-				InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.06))
+			// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+			card.Style(s.Background(s.RGBA(255, 255, 255, 0.045))).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.7))).
+				Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: s.RGBA(255, 255, 255, 0.06), Inset: true}))
 		} else {
-			card.Background(ui.RGBA(255, 255, 255, 0.85)).Border(1, theme.Border.Alpha(0.8)).
-				Shadow(0, 1, 3, 0, ui.RGBA(15, 23, 42, 0.05))
+			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+			card.Style(s.Background(s.RGBA(255, 255, 255, 0.85))).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.8))).
+				Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: s.RGBA(15, 23, 42, 0.05)}))
 		}
 
-		isExpanded := card.Hovered() ||
-			card.FocusWithin() ||
-			strings.TrimSpace(t.commitMsg) != "" ||
-			t.commitAmend ||
-			t.commitBusy ||
-			t.commitErr != "" ||
-			t.commitPinned
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+		if t.commitMsgSig == nil {
+			t.commitMsgSig = draftSignal(&t.commitMsg)
+		} else if t.commitMsgSig.Peek() != t.commitMsg {
+			t.commitMsgSig.Set(t.commitMsg)
+		}
+		msgSig := t.commitMsgSig
+		expanded := ui.NewSignal(t.commitPinned || strings.TrimSpace(t.commitMsg) != "" ||
+			t.commitAmend || t.commitBusy || t.commitErr != "")
+		ui.Watch(func() string { return strings.TrimSpace(msgSig.Get()) }, func(msg, _ string) {
+			if msg != "" {
+				expanded.Set(true)
+				return
+			}
+			expanded.Set(t.commitPinned || t.commitAmend || t.commitBusy || t.commitErr != "" || card.FocusWithin())
+		})
+		card.OnHover(func(in bool) {
+			expanded.Set(in || card.FocusWithin() || t.commitPinned || strings.TrimSpace(t.commitMsg) != "" ||
+				t.commitAmend || t.commitBusy || t.commitErr != "")
+		})
 
-		acc := ui.AccordionBase(c.Key(fmt.Sprintf("worktree-commit-acc-%d", t.id)))
-		expanded := isExpanded
-		accItem := acc.Item(&expanded)
+		acc := ui.AccordionBase()
+
+		acc.Root.Key(fmt.Sprintf("worktree-commit-acc-%d", t.id))
+		accItem := acc.Item(expanded)
 
 		card.Children(func() {
-			header := ui.Row(c.Key(fmt.Sprintf("commit-header-%d", t.id))).
-				FillWidth().
-				AlignItems(ui.Center).
-				Gap(6).
-				Cursor(ui.CursorPointer).
-				Tooltip(commitPinTip(t.commitPinned, isExpanded))
+			header := ui.Row().Key(fmt.Sprintf("commit-header-%d", t.id)).
+				Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Cursor(s.CursorPointer)).
+				Tooltip(func() string { return commitPinTip(t.commitPinned, expanded.Get()) })
 			header.Children(func() {
-				ui.Text(c, tr("提交改动")).Bold().FontSize(12).Shrink(0)
+				ui.Text(tr("提交改动")).Style(s.FontWeight(s.Bold), s.FontSize(12), s.NoShrink(true))
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if t.operation != "" {
-					ui.Text(c, tr(operationDisplayName(t.operation))+tr(" 进行中")).FontSize(12).TextColor(theme.Warning).Shrink(0)
+					ui.Text(tr(operationDisplayName(t.operation))+tr(" 进行中")).Style(s.FontSize(12), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 				}
-				ui.Box(c).Grow(1)
-				toggleIcon := iconExpandAll
-				if isExpanded {
-					toggleIcon = iconCollapseAll
-				}
-				ui.Icon(c, toggleIcon).Size(12, 12).TextColor(theme.TextMuted).Shrink(0)
+				ui.Box().Style(s.Grow(1))
+				ui.Icon(func() *ui.SVG {
+					if expanded.Get() {
+						return iconCollapseAll
+					}
+					return iconExpandAll
+				}).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 			})
-			if header.Clicked() {
+			// TODO(mygo 1.0): this handler changes t.commitPinned, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			header.OnClick(func() {
 				t.commitPinned = !t.commitPinned
-			}
+				expanded.Set(t.commitPinned || strings.TrimSpace(t.commitMsg) != "")
+			})
 
-			accItem.Panel(func() {
-				ui.Column(c).FillWidth().Padding(6, 0, 0, 0).Gap(6).Children(func() {
-					a.commitRingControl(c, t)
-					msgBox := ui.Column(c.Key(fmt.Sprintf("commit-msg-box-%d", t.id))).
-						FillWidth().Padding(7, 9).Radius(8).Transition(colorMotion())
+			accItem.Panel(func(_ ui.Element) {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0), s.Gap(6)).Children(func() {
+					a.commitRingControl(t)
+					msgBox := ui.Column().Key(fmt.Sprintf("commit-msg-box-%d", t.id)).
+						Style(s.Width(s.Fill), s.Padding(7, 9), s.Radius(8)).Style(colorMotion())
 					var msgEl ui.Element
 					msgBox.Children(func() {
-						msgEl = ui.TextAreaBase(c.Key(fmt.Sprintf("commit-msg-%d", t.id)), &t.commitMsg).
+						msgEl = ui.TextAreaBase(msgSig).
+							Placeholder(tr("写提交说明…")).Key(fmt.Sprintf("commit-msg-%d", t.id)).
 							Label(tr("写提交说明…")).
-							Placeholder(tr("写提交说明…")).
-							Height(54).FillWidth().FontSize(12.5).LineHeight(1.38).FocusRing(false).
+							Style(s.Height(54), s.Width(s.Fill), s.FontSize(12.5), s.LineHeight(1.38)).FocusRing(false).
 							Disabled(t.commitBusy)
 					})
-					switch {
-					case msgEl.Focused():
-						msgBox.Background(theme.Background).Border(1, theme.Accent).Shadow(0, 0, 0, 2, theme.Accent.Alpha(0.14))
-					case msgBox.Hovered():
-						msgBox.Background(theme.Background.Alpha(0.85)).Border(1, theme.Border)
-					default:
-						msgBox.Background(theme.Background.Alpha(0.7)).Border(1, theme.Border.Alpha(0.75))
-					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+					msgBox.Style(s.Background(s.Palette.Background.Alpha(0.7)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.75)), s.When(func() bool { return msgEl.Focused() }, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Shadow(s.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})), s.When(func() bool { return !(msgEl.Focused()) }, s.Hover(s.Background(s.Palette.Background.Alpha(0.85)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))))
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 						// 普通提交卡在容器仓库里不显示 amend 控件：修改提交说明不在第一版范围。
+						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if t.head != zeroHash && !isDockerRepoPath(t.path) {
-							if ui.Checkbox(c.Key(fmt.Sprintf("commit-amend-%d", t.id)), &t.commitAmend, tr("修改上次提交")).
-								Disabled(t.commitBusy).Changed() {
+							// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep t.commitAmend in a *ui.Signal and pass it
+							// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
+							ui.Checkbox(draftSignal(&t.commitAmend), tr("修改上次提交")).Key(fmt.Sprintf("commit-amend-%d", t.id)).
+								Disabled(t.commitBusy).OnChange(func() {
 								t.amendGen++
 								if t.commitAmend {
 									a.loadAmendMessage(t)
 								} else {
 									t.commitProv = provenance{}
 								}
-							}
+							})
 						}
-						ui.Box(c).Grow(1)
+						ui.Box().Style(s.Grow(1))
 						shortcut := "Ctrl+↩"
 						if runtime.GOOS == "darwin" {
 							shortcut = "⌘↩"
 						}
-						kbdHint(c, fmt.Sprintf("commit-submit-key-%d", t.id), shortcut)
+						kbdHint(fmt.Sprintf("commit-submit-key-%d", t.id), shortcut)
 						canCommit := !t.commitBusy && strings.TrimSpace(t.commitMsg) != "" && (stagedCount > 0 || t.commitAmend)
-						commitBtn := ui.PrimaryButton(c.Key(fmt.Sprintf("commit-submit-%d", t.id)), tr("提交")).
-							Padding(2, 10).
-							FontSize(12).
+						commitBtn := ui.PrimaryButton(tr("提交")).Key(fmt.Sprintf("commit-submit-%d", t.id)).
+							Style(s.Padding(2, 10), s.FontSize(12)).
 							Disabled(!canCommit)
-						if commitBtn.Clicked() {
+						commitBtn.OnClick(func() {
 							a.runCommitWorktree(t)
-						}
+						})
 					})
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if t.commitErr != "" {
-						ui.Text(c, trMessage(t.commitErr)).FontSize(11).TextColor(theme.Danger).SingleLine().Grow(1).MinWidth(0)
+						ui.Text(trMessage(t.commitErr)).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					}
 				})
 			})
@@ -739,7 +760,7 @@ func (a *app) worktreeCommitCard(c *ui.Context, t *repoTab) {
 	})
 }
 
-func (a *app) discardModal(c *ui.Context) {
+func (a *app) discardModal() {
 	if !a.showDiscard {
 		return
 	}
@@ -748,23 +769,26 @@ func (a *app) discardModal(c *ui.Context) {
 		a.showDiscard = false
 		return
 	}
-	theme := c.Theme()
+
 	f := a.discard.file
-	appModal(c.Key("discard-confirm-modal"), &a.showDiscard, tr("确定丢弃文件修改？"), 420, false, func() {
-		ui.Text(c, f.path).FontSize(12).Font(currentMonoFont()).TextColor(theme.TextMuted)
+	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	a.keyedModal("discard-confirm-modal", &a.showDiscard, tr("确定丢弃文件修改？"), 420, false, func() {
+		ui.Text(f.path).Style(s.FontSize(12), s.Font(currentMonoFont()), s.TextColor(s.Palette.TextMuted))
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if f.extra == "未跟踪" {
-			ui.Text(c, tr("此文件为未跟踪文件，丢弃将永久删除该文件，无法恢复。")).FontSize(12).TextColor(theme.Danger)
+			ui.Text(tr("此文件为未跟踪文件，丢弃将永久删除该文件，无法恢复。")).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 		} else {
-			ui.Text(c, tr("工作区的修改将被撤销并恢复，无法恢复。")).FontSize(12).TextColor(theme.TextMuted)
+			ui.Text(tr("工作区的修改将被撤销并恢复，无法恢复。")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}
 	}, func() {
-		if ui.Button(c.Key("discard-cancel"), tr("取消")).Clicked() {
+		// TODO(mygo 1.0): this handler changes a.showDiscard, a.discard.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Button(tr("取消")).Key("discard-cancel").OnClick(func() {
 			a.showDiscard = false
 			a.discard.open = false
-		}
-		if dangerButton(c, "discard-confirm", tr("确定丢弃")).Clicked() {
+		})
+		dangerButton("discard-confirm", tr("确定丢弃")).OnClick(func() {
 			a.runDiscardWorktreeFile(tab, f)
-		}
+		})
 	})
 }
 
@@ -799,15 +823,16 @@ func (a *app) loadAmendMessage(t *repoTab) {
 	}()
 }
 
-func (a *app) worktreeStageCheckbox(c *ui.Context, t *repoTab, f fileChange, keyPrefix string) {
-	theme := c.Theme()
+func (a *app) worktreeStageCheckbox(t *repoTab, f fileChange, keyPrefix string) {
 	key := fmt.Sprintf("%s-%d-%s", keyPrefix, t.id, f.rowKey())
 	if f.extra == "冲突" {
-		ui.Box(c.Key(key)).
-			Size(14, 14).Radius(3).
-			Background(theme.Danger.Alpha(0.15)).Border(1, theme.Danger.Alpha(0.5)).
-			Shrink(0).Center().Tooltip(tr("存在合并冲突")).Children(func() {
-			ui.Text(c, "!").Font(currentMonoFont()).FontSize(10).Bold().TextColor(theme.Danger)
+		// TODO(mygo 1.0): .Background(s.Palette.Danger.Alpha(0.15)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Border(s.Palette.Danger.Alpha(0.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Key(key).
+			Style(s.Width(14), s.Height(14), s.Radius(3), s.Background(s.Palette.
+				Danger.Alpha(0.15)), s.BorderWidth(1), s.BorderColor(s.Palette.
+				Danger.Alpha(0.5)), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Tooltip(tr("存在合并冲突")).Children(func() {
+			ui.Text("!").Style(s.Font(currentMonoFont()), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
 		})
 		return
 	}
@@ -817,105 +842,114 @@ func (a *app) worktreeStageCheckbox(c *ui.Context, t *repoTab, f fileChange, key
 	if staged {
 		label, tip = "取消暂存", "已暂存 (点击取消暂存)"
 	}
-	btn := ui.ButtonBase(c.Key(key)).
-		Size(14, 14).Radius(3).
-		Label(tr(label)).Tooltip(trMessage(tip)).
-		Cursor(ui.CursorPointer).Shrink(0).Center().Transition(colorMotion())
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	btn := ui.ButtonBase().Key(key).
+		Style(s.Width(14), s.Height(14), s.Radius(3), s.Cursor(s.CursorPointer), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Label(tr(label)).Tooltip(trMessage(tip)).
+		Style(colorMotion())
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	if staged {
-		btn.Background(theme.Accent.Alpha(0.18)).Border(1, theme.Accent.Alpha(0.6))
-	} else if btn.Hovered() {
-		btn.Background(theme.SurfaceHover).Border(1, theme.TextMuted)
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		btn.Style(s.Background(s.Palette.Accent.Alpha(0.18))).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.6)))
 	} else {
-		btn.Border(1, theme.TextMuted.Alpha(0.55))
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		btn.Style(s.BorderWidth(1), s.BorderColor(s.Palette.TextMuted.Alpha(0.55)),
+			s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.TextMuted)))
 	}
 	btn.Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if staged {
-			ui.Icon(c, iconCheck).Size(10, 10).TextColor(theme.Accent)
+			ui.Icon(iconCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent))
 		}
 	})
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		if staged {
 			a.unstageWorktreeFile(t, f)
 		} else {
 			a.stageWorktreeFile(t, f.path)
 		}
-	}
+	})
 }
 
-func (a *app) worktreeStageHoverButtons(c *ui.Context, t *repoTab, f fileChange) {
+func (a *app) worktreeStageHoverButtons(t *repoTab, f fileChange) {
 	key := func(prefix string) string { return prefix + f.rowKey() }
 	if f.side == sideStaged {
-		fileIconButton(c, key("inspect-unstage-"), "取消暂存", iconMinus).Tooltip(tr("取消暂存")).OnClick(func() {
+		fileIconButton(key("inspect-unstage-"), "取消暂存", iconMinus).Tooltip(tr("取消暂存")).OnClick(func() {
 			a.unstageWorktreeFile(t, f)
 		})
 		return
 	}
-	fileIconButton(c, key("inspect-stage-"), "暂存文件", iconPlus).Tooltip(tr("暂存文件")).OnClick(func() {
+	fileIconButton(key("inspect-stage-"), "暂存文件", iconPlus).Tooltip(tr("暂存文件")).OnClick(func() {
 		a.stageWorktreeFile(t, f.path)
 	})
-	fileIconButton(c, key("inspect-discard-"), "丢弃改动", iconTrash2).Tooltip(tr("丢弃改动")).OnClick(func() {
+	fileIconButton(key("inspect-discard-"), "丢弃改动", iconTrash2).Tooltip(tr("丢弃改动")).OnClick(func() {
 		a.promptDiscardWorktreeFile(t, f)
 	})
 }
 
-func (a *app) worktreeFileMenu(c *ui.Context, m *ui.Menu, t *repoTab, f fileChange) {
+func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 	// 容器仓库仍只开放整文件操作。
 	container := isDockerRepoPath(t.path)
 	if f.side == sideStaged {
 		// 已暂存的行只能往后退：屏幕上的 diff 就是 HEAD→索引，块序号对得上。
 		if container {
-			if m.Item(tr("取消暂存")).Chosen() {
+			m.Item(tr("取消暂存")).OnClick(func() {
 				a.unstageWorktreeFile(t, f)
-			}
+			})
 			return
 		}
-		if m.Item("审阅并取消暂存…").Chosen() {
+		m.Item("审阅并取消暂存…").OnClick(func() {
 			a.openOperation("审阅并取消暂存", "", f.path)
-		}
+		})
 		m.Separator()
-		if m.Item(tr("取消暂存")).Chosen() {
+		m.Item(tr("取消暂存")).OnClick(func() {
 			a.unstageWorktreeFile(t, f)
-		}
+		})
 		return
 	}
 	if f.extra == "冲突" {
 		if !container {
-			if m.Item(tr("使用外部合并工具解决…")).Chosen() {
+			m.Item(tr("使用外部合并工具解决…")).OnClick(func() {
 				a.openOperation("外部合并工具", "", f.path)
-			}
+			})
 		}
-		if m.Item(tr("标记已解决")).Chosen() {
+		m.Item(tr("标记已解决")).OnClick(func() {
 			a.stageWorktreeFile(t, f.path)
-		}
+		})
 		return
 	}
 	if !container {
-		if m.Item("审阅并暂存…").Chosen() {
+		m.Item("审阅并暂存…").OnClick(func() {
 			a.openOperation("审阅并暂存", "", f.path)
-		}
+		})
 	}
 	m.Separator()
-	if m.Item(tr("暂存文件")).Chosen() {
+	m.Item(tr("暂存文件")).OnClick(func() {
 		a.stageWorktreeFile(t, f.path)
-	}
-	if m.Item(tr("丢弃改动…")).Chosen() {
+	})
+	m.Item(tr("丢弃改动…")).OnClick(func() {
 		a.promptDiscardWorktreeFile(t, f)
-	}
+	})
 }
 
-func (a *app) operationBanner(c *ui.Context, tab *repoTab) {
+func (a *app) operationBanner(tab *repoTab) {
+	c := ui.Current()
 	if tab == nil || tab.operation == "" {
 		return
 	}
 	theme := c.Theme()
-	ui.Row(c.Key("operation-banner")).FillWidth().Padding(8, 14).Gap(10).AlignItems(ui.Center).
-		Background(theme.Warning.Alpha(0.12)).Border(1, theme.Warning.Alpha(0.28)).Radius(theme.Radius).Shrink(0).Children(func() {
-		ui.Text(c, tr("正在进行")+tr(operationDisplayName(tab.operation))).FontSize(13).Grow(1).MinWidth(0)
+	// TODO(mygo 1.0): .Background(s.Palette.Warning.Alpha(0.12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(s.Palette.Warning.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Key("operation-banner").Style(s.Width(s.Fill), s.Padding(8, 14), s.Gap(10), s.Align(s.Center), s.Background(s.Palette.
+		Warning.Alpha(0.12)), s.BorderWidth(1), s.BorderColor(s.Palette.
+		Warning.Alpha(0.28)), s.Radius(theme.Radius), s.NoShrink(true)).Children(func() {
+		ui.Text(tr("正在进行")+tr(operationDisplayName(tab.operation))).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
 		for _, action := range []string{"继续操作", "中止操作"} {
 			act := action
-			if ui.Button(c.Key("banner-"+act), act).Disabled(tab.commitBusy || a.write.busy).Clicked() {
+			ui.Button(act).Key("banner-" + act).Disabled(tab.commitBusy || a.write.busy).OnClick(func() {
 				a.openOperation(act, "", "")
-			}
+			})
 		}
 	})
 }

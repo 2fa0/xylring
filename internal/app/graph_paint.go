@@ -6,18 +6,19 @@ import (
 	"math"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func parsePalette(s string) ([]ui.Color, error) {
-	var colors []ui.Color
+func parsePalette(s string) ([]style.Color, error) {
+	var colors []style.Color
 	for _, part := range strings.Split(s, ",") {
 		part = strings.TrimPrefix(strings.TrimSpace(part), "#")
 		b, err := hex.DecodeString(part)
 		if err != nil || len(b) != 3 {
 			return nil, fmt.Errorf("图谱颜色须为逗号分隔的 #RRGGBB")
 		}
-		colors = append(colors, ui.RGBA(b[0], b[1], b[2], 1))
+		colors = append(colors, style.RGBA(b[0], b[1], b[2], 1))
 	}
 	if len(colors) == 0 {
 		return nil, fmt.Errorf("没有可用的图谱颜色")
@@ -72,6 +73,7 @@ func (a *app) isCommitColumnExplicitlyHidden(id string) bool {
 }
 
 func (a *app) setCommitColumnVisible(id string, visible bool) {
+	defer a.updateWindowPage()
 	if !validCommitColumnID(id) {
 		return
 	}
@@ -83,15 +85,16 @@ func (a *app) setCommitColumnVisible(id string, visible bool) {
 }
 
 func (a *app) resetCommitColumns(tab *repoTab) {
+	defer a.updateWindowPage()
 	a.commitColVisibility = nil
 	if tab != nil {
-		tab.list.Columns = ui.TableLayout{}
+		tab.list.setLayout(ui.TableLayout{})
 	}
 	a.sessionDirty = true
 }
 
-func (a *app) commitColumnSpecs(c *ui.Context, tab *repoTab) []commitColumnSpec {
-	mainW := a.commitTableWidth(c, tab)
+func (a *app) commitColumnSpecs(tab *repoTab) []commitColumnSpec {
+	mainW := a.commitTableWidth(tab)
 	narrow := mainW > 0 && mainW < 700
 	hideHash := mainW > 0 && mainW < 560
 	hideAuthor := mainW > 0 && mainW < 480
@@ -172,8 +175,8 @@ func (a *app) commitColumnSpecs(c *ui.Context, tab *repoTab) []commitColumnSpec 
 	return specs
 }
 
-func (a *app) commitColumns(c *ui.Context, tab *repoTab) []ui.TableColumn {
-	specs := a.commitColumnSpecs(c, tab)
+func (a *app) commitColumns(tab *repoTab) []ui.TableColumn {
+	specs := a.commitColumnSpecs(tab)
 	cols := make([]ui.TableColumn, 0, len(specs))
 	for _, spec := range specs {
 		if a.commitColumnVisible(spec.col.ID, spec.defaultVisible) {
@@ -195,21 +198,21 @@ func laneCenter(r ui.Rect, col int) float32 {
 	return r.X + lanePad + float32(col)*laneGap + laneGap/2
 }
 
-func laneColor(col int) ui.Color {
+func laneColor(col int) style.Color {
 	if col < 0 {
 		col = 0
 	}
 	return laneColors[col%len(laneColors)]
 }
 
-func graphColor(chain int, palette []ui.Color) ui.Color {
+func graphColor(chain int, palette []style.Color) style.Color {
 	if len(palette) > 0 {
 		return palette[max(0, chain)%len(palette)]
 	}
 	return laneColor(chain)
 }
 
-func paintCommit(p *ui.Painter, r ui.Rect, c *commit, contFromTop bool, palette []ui.Color, background ui.Color, inferred ...bool) {
+func paintCommit(p *ui.Painter, r ui.Rect, c *commit, contFromTop bool, palette []style.Color, background style.Color, inferred ...bool) {
 	mid := r.Y + r.H/2
 	// 引导点线先画，后面的泳道会压在它上面。
 	paintGuide(p, r, laneCenter(r, c.nodeCol), commitRadius(c)+3, palette, c.nodeColor)
@@ -319,7 +322,7 @@ func lanePath(r ui.Rect, s seg) ui.Path {
 	return path
 }
 
-func paintWorktreeCommit(p *ui.Painter, r ui.Rect, c *commit, background ui.Color) {
+func paintWorktreeCommit(p *ui.Painter, r ui.Rect, c *commit, background style.Color) {
 	mid := r.Y + r.H/2
 	x := laneCenter(r, c.nodeCol)
 	color := graphColor(c.nodeColor, nil)
@@ -332,15 +335,15 @@ func paintWorktreeCommit(p *ui.Painter, r ui.Rect, c *commit, background ui.Colo
 
 // paintGuide 从节点往右拉一条淡点线一直到图谱列末尾。
 // 泳道多的时候，一眼就能把这条提交和它的标题连起来。
-func paintGuide(p *ui.Painter, r ui.Rect, nodeX, gap float32, palette []ui.Color, color int) {
+func paintGuide(p *ui.Painter, r ui.Rect, nodeX, gap float32, palette []style.Color, color int) {
 	paintGuideSpan(p, nodeX+gap, r.X+r.W-1, r.Y+r.H/2, palette, color)
 }
 
-func paintGuideLeft(p *ui.Painter, r ui.Rect, nodeX, gap float32, palette []ui.Color, color int) {
+func paintGuideLeft(p *ui.Painter, r ui.Rect, nodeX, gap float32, palette []style.Color, color int) {
 	paintGuideSpan(p, r.X+1, nodeX-gap, r.Y+r.H/2, palette, color)
 }
 
-func paintGuideSpan(p *ui.Painter, x0, x1, y float32, palette []ui.Color, color int) {
+func paintGuideSpan(p *ui.Painter, x0, x1, y float32, palette []style.Color, color int) {
 	if x1-x0 < 6 {
 		return
 	}
@@ -358,7 +361,7 @@ func commitHasRefs(tab *repoTab, item *commit) bool {
 	return len(groupCommitRefs(tab.refs[item.hash], tab.query.hideRemote)) > 0
 }
 
-func paintWorktreeNode(p *ui.Painter, x, y, radius float32, color, background ui.Color) {
+func paintWorktreeNode(p *ui.Painter, x, y, radius float32, color, background style.Color) {
 	var halo ui.Path
 	halo.Circle(x, y, radius+2)
 	p.FillPath(&halo, background)
@@ -368,7 +371,7 @@ func paintWorktreeNode(p *ui.Painter, x, y, radius float32, color, background ui
 	p.Fill(ui.Rect{X: x - size/2, Y: y - size/2, W: size, H: size}, color, 2)
 }
 
-func paintGraphNode(p *ui.Painter, x, y, radius float32, color, background ui.Color, hollow bool) {
+func paintGraphNode(p *ui.Painter, x, y, radius float32, color, background style.Color, hollow bool) {
 	var halo ui.Path
 	halo.Circle(x, y, radius+2)
 	p.FillPath(&halo, background)

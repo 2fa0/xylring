@@ -138,8 +138,9 @@ func TestFontSettingsVisibilityAndPersistence(t *testing.T) {
 
 		var observedThemeFont string
 		restored.settings = settingsState{open: true, page: settingsPageGeneral}
-		tt := ui.NewTester(func(c *ui.Context) {
-			restored.view(c)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			restored.view()
 			observedThemeFont = c.Theme().Font
 		}, 900, 760)
 		if !tt.HasText("界面字体") || !tt.HasText("等宽字体") {

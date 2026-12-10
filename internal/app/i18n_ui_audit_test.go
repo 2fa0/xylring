@@ -4,6 +4,7 @@ import (
 	"testing"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -50,7 +51,7 @@ func TestEnglishGraphAndDiffHaveNoChineseApplicationText(t *testing.T) {
 	tab.compareFiles = []fileChange{{path: "main.go", status: "M"}}
 	tab.fileSel = 0
 	tab.diffNote = "二进制文件，已忽略差异"
-	diff := ui.NewTester(func(c *ui.Context) { a.fileDiffPane(c, tab) }, 900, 500)
+	diff := ui.NewTester(func() { a.fileDiffPane(tab) }, 900, 500)
 	defer retireTester(diff)
 	diff.Frame()
 	assertEnglishUITexts(t, diff)
@@ -66,9 +67,9 @@ func TestEnglishFileTabsAndImageBadgesHaveNoChineseApplicationText(t *testing.T)
 	tab := newTab(1, "/tmp/example")
 	tab.fileTabs = []*fileDiffTab{{id: 1, file: fileChange{path: "example.go"}, worktree: true}}
 	a := &app{tabs: []*repoTab{tab}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.fileTabBar(c, tab)
-		a.renderImageCard(c, "image", tr("新增图片"), "新增", c.Theme().Success, nil, false, nil)
+	tt := ui.NewTester(func() {
+		a.fileTabBar(tab)
+		a.renderImageCard("image", tr("新增图片"), "新增", s.Palette.Success, nil, false, nil)
 	}, 700, 500)
 	defer retireTester(tt)
 	tt.Frame()

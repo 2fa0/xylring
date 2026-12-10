@@ -10,111 +10,170 @@ import (
 	"time"
 
 	"github.com/2fa0/xylring/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// StyleActionIcon keeps MyGo's button semantics and the app's theme; only share the visual treatment.
-func StyleActionIcon(c *ui.Context, b ui.Element, icon *ui.SVG, box, glyph float32, foreground ui.Color, active bool) ui.Element {
-	t := c.Theme()
-	b.Size(box, box).Radius(t.Radius).Center().Shrink(0).
-		Cursor(ui.CursorPointer).Transition(ColorMotion())
-	switch {
-	case b.Pressed():
-		b.Background(t.SurfacePressed)
-	case b.Hovered():
-		b.Background(t.SurfaceHover)
-	case active:
-		b.Background(t.Accent.Alpha(0.12))
-	}
+// StyleActionIcon keeps MyGo's button semantics and shares the app's visual treatment.
+func StyleActionIcon(b ui.Element, icon *ui.SVG, box, glyph float32, foreground style.Color, active bool) ui.Element {
 	if active {
-		foreground = t.Accent
+		b.Style(style.Background(style.Palette.Accent.Alpha(0.12)))
+		foreground = style.Palette.Accent
 	}
-	b.Children(func() {
-		ui.Icon(c, icon).Size(glyph, glyph).TextColor(foreground)
+	styleIconButton(b, box)
+	return b.Children(func() {
+		ui.Icon(icon).Style(style.Width(glyph), style.Height(glyph), style.TextColor(foreground))
 	})
-	return b
 }
 
-// CopyIconButton keeps confirmation in MyGo's keyed element state, without timers or workers.
-func CopyIconButton(c *ui.Context, key, name, content string) ui.Element {
-	b := ui.ButtonBase(c.Key(key))
-	if b.Clicked() {
-		c.Services().WriteClipboard(content)
-		b.Jump("copied", 1)
+func styleIconButton(b ui.Element, box float32) {
+	b.Style(style.Width(box), style.Height(box), style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(func() float32 { return ui.Current().Theme().Radius }),
+		style.NoShrink(true), style.Cursor(style.CursorPointer), ColorMotion(),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+		style.Pressed(style.Background(style.Palette.SurfacePressed)),
+	)
+}
+
+func CopyIconButton(key, name, content string) ui.Element {
+	return copyIconButton(key, name, func() string { return content })
+}
+
+func copyIconButton(key, name string, content func() string) ui.Element {
+	copied, copyContent := copyConfirmation(content)
+	label := copyLabel(name, copied)
+	b := ui.ButtonBase().Key(key).Label(label).Tooltip(label).OnClick(copyContent)
+	b.Style(style.When(copied.Get, style.Background(style.Palette.Accent.Alpha(0.12))))
+	styleIconButton(b, 24)
+	return b.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if copied.Get() {
+				return IconCheck
+			}
+			return IconCopy
+		}).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted),
+			style.When(copied.Get, style.TextColor(style.Palette.Accent)))
+	})
+}
+
+func copyConfirmation(content func() string) (*ui.Signal[bool], func()) {
+	c := ui.Current()
+	copied := ui.NewSignal(false)
+	cancel := func() {}
+	ui.OnCleanup(func() { cancel() })
+	return copied, func() {
+		c.WriteClipboard(content())
+		copied.Set(true)
+		cancel()
+		cancel = c.After(2*time.Second, func() { copied.Set(false) })
 	}
-	copied := b.AnimateTo("copied", 0, ui.Animation{Duration: 2 * time.Second}) > 0
-	icon := IconCopy
-	if copied {
-		icon, name = IconCheck, "已复制"
+}
+
+func copyLabel(name string, copied *ui.Signal[bool]) func() string {
+	return func() string {
+		if copied.Get() {
+			return i18n.Tr("已复制")
+		}
+		return i18n.Tr(name)
 	}
-	b.Label(i18n.Tr(name)).Tooltip(i18n.Tr(name))
-	return StyleActionIcon(c, b, icon, 24, 14, c.Theme().TextMuted, copied)
 }
 
 // AppModal keeps the native dialog's focus trap and dismissal, but pin actions outside
 // the scrollable body. A running job must be cancelled through its own action.
-func AppModal(c *ui.Context, open *bool, title string, width float32, busy bool, content, footer func()) {
-	AppModalSized(c, open, title, width, 0, busy, content, footer)
+func AppModal(open *bool, title string, width float32, busy func() bool, content, footer func()) {
+	AppModalSized(open, title, width, 0, busy, content, footer)
 }
 
 // AppModalSized keeps the panel at one height when tall is above zero: it fills
 // the window up to that height, so a dialog whose pages or loading states differ
 // in length does not collapse and grow back while they change.
-func AppModalSized(c *ui.Context, open *bool, title string, width, tall float32, busy bool, content, footer func()) {
+func AppModalSized(open *bool, title string, width, tall float32, busy func() bool, content, footer func()) {
+	appModalSized("", open, title, width, tall, busy, content, footer)
+}
+
+func KeyedModal(key string, open *bool, title string, width float32, busy func() bool, content, footer func()) {
+	appModalSized(key, open, title, width, 0, busy, content, footer)
+}
+
+func appModalSized(key string, open *bool, title string, width, tall float32, busy func() bool, content, footer func()) {
 	if !*open {
 		return
 	}
-	w, h := c.Size()
-	t := c.Theme()
-	visible := true
-	ui.DialogBase(c, &visible, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Width(min(width, max(0, w-32))).MaxHeight(max(0, h-32)).
-			Padding(0).Gap(0).Radius(12).Background(t.Background).
-			Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.3)).Label(i18n.Tr(title))
+	visible := ui.NewSignal(true)
+	ui.Watch(visible.Get, func(on, _ bool) {
+		if on {
+			return
+		}
+		if !busy() {
+			*open = false
+		}
+	})
+	Modal(key, visible, title, width, tall, busy, content, footer)
+}
+
+// Modal binds visibility and dismissal to the owning component's state.
+func Modal(key string, visible *ui.Signal[bool], title string, width, tall float32, busy func() bool, content, footer func(), setup ...func(ui.Element)) {
+	size := ui.Current().Size()
+	ui.Watch(visible.Get, func(on, _ bool) {
+		if !on && busy() {
+			visible.Set(true)
+		}
+	})
+	ui.DialogBase(visible, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.4)))
+		panel.Key(key).Style(
+			style.Width(func() float32 { return min(width, max(0, size.Get().Width-32)) }),
+			style.MaxHeight(func() float32 { return max(0, size.Get().Height-32) }),
+			style.Padding(0), style.Gap(0), style.Radius(12),
+			style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+			style.Shadow(style.BoxShadow{Y: 10, Blur: 30, Color: style.RGBA(0, 0, 0, 0.3)}),
+		).Label(i18n.Tr(title))
 		if tall > 0 {
-			panel.Height(min(max(0, h-32), tall))
+			panel.Style(style.Height(func() float32 { return min(max(0, size.Get().Height-32), tall) }))
+		}
+		for _, configure := range setup {
+			configure(panel)
 		}
 		panel.Children(func() {
-			ui.Row(c.Key("header")).Padding(12, 16).Gap(12).AlignItems(ui.Center).Shrink(0).
-				BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-				ui.Text(c, i18n.Tr(title)).FontSize(14).Bold().Grow(1).MinWidth(0)
-				if CloseIconButton(c, "dialog-close", i18n.Tr("关闭对话框")).Disabled(busy).Clicked() {
-					*open = false
-				}
+			ui.Row().Key("header").Style(
+				style.Padding(12, 16), style.Gap(12), style.Align(style.Center), style.NoShrink(true),
+				style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0),
+			).Children(func() {
+				ui.Text(i18n.Tr(title)).Style(style.FontSize(14), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+				CloseIconButton("dialog-close", i18n.Tr("关闭对话框")).Disabled(busy).OnClick(func() {
+					visible.Set(false)
+				})
 			})
-			ui.Scroll(c.Key("body")).Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(16).Gap(10).Children(content)
+			ui.ScrollView().Key("body").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Gap(10)).Children(content)
 			})
-			ui.Row(c.Key("footer")).Padding(12, 16).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0).
-				BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(footer)
+			ui.Row().Key("footer").Style(
+				style.Padding(12, 16), style.Gap(8), style.Align(style.Center), style.Justify(style.End),
+				style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
+			).Children(footer)
 		})
 	})
-	if !visible && !busy {
-		*open = false
-	}
 }
 
 // BusyRow says work is in progress: the spinner, what it is doing, and an
 // optional hint, so panes, footers and dialogs read the same way.
-func BusyRow(c *ui.Context, key, label, hint string) ui.Element {
-	t := c.Theme()
-	row := ui.Row(c.Key(key)).Gap(8).AlignItems(ui.Center).Shrink(0)
+func BusyRow(key, label, hint string) ui.Element {
+	row := ui.Row().Key(key).Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true))
 	row.Children(func() {
-		ui.Spinner(c).Shrink(0)
-		ui.Text(c, i18n.TrMessage(label)).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		ui.Spinner().Style(style.NoShrink(true))
+		ui.Text(i18n.TrMessage(label)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		if hint != "" {
-			ui.Text(c, i18n.TrMessage(hint)).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Text(i18n.TrMessage(hint)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		}
 	})
 	return row
 }
 
 // BusyBlock centers the spinner in the room the work is replacing.
-func BusyBlock(c *ui.Context, key, label, hint string) ui.Element {
-	col := ui.Column(c.Key(key)).Grow(1).Center()
+func BusyBlock(key, label, hint string) ui.Element {
+	col := ui.Column().Key(key).Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center))
 	col.Children(func() {
-		BusyRow(c, key+"-row", label, hint)
+		BusyRow(key+"-row", label, hint)
 	})
 	return col
 }
@@ -130,21 +189,20 @@ type EmptyHintProps struct {
 
 // EmptyHint holds the room of content there is none of yet, naming what is
 // missing instead of leaving a bare sentence. Callers grow it into the pane.
-func EmptyHint(c *ui.Context, key string, p EmptyHintProps) ui.Element {
-	t := c.Theme()
-	col := ui.Column(c.Key(key)).Center().Padding(16).Gap(2)
+func EmptyHint(key string, p EmptyHintProps) ui.Element {
+	col := ui.Column().Key(key).Style(style.Align(style.Center), style.Justify(style.Center), style.Padding(16), style.Gap(2))
 	col.Children(func() {
 		if p.Icon != nil {
-			ui.Icon(c, p.Icon).Size(28, 28).TextColor(t.TextMuted.Alpha(0.5))
+			ui.Icon(p.Icon).Style(style.Width(28), style.Height(28), style.TextColor(style.Palette.TextMuted.Alpha(0.5)))
 		}
 		if p.Title != "" {
-			ui.Text(c, i18n.TrMessage(p.Title)).FontSize(13).FontWeight(500).TextColor(t.Text).TextAlign(ui.Center).Margin(6, 0, 0, 0)
+			ui.Text(i18n.TrMessage(p.Title)).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text), style.TextAlign(style.Center), style.Margin(6, 0, 0, 0))
 		}
 		if p.Description != "" {
-			ui.Text(c, i18n.TrMessage(p.Description)).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(300)
+			ui.Text(i18n.TrMessage(p.Description)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center), style.MaxWidth(300))
 		}
 		if p.Action != nil {
-			ui.Row(c).Gap(8).Justify(ui.Center).Margin(10, 0, 0, 0).Children(p.Action)
+			ui.Row().Style(style.Gap(8), style.Justify(style.Center), style.Margin(10, 0, 0, 0)).Children(p.Action)
 		}
 	})
 	return col
@@ -153,7 +211,7 @@ func EmptyHint(c *ui.Context, key string, p EmptyHintProps) ui.Element {
 // ChipStyle is the surface a chip is painted on. A zero color leaves that
 // layer out, so a chip may be only text.
 type ChipStyle struct {
-	Text, Background, Border ui.Color
+	Text, Background, Border style.Color
 	Bold                     bool
 	FontSize                 float32
 	MaxWidth                 float32
@@ -162,91 +220,67 @@ type ChipStyle struct {
 // Chip is the pill the app puts a ref, a state or a count in: one height,
 // padding and radius wherever it shows. Callers own its key, tooltip, click
 // and menu, and may add children beside the label.
-func Chip(c *ui.Context, key, text string, s ChipStyle) ui.Element {
-	e := ui.Row(c.Key(key)).Gap(4).AlignItems(ui.Center).Shrink(0).Padding(1, 6).Radius(4)
+func Chip(key, text string, s ChipStyle) ui.Element {
+	e := ui.Row().Key(key).Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true), style.Padding(1, 6), style.Radius(4))
 	if s.MaxWidth > 0 {
-		e.MaxWidth(s.MaxWidth).Clip()
+		e.Style(style.MaxWidth(s.MaxWidth), style.Overflow(style.Clip))
 	}
-	if s.Background != ui.Transparent {
-		e.Background(s.Background)
+	if s.Background != style.Transparent {
+		e.Style(style.Background(s.Background))
 	}
-	if s.Border != ui.Transparent {
-		e.Border(1, s.Border)
+	if s.Border != style.Transparent {
+		e.Style(style.BorderWidth(1), style.BorderColor(s.Border))
 	}
 	font := s.FontSize
 	if font == 0 {
 		font = 12
 	}
 	e.Children(func() {
-		t := ui.Text(c, text).SingleLine().MinWidth(0).FontSize(font).TextColor(s.Text)
+		t := ui.Text(text).Style(style.SingleLine(true), style.MinWidth(0), style.FontSize(font), style.TextColor(s.Text))
 		if s.MaxWidth > 0 {
-			t.Shrink(1)
+			t.Style(style.Shrink(1))
 		}
 		if s.Bold {
-			t.FontWeight(600)
+			t.Style(style.FontWeight(600))
 		}
 	})
 	return e
 }
 
 // ChipSoft tints the chip with the color itself, for refs and states.
-func ChipSoft(c *ui.Context, key, text string, color ui.Color, bold bool) ui.Element {
-	return Chip(c, key, text, ChipStyle{Text: color, Background: color.Alpha(0.14), Border: color.Alpha(0.45), Bold: bold})
+func ChipSoft(key, text string, color style.Color, bold bool) ui.Element {
+	return Chip(key, text, ChipStyle{Text: color, Background: color.Alpha(0.14), Border: color.Alpha(0.45), Bold: bold})
 }
 
 // DangerButton matches MyGo's Button/PrimaryButton geometry while emphasizing
 // destructive confirmations with the theme's Danger color.
-func DangerButton(c *ui.Context, key, label string) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).
-		Label(label).
-		Padding(t.Space(1.5), t.Space(3.5)).
-		Gap(t.Space(1.5)).
-		Radius(t.Radius).
-		Cursor(ui.CursorPointer).
-		Transition(ColorMotion())
-	// 使用不透明三阶红底，确保白字在浅色与深色主题的默认/悬停/按下态均达到 WCAG AA (≥4.5:1) 对比度。
-	bg := ui.Hex("#DC2626")
-	switch {
-	case b.Pressed():
-		bg = ui.Hex("#991B1B")
-	case b.Hovered():
-		bg = ui.Hex("#B91C1C")
-	}
-	b.Background(bg).Border(1, bg).TextColor(t.AccentText)
-	b.Children(func() {
-		ui.Text(c, label).SingleLine().TextColor(t.AccentText)
+func DangerButton(key, label string) ui.Element {
+	theme := ui.Current().Theme()
+	bg := style.Hex("#DC2626")
+	hover := style.Hex("#B91C1C")
+	pressed := style.Hex("#991B1B")
+	return ui.ButtonBase().Key(key).Label(label).Style(
+		style.Padding(theme.Space(1.5), theme.Space(3.5)), style.Gap(theme.Space(1.5)),
+		style.Radius(theme.Radius), style.Cursor(style.CursorPointer), ColorMotion(),
+		style.Background(bg), style.BorderWidth(1), style.BorderColor(bg), style.TextColor(style.Palette.AccentText),
+		style.Hover(style.Background(hover), style.BorderColor(hover)),
+		style.Pressed(style.Background(pressed), style.BorderColor(pressed)),
+	).Children(func() {
+		ui.Text(label).Style(style.SingleLine(true), style.TextColor(style.Palette.AccentText))
 	})
-	return b
 }
 
-// CopyTextButton confirms a labelled copy in place, as CopyIconButton does for
-// an icon, so the result stays with the button rather than a toast elsewhere.
-func CopyTextButton(c *ui.Context, key, name, content string) ui.Element {
-	b := ui.Button(c.Key(key), "").Shrink(0)
-	if b.Clicked() {
-		c.Services().WriteClipboard(content)
-		b.Jump("copied", 1)
-	}
-	copied := b.AnimateTo("copied", 0, ui.Animation{Duration: 2 * time.Second}) > 0
-	label := name
-	if copied {
-		label = "已复制"
-	}
-	b.Label(i18n.Tr(label))
-	b.Children(func() {
-		ui.Text(c, i18n.Tr(label)).SingleLine()
-	})
-	return b
+func CopyTextButton(key, name, content string) ui.Element {
+	copied, copyContent := copyConfirmation(func() string { return content })
+	return ui.Button(copyLabel(name, copied)).Key(key).Style(style.NoShrink(true)).OnClick(copyContent)
 }
 
 // KbdHint is a key cap: the shortcut reads as a key the user presses, not as
 // part of the label it sits beside.
-func KbdHint(c *ui.Context, key, keys string) ui.Element {
-	t := c.Theme()
-	e := ui.Row(c.Key(key)).Padding(2, 5).Radius(4).Shrink(0).Background(t.Surface).Border(1, t.Border)
+func KbdHint(key, keys string) ui.Element {
+	e := ui.Row().Key(key).Style(style.Padding(2, 5), style.Radius(4), style.NoShrink(true), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border))
 	e.Children(func() {
-		ui.Text(c, keys).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		ui.Text(keys).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 	})
 	return e
 }
@@ -267,8 +301,7 @@ func DisplayPath(p string) string {
 // PathBreadcrumb names a file in its directory: the directory muted and the
 // file itself bold, in one line that keeps the full path as its tooltip. A
 // path already folded by DisplayPath reads the same way.
-func PathBreadcrumb(c *ui.Context, key, path string) ui.Element {
-	t := c.Theme()
+func PathBreadcrumb(key, path string) ui.Element {
 	short := DisplayPath(path)
 	dir, name := "", short
 	if i := strings.LastIndex(short, "/"); i >= 0 {
@@ -276,8 +309,8 @@ func PathBreadcrumb(c *ui.Context, key, path string) ui.Element {
 	}
 	spans := make([]ui.Span, 0, 2)
 	if dir != "" {
-		spans = append(spans, ui.Span{Text: dir, Color: t.TextMuted})
+		spans = append(spans, ui.Span{Text: dir, Style: style.TextColor(style.Palette.TextMuted)})
 	}
-	spans = append(spans, ui.Span{Text: name, Color: t.Text, Weight: 700})
-	return ui.RichText(c.Key(key), spans...).Tooltip(path).SingleLine().Grow(1).MinWidth(0)
+	spans = append(spans, ui.Span{Text: name, Style: style.Of(style.TextColor(style.Palette.Text), style.FontWeight(700))})
+	return ui.Spans(spans).Key(key).Tooltip(path).Style(style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 }

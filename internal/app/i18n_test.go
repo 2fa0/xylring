@@ -14,7 +14,7 @@ func TestLanguageSettingsSwitchWithoutClosing(t *testing.T) {
 	for _, width := range []int{420, 1100} {
 		englishUI.Store(false)
 		a := &app{settings: settingsState{open: true}}
-		tt := ui.NewTester(a.view, width, 800)
+		tt := ui.NewTester(a.view, float32(width), 800)
 		tt.Frame()
 		if !tt.HasText("跟随系统") {
 			t.Fatal("language must default to system")

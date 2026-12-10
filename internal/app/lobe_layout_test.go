@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,7 +38,7 @@ func TestLobeModalLayouts(t *testing.T) {
 	cases := []struct {
 		name, title, action string
 		prepare             func(*app)
-		view                func(*app, *ui.Context)
+		view                func(*app)
 	}{
 		{"write", "新建分支", "创建", func(a *app) { a.showWrite = true; a.write.kind = writeBranch; a.write.name = "feature/example" }, (*app).commitWriteModal},
 		{"fetch", "获取远程", "获取", func(a *app) { a.showFetch = true; a.fetch.remotes = []string{"origin"} }, (*app).fetchModal},
@@ -69,7 +70,7 @@ func TestLobeModalLayouts(t *testing.T) {
 					tab := graphTabForWrite()
 					a := &app{tabs: []*repoTab{tab}}
 					tc.prepare(a)
-					tt := ui.NewTester(func(c *ui.Context) { tc.view(a, c) }, size[0], size[1])
+					tt := ui.NewTester(func() { tc.view(a) }, float32(size[0]), float32(size[1]))
 					defer retireTester(tt)
 					tt.SetDark(dark)
 					tt.Frame()
@@ -101,22 +102,23 @@ func TestLobeModalLayouts(t *testing.T) {
 
 func TestLobeModalBusyDismissAndCancel(t *testing.T) {
 	open, busy, cancelled := true, true, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		appModal(c, &open, "执行任务", 500, busy, func() { ui.Text(c, "正在执行") }, func() {
-			if ui.Button(c, "取消执行").Clicked() {
+	view := func() {
+		appModal(&open, "执行任务", 500, func() bool { return busy }, func() { ui.Text("正在执行") }, func() {
+			ui.Button("取消执行").OnClick(func() {
 				cancelled = true
 				busy = false
-			}
+			})
 		})
-	}, 420, 320)
-	defer retireTester(tt)
+	}
+	tt := ui.NewTester(view, 420, 320)
+	defer func() { retireTester(tt) }()
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if !open {
 		t.Fatal("Escape dismissed running job")
 	}
-	tt.ClickAt(1, 1)
+	tt.ClickAt(ui.Point{X: 1, Y: 1})
 	tt.Frame()
 	if !open {
 		t.Fatal("backdrop dismissed running job")
@@ -133,6 +135,9 @@ func TestLobeModalBusyDismissAndCancel(t *testing.T) {
 		t.Fatal("idle dialog did not close")
 	}
 	open = true
+	// A dialog closed for good opens again as a view is made anew.
+	tt.Close()
+	tt = ui.NewTester(view, 420, 320)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click("关闭对话框"); err != nil {
@@ -150,15 +155,18 @@ func TestLobeSearchClearFocusAndLoading(t *testing.T) {
 	tab.searchText = "author:Alice"
 	tab.locate = tab.searchText
 	submissions := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Width(360).Children(func() {
-			_, submit := omniSearchField(c, tab)
-			if submit {
-				submissions++
-			}
+	view := func() {
+		ui.Row().Style(s.Width(360)).Children(func() {
+			omniSearchField(tab, func() { submissions++ })
 		})
-	}, 420, 100)
-	defer retireTester(tt)
+	}
+	tt := ui.NewTester(view, 420, 100)
+	defer func() { retireTester(tt) }()
+	remount := func() {
+		tt.Close()
+		tt = ui.NewTester(view, 420, 100)
+		tt.Frame()
+	}
 	tt.Frame()
 	if err := tt.Click("清空搜索输入"); err != nil {
 		t.Fatal(err)
@@ -177,7 +185,9 @@ func TestLobeSearchClearFocusAndLoading(t *testing.T) {
 	tab.loading = true
 	tab.query.term = tab.searchText
 	tab.query.kind = tab.searchKind
-	tt.Frame()
+	// The field reads the search as it is made: mount it again while the
+	// search runs.
+	remount()
 	if _, ok := tt.Find("正在搜索"); !ok {
 		t.Fatal("loading indicator missing")
 	}
@@ -187,8 +197,7 @@ func TestLobeSearchClearFocusAndLoading(t *testing.T) {
 		t.Fatal("loading search submitted twice")
 	}
 	tab.loading = false
-	tt.Frame()
-	tt.Frame()
+	remount()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "搜索"); !ok {
 		t.Fatal("search action did not return")
 	}
@@ -199,8 +208,9 @@ func TestLobeFileTabsIndicatorAndClose(t *testing.T) {
 	tab.fileTabs = []*fileDiffTab{{id: 1, file: fileChange{path: "src/first.go"}}, {id: 2, file: fileChange{path: "src/second.go"}}}
 	tab.contentTab = 1
 	a := &app{tabs: []*repoTab{tab}}
-	tt := ui.NewTester(func(c *ui.Context) { a.fileTabBar(c, tab) }, 420, 100)
-	defer retireTester(tt)
+	view := func() { a.fileTabBar(tab) }
+	tt := ui.NewTester(view, 420, 100)
+	defer func() { retireTester(tt) }()
 	tt.Frame()
 	if err := tt.Click("second.go · " + shortHash(tab.fileTabs[1].to)); err != nil {
 		t.Fatal(err)
@@ -223,6 +233,9 @@ func TestLobeFileTabsIndicatorAndClose(t *testing.T) {
 	tt.Frame()
 	tab.fileTabs = []*fileDiffTab{{id: 3, file: fileChange{path: "third.go"}}}
 	tab.contentTab = 1
+	// The bar reads the tabs as it is made: mount it again with the new ones.
+	tt.Close()
+	tt = ui.NewTester(view, 420, 100)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("third.go") {
@@ -236,7 +249,7 @@ func TestLobeMainLayout(t *testing.T) {
 			t.Run(fmt.Sprintf("%d/dark=%t", size[0], dark), func(t *testing.T) {
 				tab := graphTabForWrite()
 				a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
-				tt := ui.NewTester(a.view, size[0], size[1])
+				tt := ui.NewTester(a.view, float32(size[0]), float32(size[1]))
 				defer retireTester(tt)
 				tt.SetDark(dark)
 				tt.Frame()
@@ -295,15 +308,15 @@ func TestLobePathHeader(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{860, 420} {
 			t.Run(fmt.Sprintf("%d/dark=%t", width, dark), func(t *testing.T) {
-				tt := ui.NewTester(func(c *ui.Context) {
-					ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-						paneIconButton(c, "back", "返回提交历史", iconBack)
-						pathBreadcrumb(c, "path", path)
-						ui.Text(c, "1 / 3").FontSize(12).TextColor(c.Theme().TextMuted).Shrink(0)
-						paneIconButton(c, "copy", "复制路径", iconCopy)
-						paneIconButton(c, "open", "在新标签页打开", iconOpenTab)
+				tt := ui.NewTester(func() {
+					ui.Row().Style(s.Padding(8, 12), s.Gap(8), s.Align(s.Center)).Children(func() {
+						paneIconButton("back", "返回提交历史", iconBack)
+						pathBreadcrumb("path", path)
+						ui.Text("1 / 3").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+						paneIconButton("copy", "复制路径", iconCopy)
+						paneIconButton("open", "在新标签页打开", iconOpenTab)
 					})
-				}, width, 44)
+				}, float32(width), 44)
 				defer retireTester(tt)
 				tt.SetDark(dark)
 				tt.Frame()

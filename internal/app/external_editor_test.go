@@ -140,7 +140,7 @@ func TestExternalEditorSettingsAndPersistence(t *testing.T) {
 			if node, ok := tt.AccessByRole(ui.RoleMenuButton, "默认编辑器"); ok && node.Bounds.Y+node.Bounds.H < 680 {
 				return
 			}
-			tt.Scroll(450, 380, 0, 120)
+			tt.Scroll(ui.Point{X: 450, Y: 380}, 0, 120)
 			tt.Frame()
 		}
 	}
@@ -163,13 +163,13 @@ func TestExternalEditorSettingsAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	tt.Scroll(450, 380, 0, 120)
+	tt.Scroll(ui.Point{X: 450, Y: 380}, 0, 120)
 	tt.Frame()
 	field, ok := tt.AccessByRole(ui.RoleTextField, "自定义编辑器")
 	if !ok {
 		t.Fatalf("missing custom editor input: %q", tt.Texts())
 	}
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Type("/Applications/Nova.app")
 	tt.Frame()

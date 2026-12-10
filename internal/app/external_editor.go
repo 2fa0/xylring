@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -275,7 +276,7 @@ func (a *app) pickEditorApp() {
 	}()
 }
 
-func (a *app) editorSettingsRows(c *ui.Context) []func() {
+func (a *app) editorSettingsRows() []func() {
 	customActive := a.settings.customEditor || isCustomEditorValue(a.externalEditor)
 	selected := a.externalEditor
 	if customActive {
@@ -283,7 +284,7 @@ func (a *app) editorSettingsRows(c *ui.Context) []func() {
 	}
 	rows := []func(){
 		func() {
-			settingsChoiceRow(c, "settings-default-editor", "默认编辑器", "", selected, editorMenuOptions(), func(v string) {
+			a.settingsChoiceRow("settings-default-editor", "默认编辑器", "", selected, editorMenuOptions(), func(v string) {
 				if v == customEditorChoice {
 					a.settings.customEditor = true
 					if isCustomEditorValue(a.externalEditor) {
@@ -297,28 +298,30 @@ func (a *app) editorSettingsRows(c *ui.Context) []func() {
 			})
 		},
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if customActive {
 		rows = append(rows, func() {
-			ui.Column(c.Key("settings-editor-custom")).FillWidth().Children(func() {
-				settingsRow(c, "settings-editor-custom-row", func() {
-					settingsName(c, "自定义编辑器")
+			ui.Column().Key("settings-editor-custom").Style(s.Width(s.Fill)).Children(func() {
+				settingsRow("settings-editor-custom-row", func() {
+					settingsName("自定义编辑器")
 				}, func() {
-					if ui.Button(c.Key("settings-editor-browse"), tr("选择…")).Disabled(a.picking).Clicked() {
+					ui.Button(tr("选择…")).Key("settings-editor-browse").Disabled(a.picking).OnClick(func() {
 						a.pickEditorApp()
-					}
-					if ui.Button(c.Key("settings-editor-apply"), tr("应用")).
-						Disabled(strings.TrimSpace(a.editorPathDraft) == a.externalEditor).Clicked() {
+					})
+					ui.Button(tr("应用")).Key("settings-editor-apply").
+						Disabled(strings.TrimSpace(a.editorPathDraft) == a.externalEditor).OnClick(func() {
 						a.applyCustomEditorPath(a.editorPathDraft)
-					}
+					})
 				})
-				ui.Row(c.Key("settings-editor-custom-input")).FillWidth().Padding(0, 16, 11, 16).Children(func() {
-					input := ui.TextInput(c.Key("value"), &a.editorPathDraft).
+				ui.Row().Key("settings-editor-custom-input").Style(s.Width(s.Fill), s.Padding(0, 16, 11, 16)).Children(func() {
+					// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.editorPathDraft in a *ui.Signal and pass it
+					input := ui.TextInput(draftSignal(&a.editorPathDraft)).
+						Placeholder(tr("输入应用路径或命令，例如 /Applications/Zed.app 或 code")).Key("value").
 						Label(tr("自定义编辑器")).
-						Placeholder(tr("输入应用路径或命令，例如 /Applications/Zed.app 或 code")).
-						FillWidth()
-					if input.Submitted() {
+						Style(s.Width(s.Fill))
+					input.OnShortcut(0, ui.KeyEnter, func() {
 						a.applyCustomEditorPath(a.editorPathDraft)
-					}
+					})
 				})
 			})
 		})

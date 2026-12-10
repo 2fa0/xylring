@@ -47,7 +47,9 @@ func TestOmniSearchShortcutsAndSuggestions(t *testing.T) {
 	if err := tt.Click("feature-xyz"); err != nil {
 		t.Fatalf("failed to click branch suggestion: %v", err)
 	}
-	waitUpdates(t, updates, func() bool { return !tab.loading })
+	// Locating a branch resolves it in the background and lands on the
+	// commit it points to.
+	waitUpdates(t, updates, func() bool { return tab.selected >= 0 || tab.locateErr != "" })
 	tt.Frame()
 	if tab.searchSuggestOpen {
 		t.Fatal("suggestions should close after selection")

@@ -84,13 +84,21 @@ func TestCachedRingStatusFollowsLanguage(t *testing.T) {
 	englishUI.Store(false)
 	tab := &repoTab{ring: ringUI{status: "未开启"}}
 	a := &app{}
-	tt := ui.NewTester(func(c *ui.Context) { a.ringStatusControl(c, tab, "ring") }, 420, 300)
-	defer retireTester(tt)
+	mount := func() *ui.Tester {
+		return ui.NewTester(func() { a.ringStatusControl(tab, "ring") }, 420, 300)
+	}
+	tt := mount()
+	defer func() { retireTester(tt) }()
 	tt.Frame()
 	if !tt.HasText("未开启") {
 		t.Fatal("missing Chinese ring status")
 	}
 	englishUI.Store(true)
+	// A view is made once: a new language makes it again, as the app's view
+	// is made again when its locale changes, the cached status translated
+	// as it shows.
+	tt.Close()
+	tt = mount()
 	tt.Frame()
 	if !tt.HasText("Disabled") || tt.HasText("未开启") {
 		t.Fatal("cached ring status did not switch language")

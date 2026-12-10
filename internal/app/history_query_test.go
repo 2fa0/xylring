@@ -160,7 +160,7 @@ func hoverSelectedFile(t *testing.T, tt *ui.Tester, tab *repoTab) {
 	if !found || r.W <= 0 || r.H <= 0 {
 		t.Fatalf("选中的文件不在画面上: %q", name)
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 }
 
 func clickFileAction(t *testing.T, tt *ui.Tester, tab *repoTab, action string) {
@@ -317,7 +317,7 @@ func TestLocateRefShowsErrorNearInput(t *testing.T) {
 	}
 	if field, ok := tt.AccessByRole(ui.RoleTextField, "搜索提交、代码、分支、作者或路径"); ok {
 		r := field.Bounds
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	} else {
 		t.Fatal("missing search input")
 	}

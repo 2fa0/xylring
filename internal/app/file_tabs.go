@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -79,6 +80,7 @@ func (a *app) finishOpenFileTab(t *repoTab, gen int, fileKey string) {
 }
 
 func (a *app) openFileTab(t *repoTab) {
+	defer a.updateWindowPage()
 	t.clearPendingFileTab()
 	if t.compareLoading || t.diffLoading || t.fileSel < 0 || t.fileSel >= len(t.compareFiles) {
 		return
@@ -108,6 +110,7 @@ func (a *app) openFileTab(t *repoTab) {
 }
 
 func (a *app) closeFileTab(t *repoTab, index int) {
+	defer a.updateWindowPage()
 	if index < 0 || index >= len(t.fileTabs) {
 		return
 	}
@@ -123,6 +126,7 @@ func (a *app) closeFileTab(t *repoTab, index int) {
 }
 
 func (a *app) closeOtherFileTabs(t *repoTab, keepIndex int) {
+	defer a.updateWindowPage()
 	if keepIndex < 0 || keepIndex >= len(t.fileTabs) {
 		return
 	}
@@ -138,6 +142,7 @@ func (a *app) closeOtherFileTabs(t *repoTab, keepIndex int) {
 }
 
 func (a *app) closeRightFileTabs(t *repoTab, fromIndex int) {
+	defer a.updateWindowPage()
 	if fromIndex < 0 || fromIndex >= len(t.fileTabs)-1 {
 		return
 	}
@@ -152,6 +157,7 @@ func (a *app) closeRightFileTabs(t *repoTab, fromIndex int) {
 }
 
 func (a *app) closeAllFileTabs(t *repoTab) {
+	defer a.updateWindowPage()
 	for _, tab := range t.fileTabs {
 		tab.close()
 	}
@@ -161,6 +167,7 @@ func (a *app) closeAllFileTabs(t *repoTab) {
 }
 
 func (a *app) openFileHistoryForTab(t *repoTab, tab *fileDiffTab) {
+	defer a.updateWindowPage()
 	if tab == nil || t.query.filePath != "" {
 		return
 	}
@@ -284,7 +291,8 @@ func (tab *fileDiffTab) labels() (string, string) {
 	return from, to
 }
 
-func (a *app) fileTabBar(c *ui.Context, t *repoTab) {
+func (a *app) fileTabBar(t *repoTab) {
+	c := ui.Current()
 	if len(t.fileTabs) == 0 {
 		return
 	}
@@ -303,43 +311,53 @@ func (a *app) fileTabBar(c *ui.Context, t *repoTab) {
 		}
 		labels = append(labels, name)
 	}
-	theme := c.Theme()
-	ui.Row(c.Key(fmt.Sprintf("file-tabs-%d", t.id))).
-		Padding(0, 12).
-		AlignItems(ui.Center).
-		Shrink(0).
-		BorderWidth(0, 0, 1, 0).
-		BorderColor(theme.Border).
+
+	ui.Row().Key(fmt.Sprintf("file-tabs-%d", t.id)).
+		Style(s.Padding(0, 12), s.Align(s.Center), s.NoShrink(true), s.BorderColor(s.Palette.
+			Border), s.BorderWidth(0, 0, 1, 0)).
 		Children(func() {
-			ui.ScrollHorizontal(c.Key("file-tab-scroll")).
+			// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
+			if t.fileTabsScroll == nil {
+				t.fileTabsScroll = ui.NewScrollState()
+			}
+			ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0), s.Height(40)).Key("file-tab-scroll").
 				Scrollbars(false).
-				TrackScroll(&t.fileTabsScroll).
-				HandleInput(func(ev ui.InputEvent) bool {
-					if ev.Kind == ui.InputScroll && ev.DY != 0 && ev.DX == 0 && (ev.Mods == 0 || ev.Mods == ui.Shift) {
-						if ev.Precise {
-							t.fileTabsScroll.X = max(0, min(t.fileTabsScroll.X+ev.DY, t.fileTabsScroll.MaxX))
-							t.fileTabsScrollTarget = t.fileTabsScroll.X
-						} else {
-							if !t.fileTabsScroll.Scrolling() {
-								t.fileTabsScrollTarget = t.fileTabsScroll.X
-							}
-							t.fileTabsScrollTarget = max(0, min(t.fileTabsScrollTarget+ev.DY, t.fileTabsScroll.MaxX))
-							t.fileTabsScroll.ScrollTo(t.fileTabsScrollTarget, 0, ui.Smooth)
-						}
-						return true
+				TrackScroll(t.fileTabsScroll).
+				OnScroll(func(ev ui.ScrollEvent) bool {
+					if ev.DY == 0 || ev.DX != 0 || (ev.Mods != 0 && ev.Mods != ui.Shift) {
+						return false
 					}
-					return false
+					scroll := t.fileTabsScroll
+					if ev.Precise {
+						t.fileTabsScrollTarget = max(0, min(scroll.X()+ev.DY, scroll.MaxX()))
+						scroll.ScrollTo(t.fileTabsScrollTarget, 0)
+					} else {
+						if !scroll.Scrolling() {
+							t.fileTabsScrollTarget = scroll.X()
+						}
+						t.fileTabsScrollTarget = max(0, min(t.fileTabsScrollTarget+ev.DY, scroll.MaxX()))
+						scroll.ScrollTo(t.fileTabsScrollTarget, 0, ui.Smooth)
+					}
+					return true
 				}).
-				Grow(1).
-				MinWidth(0).
-				Height(40).
 				Children(func() {
-					tabs := ui.TabsBase(c.Key("file-tab-choices"), &t.contentTab, len(labels))
+					// TODO(mygo 1.0): ui.TabsBase takes a signal in 1.0, not a pointer: keep t.contentTab in a *ui.Signal and pass it
+					tabs := ui.TabsBase(draftSignal(&t.contentTab))
+					tabs.List.Key("file-tab-choices")
 					selected := t.contentTab
-					var action func()
-					tabs.List.Gap(4).Children(func() {
+					// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+					tabs.List.Style(s.Gap(4)).Children(func() {
+						// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						for i, label := range labels {
-							item := tabs.Tab(i).Padding(6, 8).Gap(4).AlignItems(ui.Center).MaxWidth(280).Radius(4).TextColor(theme.TextMuted).Transition(colorMotion())
+							// TODO(mygo 1.0): .Tab() takes no index in 1.0: the first call makes tab 0, the next tab 1, so call it in their order (it was i)
+							// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+							// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+							// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+							item := tabs.Tab().Style(s.Padding(6, 8)).Style(s.Gap(4)).Style(s.Align(s.Center)).Style(s.MaxWidth(280)).Style(s.Radius(4)).Style(s.TextColor(s.Palette.TextMuted)).Style(colorMotion())
 							if i > 0 && i-1 < len(t.fileTabs) {
 								fileIdx := i - 1
 								tab := t.fileTabs[fileIdx]
@@ -347,110 +365,109 @@ func (a *app) fileTabBar(c *ui.Context, t *repoTab) {
 								item.Label(label + " · " + to).Tooltip(tab.file.path + " · " + to)
 								item.ContextMenu(func(m *ui.Menu) {
 									fullPath := repoFilePath(t.path, tab.file.path, true)
-									if m.Item(tr("关闭")).Shortcut(commandModifier(), ui.KeyW).Chosen() {
-										action = func() { a.closeFileTab(t, fileIdx) }
-									}
+									// TODO(mygo 1.0): this handler changes action, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+									m.Item(tr("关闭")).Shortcut(commandModifier(), ui.KeyW).OnClick(func() {
+										a.closeFileTab(t, fileIdx)
+									})
 									if len(t.fileTabs) > 1 {
-										if m.Item(tr("关闭其他")).Chosen() {
-											action = func() { a.closeOtherFileTabs(t, fileIdx) }
-										}
+										m.Item(tr("关闭其他")).OnClick(func() {
+											a.closeOtherFileTabs(t, fileIdx)
+										})
 									}
 									if fileIdx < len(t.fileTabs)-1 {
-										if m.Item(tr("关闭右侧标签页")).Chosen() {
-											action = func() { a.closeRightFileTabs(t, fileIdx) }
-										}
+										m.Item(tr("关闭右侧标签页")).OnClick(func() {
+											a.closeRightFileTabs(t, fileIdx)
+										})
 									}
-									if m.Item(tr("全部关闭")).Chosen() {
-										action = func() { a.closeAllFileTabs(t) }
-									}
+									m.Item(tr("全部关闭")).OnClick(func() {
+										a.closeAllFileTabs(t)
+									})
 
 									m.Separator()
 
-									if m.Item(tr("复制相对路径")).Chosen() {
-										copyFilePath(c, t.path, tab.file.path, 0)
-									}
-									if m.Item(absolutePathMenuLabel(t.path)).Chosen() {
-										copyFilePath(c, t.path, tab.file.path, ui.Alt)
-									}
+									m.Item(tr("复制相对路径")).OnClick(func() {
+										copyFilePath(t.path, tab.file.path, 0)
+									})
+									m.Item(absolutePathMenuLabel(t.path)).OnClick(func() {
+										copyFilePath(t.path, tab.file.path, ui.Alt)
+									})
 
 									m.Separator()
 
 									if t.query.filePath == "" {
-										if m.Item(tr("查看文件历史")).Chosen() {
-											action = func() { a.openFileHistoryForTab(t, tab) }
-										}
+										m.Item(tr("查看文件历史")).OnClick(func() {
+											a.openFileHistoryForTab(t, tab)
+										})
 									}
 									// 容器里的文件没有本机外部编辑器或访达位置。
 									if isDockerRepoPath(t.path) {
 										a.dockerTerminalMenu(m, t.path)
 										return
 									}
-									if m.Item(a.openEditorMenuLabelForContext(tab.worktree || (tab.fullFile && tab.fullRev == "worktree"))).Chosen() {
+									m.Item(a.openEditorMenuLabelForContext(tab.worktree || (tab.fullFile && tab.fullRev == "worktree"))).OnClick(func() {
 										if _, err := os.Stat(fullPath); err != nil {
 											c.Toast(tr("工作区中不存在此文件"))
 										} else if err := a.openInEditor(fullPath); err != nil {
 											c.Toast(trMessage("打开失败: " + err.Error()))
 										}
-									}
+									})
 									revealName := "在访达中显示"
 									if runtime.GOOS != "darwin" {
 										revealName = "在文件管理器中显示"
 									}
-									if m.Item(tr(revealName)).Chosen() {
+									m.Item(tr(revealName)).OnClick(func() {
 										if _, err := os.Stat(fullPath); err != nil {
 											c.Toast(tr("工作区中不存在此文件"))
 										} else if err := revealInFileManager(fullPath); err != nil {
 											c.Toast(trMessage("定位失败: " + err.Error()))
 										}
-									}
+									})
 								})
 							} else if i == 0 {
 								if len(t.fileTabs) > 0 {
 									item.ContextMenu(func(m *ui.Menu) {
-										if m.Item(tr("关闭全部文件标签页")).Chosen() {
-											action = func() { a.closeAllFileTabs(t) }
-										}
+										m.Item(tr("关闭全部文件标签页")).OnClick(func() {
+											a.closeAllFileTabs(t)
+										})
 									})
 								}
 							}
 							if i == t.contentTab {
-								item.TextColor(theme.Text)
+								item.Style(s.TextColor(s.Palette.Text))
 								if t.revealFileTab || t.shownFileTab != selected {
-									item.ScrollIntoView()
+									item.ScrollIntoView(ui.ScrollIntoViewOptions{})
 								}
-							} else if item.Hovered() {
-								item.Background(theme.SurfaceHover.Alpha(0.6)).TextColor(theme.Text)
+							} else {
+								item.Style(s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.6)), s.TextColor(s.Palette.Text)))
 							}
 							item.Children(func() {
 								if i == t.contentTab {
-									fileTabIndicator(c, t)
+									fileTabIndicator(t)
 								}
-								ui.Text(c, label).SingleLine().MinWidth(0)
+								ui.Text(label).Style(s.SingleLine(true), s.MinWidth(0))
 								if i > 0 && i-1 < len(t.fileTabs) {
 									fileIdx := i - 1
 									id := t.fileTabs[fileIdx].id
-									if closeIconButton(c, fmt.Sprintf("close-file-tab-%d", id), tr("关闭标签页")).Clicked() {
-										action = func() { a.closeFileTab(t, fileIdx) }
-									}
+									closeIconButton(fmt.Sprintf("close-file-tab-%d", id), tr("关闭标签页")).OnClick(func() {
+										a.closeFileTab(t, fileIdx)
+									})
 								}
 							})
 						}
 					})
 					t.revealFileTab = false
 					t.shownFileTab = selected
-					if action != nil {
-						action()
-					}
 				})
 		})
 }
 
-func (a *app) fileTabPane(c *ui.Context, t *repoTab, tab *fileDiffTab) {
+func (a *app) fileTabPane(t *repoTab, tab *fileDiffTab) {
+	c := ui.Current()
 	if tab.evicted {
 		a.restoreFileTab(t, tab)
 	}
 	if tab.fullFile {
-		a.fullFileTabPane(c, t, tab)
+		a.fullFileTabPane(t, tab)
 		return
 	}
 	fileIdx := -1
@@ -462,63 +479,75 @@ func (a *app) fileTabPane(c *ui.Context, t *repoTab, tab *fileDiffTab) {
 			}
 		}
 	}
-	ui.Column(c.Key(fmt.Sprintf("file-tab-%d-%d", t.id, tab.id))).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if paneIconButton(c, "back-to-history", tr("返回提交历史"), iconBack).Clicked() {
+	ui.Column().Key(fmt.Sprintf("file-tab-%d-%d", t.id, tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+		ui.Row().Style(s.Padding(8, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			paneIconButton("back-to-history", tr("返回提交历史"), iconBack).OnClick(func() {
 				t.contentTab = 0
 				t.revealFileTab = true
-			}
-			pathBreadcrumb(c, "file-tab-path", tab.file.fullPath())
+			})
+			pathBreadcrumb("file-tab-path", tab.file.fullPath())
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if fileIdx >= 0 && len(t.compareFiles) > 1 {
-				ui.Text(c, fmt.Sprintf("%d / %d", fileIdx+1, len(t.compareFiles))).FontSize(12).TextColor(c.Theme().TextMuted).Shrink(0)
-				if ui.Button(c.Key("prev-file"), tr("上一文件")).Disabled(fileIdx <= 0).Shrink(0).Clicked() {
+				ui.Textf("%d / %d", fileIdx+1, len(t.compareFiles)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Button(tr("上一文件")).Key("prev-file").Disabled(fileIdx <= 0).Style(s.NoShrink(true)).OnClick(func() {
 					a.openFileTabAt(t, fileIdx-1)
-				}
-				if ui.Button(c.Key("next-file"), tr("下一文件")).Disabled(fileIdx >= len(t.compareFiles)-1).Shrink(0).Clicked() {
+				})
+				ui.Button(tr("下一文件")).Key("next-file").Disabled(fileIdx >= len(t.compareFiles)-1).Style(s.NoShrink(true)).OnClick(func() {
 					a.openFileTabAt(t, fileIdx+1)
-				}
+				})
 			}
-			copy := iconButton(c, "copy-tab-path", tr("复制路径"), iconCopy).Tooltip(copyPathTip(c))
-			if copy.Clicked() {
-				copyFilePath(c, t.path, tab.file.path, copy.ClickModifiers())
-			}
-			ui.Box(c).Grow(1)
+			copy := iconButton("copy-tab-path", tr("复制路径"), iconCopy).Tooltip(copyPathTip())
+			copy.OnClick(func() {
+				copyFilePath(t.path, tab.file.path, ui.Current().Modifiers())
+			})
+			ui.Box().Style(s.Grow(1))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if tab.imageDiff != nil {
-				a.imageDiffControls(c, tab.id, tab.imageDiff, &tab.imageViewMode, &tab.imageFitActual)
+				a.imageDiffControls(tab.id, tab.imageDiff, &tab.imageViewMode, &tab.imageFitActual)
 			} else {
-				a.diffLayoutToggle(c)
-				tabIgnoreBtn := ui.ButtonBase(c.Key(fmt.Sprintf("tab-diff-ignore-whitespace-%d", tab.id))).Height(24).Label(tr("忽略空白")).Disabled(tab.source == nil).Tooltip(tr("忽略空白字符改动")).Padding(0, 8).Radius(c.Theme().Radius).Cursor(ui.CursorPointer).Shrink(0).Center().Transition(colorMotion())
+				a.diffLayoutToggle()
+				// TODO(mygo 1.0): .Radius(c.Theme().Radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+				tabIgnoreBtn := ui.ButtonBase().Key(fmt.Sprintf("tab-diff-ignore-whitespace-%d", tab.id)).Style(s.Height(24), s.Padding(0, 8), s.Radius(c.Theme().Radius), s.Cursor(s.CursorPointer), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Label(tr("忽略空白")).Disabled(tab.source == nil).Tooltip(tr("忽略空白字符改动")).Style(colorMotion())
 				if tab.ignoreWhitespace {
-					tabIgnoreBtn.Background(c.Theme().Accent.Alpha(0.16)).TextColor(c.Theme().Accent).Border(1, c.Theme().Accent.Alpha(0.4))
+					// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+					tabIgnoreBtn.Style(s.Background(s.Palette.Accent.Alpha(0.16))).Style(s.TextColor(s.Palette.Accent)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.4)))
 				} else {
-					tabIgnoreBtn.Background(c.Theme().Surface).TextColor(c.Theme().TextMuted).Border(1, c.Theme().Border)
+					// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+					tabIgnoreBtn.Style(s.Background(s.Palette.Surface)).Style(s.TextColor(s.Palette.TextMuted)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 				}
 				tabIgnoreBtn.Children(func() {
-					ui.Text(c, tr("忽略空白")).FontSize(11).SingleLine()
+					ui.Text(tr("忽略空白")).Style(s.FontSize(11), s.SingleLine(true))
 				})
-				if tabIgnoreBtn.Clicked() {
+				// TODO(mygo 1.0): this handler changes tab.ignoreWhitespace, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				tabIgnoreBtn.OnClick(func() {
 					tab.ignoreWhitespace = !tab.ignoreWhitespace
 					a.reloadFileTab(t, tab)
-				}
+				})
 				if tab.diff != nil || tab.simple != nil {
 					findTip := "在 Diff 中查找 (⌘F)"
 					if runtime.GOOS != "darwin" {
 						findTip = "在 Diff 中查找 (Ctrl+F)"
 					}
-					if paneIconButton(c, fmt.Sprintf("tab-find-in-diff-%d", tab.id), tr("在 Diff 中查找"), iconSearch).Tooltip(tr(findTip)).Clicked() {
+					paneIconButton(fmt.Sprintf("tab-find-in-diff-%d", tab.id), tr("在 Diff 中查找"), iconSearch).Tooltip(tr(findTip)).OnClick(func() {
 						a.openFileTabFind(tab)
-					}
+					})
 				}
 			}
 		})
 		from, to := tab.labels()
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if tab.imageDiff == nil {
-			ui.Row(c).Padding(0, 12, 8, 12).Gap(12).Shrink(0).Children(func() {
-				ui.Text(c, tr("原版本 · ")+from).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1).Basis(0).MinWidth(0).SingleLine().Tooltip(hashHex(tab.from))
-				ui.Text(c, tr("新版本 · ")+to).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1).Basis(0).MinWidth(0).SingleLine().Tooltip(hashHex(tab.to))
+			ui.Row().Style(s.Padding(0, 12, 8, 12), s.Gap(12), s.NoShrink(true)).Children(func() {
+				ui.Text(tr("原版本 · ")+from).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.Basis(0), s.MinWidth(0), s.SingleLine(true)).Tooltip(hashHex(tab.from))
+				ui.Text(tr("新版本 · ")+to).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.Basis(0), s.MinWidth(0), s.SingleLine(true)).Tooltip(hashHex(tab.to))
 			})
 		}
-		a.fileDiffContent(c, tab.diff, tab.simple, tab.imageDiff, tab.note, false, tab.imageViewMode, tab.imageFitActual)
+		a.fileDiffContent(tab.diff, tab.simple, tab.imageDiff, tab.note, false, tab.imageViewMode, tab.imageFitActual)
 	})
 }
 
@@ -615,65 +644,77 @@ func (a *app) openFullFileTab(t *repoTab, filePath, rev, revLabel string) {
 	}()
 }
 
-func (a *app) fullFileTabPane(c *ui.Context, t *repoTab, tab *fileDiffTab) {
+func (a *app) fullFileTabPane(t *repoTab, tab *fileDiffTab) {
+	c := ui.Current()
 	theme := c.Theme()
-	ui.Column(c.Key(fmt.Sprintf("full-file-tab-%d-%d", t.id, tab.id))).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-		ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if paneIconButton(c, "back-to-history-full", tr("返回提交历史"), iconBack).Clicked() {
+	ui.Column().Key(fmt.Sprintf("full-file-tab-%d-%d", t.id, tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+		ui.Row().Style(s.Padding(8, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			paneIconButton("back-to-history-full", tr("返回提交历史"), iconBack).OnClick(func() {
 				t.contentTab = 0
 				t.revealFileTab = true
-			}
-			ui.Icon(c, iconFileText).Size(16, 16).TextColor(theme.TextMuted)
-			pathBreadcrumb(c, "file-tab-path", tab.file.fullPath())
-			ui.Text(c, "· "+tr(tab.fullRev)).FontSize(12).TextColor(theme.TextMuted).Shrink(0)
-			copy := iconButton(c, "copy-tab-path-full", tr("复制路径"), iconCopy).Tooltip(copyPathTip(c))
-			if copy.Clicked() {
-				copyFilePath(c, t.path, tab.file.path, copy.ClickModifiers())
-			}
+			})
+			ui.Icon(iconFileText).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+			pathBreadcrumb("file-tab-path", tab.file.fullPath())
+			ui.Text("· "+tr(tab.fullRev)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			copy := iconButton("copy-tab-path-full", tr("复制路径"), iconCopy).Tooltip(copyPathTip())
+			copy.OnClick(func() {
+				copyFilePath(t.path, tab.file.path, ui.Current().Modifiers())
+			})
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if tab.fullImage != nil {
-				ui.Box(c).Grow(1)
+				ui.Box().Style(s.Grow(1))
 				fitLabel := "自适应"
 				fitTip := "当前自适应窗口，点击切换至 1:1 实际尺寸"
 				if tab.imageFitActual {
 					fitLabel = "1:1 尺寸"
 					fitTip = "当前 1:1 实际尺寸，点击切换至自适应缩放"
 				}
-				fitBtn := ui.ButtonBase(c.Key(fmt.Sprintf("full-img-fit-%d", tab.id))).Height(24).Label(tr(fitLabel)).Tooltip(tr(fitTip)).Padding(0, 8).Radius(theme.Radius).Cursor(ui.CursorPointer).Shrink(0).Center().Transition(colorMotion())
+				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+				fitBtn := ui.ButtonBase().Key(fmt.Sprintf("full-img-fit-%d", tab.id)).Style(s.Height(24), s.Padding(0, 8), s.Radius(theme.Radius), s.Cursor(s.CursorPointer), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Label(tr(fitLabel)).Tooltip(tr(fitTip)).Style(colorMotion())
 				if tab.imageFitActual {
-					fitBtn.Background(theme.Accent.Alpha(0.16)).TextColor(theme.Accent).Border(1, theme.Accent.Alpha(0.4))
+					// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+					fitBtn.Style(s.Background(s.Palette.Accent.Alpha(0.16))).Style(s.TextColor(s.Palette.Accent)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.4)))
 				} else {
-					fitBtn.Background(theme.Surface).TextColor(theme.TextMuted).Border(1, theme.Border)
+					// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+					fitBtn.Style(s.Background(s.Palette.Surface)).Style(s.TextColor(s.Palette.TextMuted)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 				}
 				fitBtn.Children(func() {
-					ui.Text(c, tr(fitLabel)).FontSize(11).SingleLine()
+					ui.Text(tr(fitLabel)).Style(s.FontSize(11), s.SingleLine(true))
 				})
-				if fitBtn.Clicked() {
+				// TODO(mygo 1.0): this handler changes tab.imageFitActual, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				fitBtn.OnClick(func() {
 					tab.imageFitActual = !tab.imageFitActual
-				}
+				})
 			} else if tab.fullContent.Buffer != nil {
 				findTip := "在文件中查找 (⌘F)"
 				if runtime.GOOS != "darwin" {
 					findTip = "在文件中查找 (Ctrl+F)"
 				}
-				if paneIconButton(c, fmt.Sprintf("tab-find-in-file-%d", tab.id), tr("在文件中查找"), iconSearch).Tooltip(tr(findTip)).Clicked() {
+				paneIconButton(fmt.Sprintf("tab-find-in-file-%d", tab.id), tr("在文件中查找"), iconSearch).Tooltip(tr(findTip)).OnClick(func() {
 					a.openFileTabFind(tab)
-				}
+				})
 			}
 		})
 		if tab.fullImage != nil {
-			a.imageSingleView(c, tab.fullImage, tab.file.path, tab.imageFitActual)
+			a.imageSingleView(tab.fullImage, tab.file.path, tab.imageFitActual)
 			return
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if tab.note != "" && tab.fullContent.Buffer == nil {
-			ui.Column(c).Grow(1).Center().Children(func() {
-				ui.Text(c, trMessage(tab.note)).TextColor(theme.TextMuted)
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(trMessage(tab.note)).Style(s.TextColor(s.Palette.TextMuted))
 			})
 			return
 		}
 		tab.fullContent.Font.Family = a.effectiveMonoFont()
 		tab.fullContent.Label = tab.file.path + " (" + tr(tab.fullRev) + ")"
 		tab.fullContent.RenderFindBar = renderFindBar
-		editor.View(c.Key(fmt.Sprintf("full-editor-%d", tab.id)), &tab.fullContent).Grow(1).MinHeight(0)
+		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+		editor.View(&tab.fullContent).Key(fmt.Sprintf("full-editor-%d", tab.id)).Style(s.Grow(1)).Style(s.MinHeight(0))
 	})
 }
 

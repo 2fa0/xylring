@@ -180,6 +180,8 @@ func TestDiscardDialogKeepsOriginalRepository(t *testing.T) {
 		t.Fatal("switching tabs lost the original confirmation")
 	}
 	a.tabs = []*repoTab{other}
+	// The window loop republishes the dialogs as the tabs change.
+	a.updateWindowPage()
 	tt.Frame()
 	if a.showDiscard {
 		t.Fatal("confirmation survived closing its repository")

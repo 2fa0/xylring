@@ -3,19 +3,22 @@ package app
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// 命令日志面板的状态。它不是某个仓库的东西：面板按打开时的仓库过滤，
-// 横幅上的按钮会带上它自己那条失败所在的仓库，菜单则用活动仓库。
+// 命令日志面板按打开时的仓库过滤。
 type gitLogState struct {
-	open     bool
-	dir      string // 空表示整个会话
-	selected int
-	state    ui.ListState
+	open     *ui.Signal[bool]
+	entries  *ui.Signal[[]gitCall]
+	selected *ui.Signal[uint64]
 }
 
-var gitLogView = &gitLogState{selected: -1}
+var gitLogView = &gitLogState{
+	open:     ui.NewSignal(false),
+	entries:  ui.NewSignalFunc([]gitCall(nil), nil),
+	selected: ui.NewSignal(uint64(0)),
+}
 
 // openGitLog 打开面板。dir 为空时取活动仓库；selectFailure 选中最近一条失败。
 func (a *app) openGitLog(dir string, selectFailure bool) {
@@ -25,102 +28,92 @@ func (a *app) openGitLog(dir string, selectFailure bool) {
 		}
 	}
 	p := gitLogView
-	p.open, p.dir, p.state = true, dir, ui.ListState{}
-	p.selected = -1
-	if !selectFailure {
-		return
-	}
-	for i, call := range gitLog.Entries(p.dir) {
-		if call.Status == gitCallFailed || call.Status == gitCallCancelled {
-			p.selected = i
-			return
+	entries := gitLog.Entries(dir)
+	var selected uint64
+	if selectFailure {
+		for _, call := range entries {
+			if call.Status == gitCallFailed || call.Status == gitCallCancelled {
+				selected = call.ID
+				break
+			}
 		}
 	}
+	p.entries.Set(entries)
+	p.selected.Set(selected)
+	p.open.Set(true)
 }
 
-func (a *app) gitLogModal(c *ui.Context) {
+func (a *app) gitLogModal() {
+	size := ui.Current().Size()
 	p := gitLogView
-	if !p.open {
-		return
-	}
-	entries := gitLog.Entries(p.dir)
-	if p.selected >= len(entries) {
-		p.selected = len(entries) - 1
-	}
-	t := c.Theme()
-	w, h := c.Size()
-	visible := true
-	ui.DialogBase(c.Key("git-log-modal"), &visible, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Width(min(680, max(0, w-32))).Height(min(560, max(0, h-32))).
-			Padding(0).Gap(0).Radius(12).Background(t.Background).
-			Border(1, t.Border).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.3)).Label(tr("Git 日志"))
+	ui.DialogBase(p.open, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.4)))
+		panel.Key("git-log-modal").Style(
+			s.Width(func() float32 { return min(680, max(0, size.Get().Width-32)) }),
+			s.Height(func() float32 { return min(560, max(0, size.Get().Height-32)) }),
+			s.Padding(0), s.Gap(0), s.Radius(12), s.Background(s.Palette.Background),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.Shadow(s.BoxShadow{Y: 10, Blur: 30, Color: s.RGBA(0, 0, 0, 0.3)}),
+		).Label(tr("Git 日志"))
 		panel.Children(func() {
-			ui.Row(c.Key("header")).Padding(12, 16).Gap(8).AlignItems(ui.Center).Shrink(0).
-				BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-				ui.Text(c, tr("Git 日志")).FontSize(14).Bold().Grow(1).MinWidth(0)
-				if ui.Button(c.Key("git-log-clear"), tr("清空")).Disabled(len(entries) == 0).Clicked() {
+			ui.Row().Key("header").Style(s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
+				s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
+			).Children(func() {
+				ui.Text(tr("Git 日志")).Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
+				ui.Button(tr("清空")).Key("git-log-clear").Disabled(func() bool {
+					return len(p.entries.Get()) == 0
+				}).OnClick(func() {
 					gitLog.Clear()
-					p.selected, p.state = -1, ui.ListState{}
-				}
-				if closeIconButton(c, "git-log-close", tr("关闭对话框")).Clicked() {
-					p.open = false
-				}
+					p.selected.Set(0)
+					p.entries.Set(nil)
+				})
+				closeIconButton("git-log-close", tr("关闭对话框")).OnClick(func() {
+					p.open.Set(false)
+				})
 			})
-			ui.Themed(c.Key("git-log-list-theme"), listTheme(c)).Grow(1).MinWidth(0).MinHeight(0).Padding(6, 8, 8, 8).Children(func() {
-				if len(entries) == 0 {
-					emptyHint(c, "git-log-empty", emptyHintProps{Title: tr("没有记录")})
-					return
-				}
-				a.gitLogList(c, entries)
+			ui.Themed(listTheme()).Key("git-log-list-theme").Style(
+				s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(6, 8, 8, 8),
+			).Children(func() {
+				ui.Show(func() bool { return len(p.entries.Get()) == 0 }, func() {
+					emptyHint("git-log-empty", emptyHintProps{Title: tr("没有记录")})
+				})
+				ui.Show(func() bool { return len(p.entries.Get()) > 0 }, a.gitLogList)
 			})
 		})
 	})
-	if !visible {
-		p.open = false
-	}
 }
 
 // gitLogList 列出这几次调用，最近的一条在上。展开的是选中行：
 // 点击、上下键都只有一个落点，不会出现「选中一行、展开另一行」。
-func (a *app) gitLogList(c *ui.Context, entries []gitCall) {
+func (a *app) gitLogList() {
 	p := gitLogView
-	t := c.Theme()
-	selected := p.selected
-	p.state.Selected = &selected
-	p.state.Key = func(i int) any { return entries[i].ID }
-	p.state.Label = func(i int) string { return entries[i].Command }
-	ui.List(c.Key("git-log-list"), &p.state, len(entries), func(i int) {
-		call := entries[i]
-		open := i == p.selected
+	list := ui.List(p.entries, func(call gitCall) uint64 { return call.ID }, func(call gitCall, item ui.ListRow) {
 		// Selected rows are painted by the list itself (listTheme); a stripe of our
 		// own would look the same as the choice.
-		row := ui.Row(c).FillWidth().Padding(8, 10).Gap(8).AlignItems(ui.Start)
-		color := t.Text
+		row := ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), s.Align(s.Start))
+		color := s.Palette.Text
 		switch call.Status {
 		case gitCallFailed:
-			color = t.Danger
+			color = s.Palette.Danger
 		case gitCallCancelled:
-			color = t.Warning
+			color = s.Palette.Warning
 		}
 		row.Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-				ui.Text(c, call.Command).Font(currentMonoFont()).FontSize(12).TextColor(color).
-					SingleLine().MinWidth(0).Tooltip(call.Command)
-				if open {
-					a.gitLogDetails(c, call)
-				}
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+				ui.Text(call.Command).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(color), s.SingleLine(true), s.MinWidth(0)).Tooltip(call.Command)
+				ui.Show(item.Selected, func() { a.gitLogDetails(call) })
 			})
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, gitLogDuration(call)).FontSize(11).TextColor(t.TextMuted).Tooltip(tr("耗时"))
+			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Text(gitLogDuration(call)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("耗时"))
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if label := gitLogExit(call); label != "" {
-					ui.Text(c, "·").FontSize(11).TextColor(t.TextMuted)
-					ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).Tooltip(tr("退出码"))
+					ui.Text("·").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("退出码"))
 				}
 			})
 		})
-	}).Grow(1).MinHeight(0).Gap(2)
-	p.selected = selected
+	}).Select(p.selected).RowLabel(func(call gitCall) string { return call.Command })
+	list.Key("git-log-list").Style(s.Grow(1), s.MinHeight(0), s.Gap(2))
 }
 
 func gitLogDuration(call gitCall) string {
@@ -141,13 +134,14 @@ func gitLogExit(call gitCall) string {
 	}
 }
 
-func (a *app) gitLogDetails(c *ui.Context, call gitCall) {
-	a.gitLogOutput(c, call, "out", tr("输出"), call.Out, call.Stream)
-	a.gitLogOutput(c, call, "err", tr("错误"), call.Err, false)
+func (a *app) gitLogDetails(call gitCall) {
+	a.gitLogOutput(call, "out", tr("输出"), call.Out, call.Stream)
+	a.gitLogOutput(call, "err", tr("错误"), call.Err, false)
 }
 
 // gitLogOutput 是一段可复制的输出。二进制只说字节数，流式输出干脆不记内容。
-func (a *app) gitLogOutput(c *ui.Context, call gitCall, part, title string, out gitCallOutput, stream bool) {
+func (a *app) gitLogOutput(call gitCall, part, title string, out gitCallOutput, stream bool) {
+	c := ui.Current()
 	t := c.Theme()
 	text := out.Text
 	// 只有真有内容可拿的块才配「复制」：字节数和不记录都不值得复制。
@@ -163,13 +157,13 @@ func (a *app) gitLogOutput(c *ui.Context, call gitCall, part, title string, out 
 		text += "\n" + fmt.Sprintf(tr("已截断，共 %d 字节"), out.Bytes)
 	}
 	key := fmt.Sprintf("git-log-%d-%s", call.ID, part)
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(0)
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(title).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 		if copyable {
-			copyTextButton(c, key+"-copy", "复制", text)
+			copyTextButton(key+"-copy", "复制", text)
 		}
 	})
-	ui.Scroll(c.Key(key)).MaxHeight(160).FillWidth().Padding(6, 8).Radius(t.Radius).Background(t.Background).Children(func() {
-		ui.Text(c, text).Font(currentMonoFont()).FontSize(11).TextColor(t.TextMuted)
+	ui.ScrollView().Key(key).Style(s.MaxHeight(160), s.Width(s.Fill), s.Padding(6, 8), s.Radius(t.Radius), s.Background(s.Palette.Background)).Children(func() {
+		ui.Text(text).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})
 }

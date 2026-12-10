@@ -63,14 +63,14 @@ func TestBoardDrawerChecklistUsesDraftLines(t *testing.T) {
 	if !ok {
 		t.Fatal("description field not found")
 	}
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	a.board.descDraft = "- [ ] Added item\n- [ ] Alpha item\n- [ ] Beta item"
 	tt.Frame()
 	clicked := false
 	for _, elem := range tt.AccessAll() {
 		if elem.Name == "Beta item" && elem.Bounds.X > 640 {
-			tt.ClickAt(elem.Bounds.X+elem.Bounds.W/2, elem.Bounds.Y+elem.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: elem.Bounds.X + elem.Bounds.W/2, Y: elem.Bounds.Y + elem.Bounds.H/2})
 			clicked = true
 			break
 		}
@@ -173,7 +173,7 @@ func TestBoardCardActionsAndFilterStatesAreExposed(t *testing.T) {
 		"标记为已完成":       "action",
 		"复制 Agent 上下文": "action",
 	} {
-		elem, ok := tt.Access(name)
+		elem, ok := tt.AccessNamed(name)
 		if !ok {
 			t.Fatalf("missing %q in the accessibility tree: %q", name, tt.Texts())
 		}
@@ -288,7 +288,7 @@ func TestBoardQuickCaptureConfirmsTaskNumberUnderSearch(t *testing.T) {
 	tt := ui.NewTester(a.view, 1280, 820)
 	defer retireTester(tt)
 	tt.Frame()
-	tt.ClickAt(0.5, 0.5) // focus nothing, just a settled frame
+	tt.ClickAt(ui.Point{X: 0.5, Y: 0.5}) // focus nothing, just a settled frame
 	a.board.quickTitle = "New quick task"
 	tt.Frame()
 	a.submitQuickBoardTask()
@@ -318,7 +318,7 @@ func TestBoardFocusBarFitsNarrowWindows(t *testing.T) {
 				tab := newTab(1, "/tmp/audit-narrow-repo")
 				defer tab.cancel()
 				a := &app{showBoard: true, tabs: []*repoTab{tab}, repoSplit: 320, board: boardState{loaded: true}}
-				tt := ui.NewTester(a.view, width, 760)
+				tt := ui.NewTester(a.view, float32(width), 760)
 				defer retireTester(tt)
 				tt.Frame()
 				for _, name := range []string{"待办", "进行中", "待审阅"} {
@@ -328,7 +328,7 @@ func TestBoardFocusBarFitsNarrowWindows(t *testing.T) {
 					}
 				}
 				for _, name := range []string{"默认排序", "快速新建任务"} {
-					elem, ok := tt.Access(tr(name))
+					elem, ok := tt.AccessNamed(tr(name))
 					if ok && (elem.Bounds.X < 0 || elem.Bounds.X+elem.Bounds.W > float32(width)+0.5) {
 						t.Fatalf("control %q outside the window at width %d: %+v", tr(name), width, elem.Bounds)
 					}
@@ -364,13 +364,13 @@ func TestBoardCardDropReordersManualOrder(t *testing.T) {
 	if !ok {
 		t.Fatal("missing target card")
 	}
-	tt.Press(src.X+src.W/2, src.Y+src.H/2)
+	tt.Press(ui.Point{X: src.X + src.W/2, Y: src.Y + src.H/2}, 0)
 	for k := 1; k <= 8; k++ {
 		p := float32(k) / 8
-		tt.Move(src.X+src.W/2+(dst.X-src.X)*p, src.Y+src.H/2+(dst.Y+src.H/2-src.Y-src.H/2)*p)
+		tt.MoveTo(ui.Point{X: src.X + src.W/2 + (dst.X-src.X)*p, Y: src.Y + src.H/2 + (dst.Y+src.H/2-src.Y-src.H/2)*p})
 	}
 	// Drop on the lower half of the card to place the dragged one after it.
-	tt.Release(dst.X+dst.W/2, dst.Y+dst.H*0.8)
+	tt.Release(ui.Point{X: dst.X + dst.W/2, Y: dst.Y + dst.H*0.8})
 	tt.Frame()
 	saved, err := loadBoardFile()
 	if err != nil {
@@ -514,7 +514,7 @@ func TestBoardCommitClickOpensTheLinkedRepository(t *testing.T) {
 		if elem, ok := tt.AccessByRole(ui.RoleButton, chip); !ok || elem.Bounds.W <= 0 {
 			t.Fatalf("commit chip %q has no clickable box: %q", chip, tt.Texts())
 		} else {
-			tt.ClickAt(elem.Bounds.X+elem.Bounds.W/2, elem.Bounds.Y+elem.Bounds.H/2)
+			tt.ClickAt(ui.Point{X: elem.Bounds.X + elem.Bounds.W/2, Y: elem.Bounds.Y + elem.Bounds.H/2})
 		}
 		for i := 0; i < 100; i++ {
 			tt.Frame()
@@ -666,7 +666,8 @@ func TestBoardWallRestoringSelectedDoneTaskKeepsBalancedColumns(t *testing.T) {
 		{ID: "T-5", Title: "Todo task epsilon", Status: boardTodo},
 		{ID: "T-6", Title: "Todo task zeta", Status: boardTodo},
 	}
-	a.applyBoardFile(boardFile{Tasks: restored}, nil)
+	// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	a.applyBoardFile(boardFile{Tasks: restored})
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
@@ -696,12 +697,12 @@ func TestBoardWallRestoringSelectedDoneTaskKeepsBalancedColumns(t *testing.T) {
 }
 
 func dragBoardElement(tt *ui.Tester, src, dst ui.Rect) {
-	tt.Press(src.X+src.W/2, src.Y+src.H/2)
+	tt.Press(ui.Point{X: src.X + src.W/2, Y: src.Y + src.H/2}, 0)
 	for k := 1; k <= 8; k++ {
 		p := float32(k) / 8
-		tt.Move(src.X+src.W/2+(dst.X-src.X)*p, src.Y+src.H/2+(dst.Y-src.Y)*p)
+		tt.MoveTo(ui.Point{X: src.X + src.W/2 + (dst.X-src.X)*p, Y: src.Y + src.H/2 + (dst.Y-src.Y)*p})
 	}
-	tt.Release(dst.X+dst.W/2, dst.Y+dst.H*0.6)
+	tt.Release(ui.Point{X: dst.X + dst.W/2, Y: dst.Y + dst.H*0.6})
 	tt.Frame()
 }
 
@@ -920,9 +921,9 @@ func TestBoardShelvesResizableAndSideBySide(t *testing.T) {
 	// Drag the vertical split divider upward to give the shelves even more room.
 	dividerX := float32(640)
 	dividerY := holdBtnExpanded.Y - 9
-	tt.Press(dividerX, dividerY)
-	tt.Move(dividerX, dividerY-140)
-	tt.Release(dividerX, dividerY-140)
+	tt.Press(ui.Point{X: dividerX, Y: dividerY}, 0)
+	tt.MoveTo(ui.Point{X: dividerX, Y: dividerY - 140})
+	tt.Release(ui.Point{X: dividerX, Y: dividerY - 140})
 	tt.Frame()
 	if a.board.shelvesPercent <= boardShelvesDefaultPercent {
 		t.Fatalf("dragging divider upward should increase shelvesPercent, got %v (default %v)", a.board.shelvesPercent, boardShelvesDefaultPercent)
@@ -1001,6 +1002,7 @@ func TestBoardShelvesResizableInNarrowWindowWithSidebar(t *testing.T) {
 		t.Fatal("collapsed shelves should not have a horizontal divider")
 	}
 	click("已完成")
+	tt.Advance(250 * time.Millisecond)
 	div, ok := splitter()
 	if !a.board.doneExpanded || !ok {
 		t.Fatal("expanding done in a narrow board should show the horizontal divider")
@@ -1013,17 +1015,17 @@ func TestBoardShelvesResizableInNarrowWindowWithSidebar(t *testing.T) {
 	}
 
 	x, y := div.X+div.W/2, div.Y+div.H/2
-	tt.Press(x, y)
-	tt.Move(x, y-100)
-	tt.Release(x, y-100)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y - 100})
+	tt.Release(ui.Point{X: x, Y: y - 100})
 	tt.Frame()
 	moved, ok := splitter()
 	if !ok || moved.Y >= div.Y || a.board.shelvesPercent <= boardShelvesDefaultPercent {
 		t.Fatalf("drag did not increase shelf height: before=%+v after=%+v share=%v", div, moved, a.board.shelvesPercent)
 	}
 	y = moved.Y + moved.H/2
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	tt.PressButton(ui.Point{X: x, Y: y}, 0, 2)
+	tt.ReleaseButton(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	reset, ok := splitter()
 	if !ok || a.board.shelvesPercent != boardShelvesDefaultPercent || reset.Y != div.Y {
@@ -1036,7 +1038,7 @@ func TestBoardShelvesResizableInNarrowWindowWithSidebar(t *testing.T) {
 		t.Fatalf("expected the expanded shelves to stack: hold=%+v done=%+v", hold, done)
 	}
 	firstHold, firstDone := bounds("Hold task 01"), bounds("Done task 01")
-	tt.Scroll(firstHold.X+4, firstHold.Y+4, 0, 90)
+	tt.Scroll(ui.Point{X: firstHold.X + 4, Y: firstHold.Y + 4}, 0, 90)
 	tt.Frame()
 	if got := bounds("Hold task 04"); got.Y >= done.Y {
 		t.Fatalf("hold task should scroll within its shelf: row=%+v done=%+v", got, done)

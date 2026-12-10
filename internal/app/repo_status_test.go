@@ -385,7 +385,7 @@ func TestSidebarWorktreeTreeToggle(t *testing.T) {
 	}
 	initialRows := tab.fileOutline.Rows()
 	// Collapse directory
-	tab.fileOutline.Open.Remove(dirKey("zaec-image"))
+	tab.fileOutline.Open.Delete(dirKey("zaec-image"))
 	tt.Frame()
 	if tt.HasText("Dockerfile.jdk8-2") {
 		t.Fatalf("折叠 zaec-image 后不应显示内部文件")
@@ -475,7 +475,7 @@ func TestSidebarWorktreeFeatures(t *testing.T) {
 	}
 
 	// 3. Filter test
-	tab.fileFilter = "core"
+	tab.setFileFilter("core")
 	tt.Frame()
 	if !tt.HasText("2/3") || !tt.HasText("清除过滤") {
 		t.Fatalf("过滤后未展示匹配统计或清除按钮：%q", tt.Texts())

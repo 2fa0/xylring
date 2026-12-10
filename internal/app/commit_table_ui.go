@@ -3,46 +3,49 @@ package app
 import (
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) graphScreen(c *ui.Context) {
+func (a *app) graphScreen() {
+	c := ui.Current()
 	tab := a.activeTab()
 	hasDiff := a.hasInspectDiff(tab)
-	winW, _ := c.Size()
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+	winW := c.Size().Peek().Width
 
 	main := func() {
-		ui.Column(c.Key("workspace-main")).Grow(1).MinWidth(0).MinHeight(0).Transition(workspaceMainMotion()).Children(func() {
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		ui.Column().Key("workspace-main").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(workspaceMainMotion()).Children(func() {
 			if tab != nil {
-				a.fileTabBar(c, tab)
-				a.globalAlertBanner(c, tab)
+				a.fileTabBar(tab)
+				a.globalAlertBanner(tab)
 				if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
 					fileTab := tab.fileTabs[tab.contentTab-1]
-					ui.Column(c.Key(fmt.Sprintf("file-pane-%d", fileTab.id))).Grow(1).MinWidth(0).MinHeight(0).Transition(fadeEnter()).Children(func() {
-						a.fileTabPane(c, tab, fileTab)
+					ui.Column().Key(fmt.Sprintf("file-pane-%d", fileTab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(a.enterIn(fmt.Sprintf("file-pane-%d", fileTab.id))).Children(func() {
+						a.fileTabPane(tab, fileTab)
 					})
 					return
 				}
 				if !tab.unavailable {
-					a.dockerWriteGuardBanner(c, tab)
-					a.operationBanner(c, tab)
+					a.dockerWriteGuardBanner(tab)
+					a.operationBanner(tab)
 				}
 				if hasDiff {
 					if tab.comparison != nil {
-						a.comparisonBanner(c, tab)
+						a.comparisonBanner(tab)
 					}
-					a.inspectBottomPane(c, tab)
+					a.inspectBottomPane(tab)
 					a.maybeInspectOrCompare(tab)
 					return
 				}
 			}
-			ui.Column(c.Key("history-pane")).Grow(1).MinWidth(0).MinHeight(0).Transition(historyPaneMotion()).Children(func() {
-				a.graphMain(c, false)
+			ui.Column().Key("history-pane").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(historyPaneMotion()).Children(func() {
+				a.graphMain(false)
 			})
 		})
 	}
@@ -53,186 +56,160 @@ func (a *app) graphScreen(c *ui.Context) {
 	if a.repoSplit <= 0 {
 		a.repoSplit = defaultSidebarWidth
 	}
-	ui.Split(c.Key("repo-split"), &a.repoSplit, func() {
-		a.repoList(c)
-	}, main).Grow(1).MinHeight(0)
+	// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep a.repoSplit in a *ui.Signal and pass it
+	ui.Split(draftSignal(&a.repoSplit), func() {
+		a.repoList()
+	}, main).Key("repo-split").
+		Style(s.Grow(1), s.MinHeight(0))
 }
 
-func (a *app) graphMain(c *ui.Context, includeBottom bool) {
-	t := c.Theme()
+func (a *app) graphMain(includeBottom bool) {
 	tab := a.activeTab()
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if tab == nil {
-		ui.Box(c).Grow(1)
+		ui.Box().Style(s.Grow(1))
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if tab.unavailable {
-		ui.Column(c.Key("repo-unavailable")).Grow(1).Center().Padding(24).Gap(12).Children(func() {
-			ui.Text(c, tr("仓库不可用")).Bold().TextColor(t.Danger)
-			ui.Text(c, trMessage(tab.err)).FontSize(13).FillWidth().MaxWidth(560)
-			if ui.Button(c.Key("repo-retry"), tr("重新检查")).Disabled(tab.loading).Clicked() {
+		ui.Column().Key("repo-unavailable").Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(12)).Children(func() {
+			ui.Text(tr("仓库不可用")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
+			ui.Text(trMessage(tab.err)).Style(s.FontSize(13), s.Width(s.Fill), s.MaxWidth(560))
+			ui.Button(tr("重新检查")).Key("repo-retry").Disabled(tab.loading).OnClick(func() {
 				a.reload(tab)
-			}
+			})
 		})
 		return
 	}
 	if tab.comparison != nil {
-		a.comparisonBanner(c, tab)
+		a.comparisonBanner(tab)
 	}
-	a.historyToolbar(c, tab)
-	a.commitPane(c, tab, includeBottom)
-	ui.Row(c).Padding(4, 12).Gap(12).AlignItems(ui.Center).Shrink(0).Children(func() {
+	a.historyToolbar(tab)
+	a.commitPane(tab, includeBottom)
+	ui.Row().Style(s.Padding(4, 12), s.Gap(12), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if tab.loaded && !tab.loading && tab.inspecting == zeroHash && tab.comparison == nil && !tab.worktree {
-			ui.Textf(c, tr("%d 条提交"), len(tab.commits)).FontSize(12).TextColor(t.TextMuted)
+			ui.Textf(tr("%d 条提交"), len(tab.commits)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if tab.err != "" {
-			ui.Text(c, trMessage(tab.err)).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(trMessage(tab.err)).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		} else if tab.notice != "" {
-			ui.Text(c, trMessage(tab.notice)).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(trMessage(tab.notice)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		}
 	})
 }
 
-func (a *app) commitPane(c *ui.Context, tab *repoTab, includeBottom bool) {
-	t := c.Theme()
+func (a *app) commitPane(tab *repoTab, includeBottom bool) {
 	if len(tab.commits) > 0 {
-		a.dockerReconnectButton(c, tab)
+		a.dockerReconnectButton(tab)
 	}
 	if (tab.loading || tab.restorePending) && len(tab.commits) == 0 && tab.err == "" {
-		busyBlock(c, "history-loading", tr("正在读取提交图谱…"), "").Grow(1)
+		busyBlock("history-loading", tr("正在读取提交图谱…"), "").Style(s.Grow(1))
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if tab.err != "" && len(tab.commits) == 0 {
-		ui.Column(c).Grow(1).Center().Padding(24).Gap(12).Children(func() {
-			ui.Text(c, trMessage(tab.err)).TextColor(t.Danger).TextAlign(ui.Center)
+		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(12)).Children(func() {
+			ui.Text(trMessage(tab.err)).Style(s.TextColor(s.Palette.Danger), s.TextAlign(s.Center))
 			if isDockerRepoPath(tab.path) {
-				a.dockerReconnectButton(c, tab)
-				if ui.PrimaryButton(c.Key("docker-retry-pane"), tr("重试")).Disabled(tab.loading).Clicked() {
+				a.dockerReconnectButton(tab)
+				ui.PrimaryButton(tr("重试")).Key("docker-retry-pane").Disabled(tab.loading).OnClick(func() {
 					a.reload(tab)
-				}
+				})
 			}
 			// 仓库读不出来是因为 Git 本身不可用时，这里直接给重试入口。
 			if !a.gitReady() && !isDockerRepoPath(tab.path) {
-				if ui.PrimaryButton(c.Key("git-retry-pane"), tr("重新检测")).Disabled(a.git.checking).Clicked() {
+				ui.PrimaryButton(tr("重新检测")).Key("git-retry-pane").Disabled(a.git.checking).OnClick(func() {
 					a.checkGit(true)
-				}
+				})
 			}
 			// Git 正常却读取失败时也要能就地重试，否则用户只能关掉标签再打开。
 			if a.gitReady() && !isDockerRepoPath(tab.path) {
-				if ui.PrimaryButton(c.Key("history-retry-pane"), tr("重试")).Disabled(tab.loading).Clicked() {
+				ui.PrimaryButton(tr("重试")).Key("history-retry-pane").Disabled(tab.loading).OnClick(func() {
 					a.reload(tab)
-				}
+				})
 			}
 		})
 		return
 	}
-	if tab.holdAuto {
-		tab.holdAuto = false
-	} else if tab.hasMore && !tab.loading && tab.err == "" && len(tab.commits) > 0 && tab.list.AtEnd() && tab.canLoadHistory() {
-		a.loadMore(tab)
-	}
-	tab.list.Selected = &tab.selected
-	tab.list.Selection = &tab.selection
-	tab.list.Key = func(i int) any {
-		if commit := tab.rowData(i); commit != nil {
-			return commit.hash
-		}
-		return i
-	}
-	tab.list.Label = func(i int) string {
-		if commit := tab.rowData(i); commit != nil {
-			return commit.subject
-		}
-		return ""
-	}
-	tab.list.MenuKeepsSelection = true
-	tab.list.CellMenu = func(m *ui.Menu, row, col int) {
-		a.commitRowMenu(c, m, tab, row)
-	}
-	tab.list.HeaderMenu = func(m *ui.Menu, _ int) {
-		a.commitHeaderMenu(c, m, tab)
-	}
-	columns := a.commitColumns(c, tab)
-	mainW := a.workspaceMainWidth(c)
+	columns := a.commitColumns(tab)
+	mainW := a.workspaceMainWidth()
 	tableMainW := mainW - a.rightInspectorWidth(tab, mainW)
 	syncCommitTableFlex(tab, tableMainW, columns)
-	subjectColW := a.subjectColumnWidth(c, columns)
+	subjectColW := a.subjectColumnWidth(columns)
 	hasRefsCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
 		return col.ID == "refs"
 	})
 	hasProvCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
 		return col.ID == "provenance"
 	})
-	var pointerY float32
-	var pointerOver bool
-	rowHovered := func(r ui.Rect) bool {
-		return pointerOver && pointerY >= r.Y && pointerY < r.Y+r.H
-	}
 	graph := func() {
 		if a.win != nil {
 			a.loadVisibleHistoryStats(tab)
 		}
-		ui.Column(c.Key("commit-graph-host")).Grow(1).MinWidth(0).MinHeight(0).Transition(commitGraphMotion(tab.id)).Children(func() {
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		ui.Column().Key("commit-graph-host").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(commitGraphMotion(tab.id)).Children(func() {
 			if tab.rows() == 0 && !tab.loading {
-				a.commitListEmpty(c, tab).Grow(1)
+				a.commitListEmpty(tab).Style(s.Grow(1))
 				return
 			}
-			ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 				if tab.query.term != "" {
-					a.searchFilterBanner(c, tab)
+					a.searchFilterBanner(tab)
 				}
-				ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-					ui.Themed(c.Key("commit-selection-theme"), listTheme(c)).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-						table := ui.Table(c.Key(fmt.Sprintf("commits-%d", tab.id)), &tab.list, columns, tab.rows(), func(row, col int) {
-							a.commitCell(c, tab, row, columns[col].ID, subjectColW, hasRefsCol, hasProvCol, rowHovered)
-						}).Grow(1).MinHeight(0).Padding(0, 12)
-						_, y, over := table.PointerPosition()
-						pointerY, pointerOver = table.Bounds().Y+y, over
-						if table.Submitted() && tab.selected >= 0 {
-							a.openCommitDiff(tab, tab.selected)
-						}
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+					ui.Themed(listTheme()).Key("commit-selection-theme").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+						a.mountCommitTable(tab, columns, subjectColW, hasRefsCol, hasProvCol)
 					})
-					a.commitScrollTopButton(c, tab)
+					a.commitScrollTopButton(tab)
 				})
-				a.commitTableFooter(c, tab)
+				a.commitTableFooter(tab)
 			})
 		})
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if a.hasRightInspector(tab) {
 		rightW := a.rightInspectorWidth(tab, mainW)
 		leftW := float32(600)
 		if mainW > 0 {
 			leftW = max(float32(280), mainW-rightW)
 		}
-		expectedLeft := leftW
-		ui.Split(c.Key(fmt.Sprintf("inspect-right-split-%d", tab.id)), &leftW, graph, func() {
-			a.inspectFilesPane(c, tab)
-		}).SplitReset(max(float32(280), mainW-defaultInspectorWidth)).Grow(1).MinHeight(0)
-		if mainW > 0 && leftW != expectedLeft {
-			maxRight := max(float32(240), mainW-280)
-			tab.inspectSplit = max(float32(240), min(mainW-leftW, maxRight))
-		}
+		left := ui.NewSignal(leftW)
+		// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep leftW in a *ui.Signal and pass it
+		// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
+		ui.Split(left, graph, func() {
+			a.inspectFilesPane(tab)
+		}).Reset(max(float32(280), mainW-defaultInspectorWidth)).
+			Key(fmt.Sprintf("inspect-right-split-%d", tab.id)).Style(s.Grow(1), s.MinHeight(0))
+		ui.Watch(left.Get, func(value, previous float32) {
+			if mainW > 0 && value != previous && value != leftW {
+				maxRight := max(float32(240), mainW-280)
+				tab.inspectSplit = max(float32(240), min(mainW-value, maxRight))
+			}
+		})
 	} else {
 		graph()
 	}
-	a.maybeInspectOrCompare(tab)
 }
 
 // commitListEmpty says why the graph has no rows, and how to widen a filter
 // that hid them, instead of leaving one sentence in the middle of the pane.
-func (a *app) commitListEmpty(c *ui.Context, tab *repoTab) ui.Element {
+func (a *app) commitListEmpty(tab *repoTab) ui.Element {
 	p := emptyHintProps{
 		Icon:  iconGitCommit,
 		Title: tr("这个仓库还没有提交"),
 	}
+	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch {
 	case tab.query.term != "":
 		p = emptyHintProps{
 			Icon:  iconSearch,
 			Title: tr("没有匹配的提交"),
 			Action: func() {
-				if ui.Button(c.Key("empty-leave-search"), tr("退出筛选")).Clicked() {
+				ui.Button(tr("退出筛选")).Key("empty-leave-search").OnClick(func() {
 					a.leaveSearch(tab)
-				}
+				})
 			},
 		}
 	case tab.query.filePath != "":
@@ -246,127 +223,104 @@ func (a *app) commitListEmpty(c *ui.Context, tab *repoTab) ui.Element {
 			Title: tr("当前范围没有提交"),
 		}
 	}
-	return emptyHint(c, "commits-empty", p)
+	return emptyHint("commits-empty", p)
 }
 
-func (a *app) searchFilterBanner(c *ui.Context, tab *repoTab) {
+func (a *app) searchFilterBanner(tab *repoTab) {
+	c := ui.Current()
 	th := c.Theme()
-	ui.Row(c.Key(fmt.Sprintf("search-banner-%d", tab.id))).
-		Margin(0, 12, 6, 12).
-		Padding(6, 12).
-		Transition(fadeEnter()).
-		Background(th.Accent.Alpha(0.08)).
-		Border(1, th.Accent.Alpha(0.2)).
-		Radius(th.Radius).
-		Gap(8).
-		AlignItems(ui.Center).
-		Shrink(0).
+	// TODO(mygo 1.0): .Background(s.Palette.Accent.Alpha(0.08)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(s.Palette.Accent.Alpha(0.2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	ui.Row().Key(fmt.Sprintf("search-banner-%d", tab.id)).
+		Style(s.Margin(0, 12, 6, 12), s.Padding(6, 12), s.Background(s.Palette.
+			Accent.Alpha(0.08)), s.BorderWidth(1), s.BorderColor(s.Palette.
+			Accent.Alpha(0.2)), s.Radius(th.Radius), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Style(a.enterIn(fmt.Sprintf("search-banner-%d", tab.id))).
 		Children(func() {
-			ui.Icon(c, iconSearch).Size(14, 14).TextColor(th.Accent).Shrink(0)
+			ui.Icon(iconSearch).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent), s.NoShrink(true))
 			msg := fmt.Sprintf(tr("正在按%s筛选：“%s”"), tr(tab.query.kind), tab.query.term)
-			ui.Text(c, msg).FontSize(12).TextColor(th.Text).Grow(1).SingleLine()
+			ui.Text(msg).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true))
 		})
 }
 
 const commitScrollTopThreshold = 8
 
-func (a *app) commitScrollTopButton(c *ui.Context, tab *repoTab) {
-	if tab.unavailable || tab.contentTab != 0 || tab.rows() == 0 || a.hasInspectDiff(tab) {
-		return
-	}
-	first, _ := tab.list.Visible()
-	if first < commitScrollTopThreshold {
-		return
-	}
-	t := c.Theme()
-	trFade := fadeEnter()
-	trFade.Colors = true
-	trFade.Shadows = true
-	b := ui.ButtonBase(c.Key(fmt.Sprintf("commit-scroll-top-%d", tab.id))).
-		Label(tr("回到顶部")).Tooltip(tr("回到顶部")).
-		Absolute().Right(18).Bottom(14).ZIndex(5).
-		Size(30, 30).Radius(15).Center().Shrink(0).
-		Cursor(ui.CursorPointer).Transition(trFade)
-	if t.Dark {
-		b.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.34)).
-			InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.08))
-	} else {
-		b.Shadow(0, 2, 8, 0, ui.RGBA(15, 23, 42, 0.12)).
-			InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.85))
-	}
-	fg := t.TextMuted
-	switch {
-	case b.Pressed():
-		b.Background(t.SurfacePressed).Border(1, t.Border)
-		fg = t.Text
-	case b.Hovered():
-		b.Background(t.SurfaceHover).Border(1, t.Accent.Alpha(0.55))
-		fg = t.Accent
-	default:
-		bg := t.Background
-		if t.Dark {
-			bg = t.Surface
-		}
-		b.Background(bg).Border(1, t.Border)
-	}
-	b.Children(func() {
-		ui.Icon(c, iconScrollTop).Size(15, 15).TextColor(fg)
-	})
-	// 悬浮胶囊是表格的兄弟节点，接管落在其上的滚轮输入以保持列表可滚。
-	b.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputScroll || ev.DY == 0 || tab.rows() == 0 {
+func (a *app) commitScrollTopButton(tab *repoTab) {
+	ui.Show(func() bool {
+		if tab.list.scroll == nil {
 			return false
 		}
-		cur, _ := tab.list.Visible()
-		step := int(math.Round(float64(ev.DY) / 28))
-		if step == 0 {
-			if ev.DY > 0 {
-				step = 1
-			} else {
-				step = -1
-			}
-		}
-		target := max(0, min(tab.rows()-1, cur+step))
-		if target != cur {
-			tab.list.ScrollTo(target, ui.Start)
-		}
-		return true
-	})
-	b.OnClick(func() {
-		tab.list.ScrollTo(0, ui.Start)
-		tab.list.Focus(c)
+		_ = tab.list.scroll.Y()
+		first, _ := tab.list.Visible()
+		return first >= commitScrollTopThreshold && !tab.unavailable &&
+			tab.contentTab == 0 && tab.rows() > 0 && !a.hasInspectDiff(tab)
+	}, func() {
+		bg := s.LightDark(s.Palette.Background, s.Palette.Surface)
+		b := ui.ButtonBase().Key(fmt.Sprintf("commit-scroll-top-%d", tab.id)).
+			Label(tr("回到顶部")).Tooltip(tr("回到顶部")).
+			Style(s.Position(s.Absolute), s.Right(18), s.Bottom(14), s.ZIndex(5),
+				s.Width(30), s.Height(30), s.Radius(15), s.Align(s.Center), s.Justify(s.Center),
+				s.NoShrink(true), s.Cursor(s.CursorPointer), a.enterIn(fmt.Sprintf("commit-scroll-top-%d", tab.id)),
+				s.Background(bg), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.TextColor(s.Palette.TextMuted),
+				s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent.Alpha(0.55)), s.TextColor(s.Palette.Accent)),
+				s.Pressed(s.Background(s.Palette.SurfacePressed), s.BorderColor(s.Palette.Border), s.TextColor(s.Palette.Text)),
+				s.Shadow(
+					s.BoxShadow{Y: 2, Blur: 8, Color: s.LightDark(s.RGBA(15, 23, 42, 0.12), s.RGBA(0, 0, 0, 0.34))},
+					s.BoxShadow{Y: 1, Inset: true, Color: s.LightDark(s.RGBA(255, 255, 255, 0.85), s.RGBA(255, 255, 255, 0.08))},
+				),
+			)
+		b.Children(func() {
+			ui.Icon(iconScrollTop).Style(s.Width(15), s.Height(15))
+		})
+		b.OnScroll(func(ev ui.ScrollEvent) bool {
+			return tab.list.rows != nil && tab.list.rows.ScrollBy(ev.DY)
+		})
+		b.OnClick(func() {
+			tab.list.ScrollTo(0, s.Start)
+			tab.list.Focus()
+		})
 	})
 }
 
-func (a *app) commitTableFooter(c *ui.Context, tab *repoTab) {
+func (a *app) commitTableFooter(tab *repoTab) {
 	if tab == nil || len(tab.commits) == 0 {
 		return
 	}
-	theme := c.Theme()
+
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if tab.loading {
-		ui.Row(c.Key("commit-footer-loading")).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Background(theme.Surface.Alpha(0.6)).Transition(fadeEnter()).Children(func() {
-			busyRow(c, "history-footer-busy", tr("正在加载更多历史提交…"), "")
+		// TODO(mygo 1.0): .Background(s.Palette.Surface.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		ui.Row().Key("commit-footer-loading").Style(s.Width(s.Fill), s.Padding(6, 12), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(s.Palette.Surface.Alpha(0.6))).Style(a.enterIn("commit-footer-loading")).Children(func() {
+			busyRow("history-footer-busy", tr("正在加载更多历史提交…"), "")
 		})
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if tab.hasMore && !tab.canLoadHistory() {
-		ui.Row(c.Key("commit-footer-budget")).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Background(theme.Surface.Alpha(0.6)).Children(func() {
-			ui.Text(c, tr("还有更多历史")).FontSize(12).TextColor(theme.TextMuted)
-			if ui.Button(c.Key("history-continue"), tr("继续加载")).Shrink(0).Clicked() {
+		// TODO(mygo 1.0): .Background(s.Palette.Surface.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Key("commit-footer-budget").Style(s.Width(s.Fill), s.Padding(6, 12), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(s.Palette.Surface.Alpha(0.6))).Children(func() {
+			ui.Text(tr("还有更多历史")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			// TODO(mygo 1.0): this handler changes tab.historyBudget, tab.notice, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			ui.Button(tr("继续加载")).Key("history-continue").Style(s.NoShrink(true)).OnClick(func() {
 				tab.historyBudget += historyMemoryStep
 				tab.notice = ""
 				a.loadMore(tab)
-			}
+			})
 		})
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if tab.err != "" && len(tab.commits) > 0 {
-		ui.Row(c.Key("commit-footer-err")).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Background(theme.Danger.Alpha(0.1)).Children(func() {
-			ui.Text(c, trMessage(tab.err)).FontSize(12).TextColor(theme.Danger)
-			if ui.Button(c.Key("history-retry"), tr("重试")).Shrink(0).Clicked() {
+		// TODO(mygo 1.0): .Background(s.Palette.Danger.Alpha(0.1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Key("commit-footer-err").Style(s.Width(s.Fill), s.Padding(6, 12), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(s.Palette.Danger.Alpha(0.1))).Children(func() {
+			ui.Text(trMessage(tab.err)).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			// TODO(mygo 1.0): this handler changes tab.err, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			ui.Button(tr("重试")).Key("history-retry").Style(s.NoShrink(true)).OnClick(func() {
 				tab.err = ""
 				a.loadMore(tab)
-			}
+			})
 		})
 		return
 	}
@@ -451,7 +405,7 @@ var (
 )
 
 // rowAccent 给列表行用真强调色，不受 listTheme 的覆盖影响。
-func rowAccent(t *ui.Theme) ui.Color {
+func rowAccent(t *ui.Theme) s.Color {
 	if t.Dark {
 		return darkAccent
 	}
@@ -459,17 +413,20 @@ func rowAccent(t *ui.Theme) ui.Color {
 }
 
 // iconBadge 是只有图标的类型徽章，行里用来标同步状态。
-func iconBadge(c *ui.Context, key string, icon *ui.SVG, color ui.Color, tip string) ui.Element {
-	e := ui.Row(c.Key(key)).AlignItems(ui.Center).Shrink(0).Padding(1, 2).Radius(4).
-		Background(color.Alpha(0.14)).Border(1, color.Alpha(0.45)).Tooltip(tip)
+func iconBadge(key string, icon *ui.SVG, color s.Color, tip string) ui.Element {
+	// TODO(mygo 1.0): .Background(color.Alpha(0.14)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(color.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	e := ui.Row().Key(key).Style(s.Align(s.Center), s.NoShrink(true), s.Padding(1, 2), s.Radius(4), s.Background(color.Alpha(0.14)), s.BorderWidth(1), s.BorderColor(color.Alpha(0.45))).Tooltip(tip)
 	e.Children(func() {
-		ui.Icon(c, icon).Size(12, 12).TextColor(color)
+		ui.Icon(icon).Style(s.Width(12), s.Height(12), s.TextColor(color))
 	})
 	return e
 }
 
-func (a *app) workspaceMainWidth(c *ui.Context) float32 {
-	winW, _ := c.Size()
+func (a *app) workspaceMainWidth() float32 {
+	c := ui.Current()
+	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+	winW := c.Size().Peek().Width
 	mainW := winW
 	if a.showRepoSidebar() {
 		split := a.repoSplit
@@ -481,8 +438,8 @@ func (a *app) workspaceMainWidth(c *ui.Context) float32 {
 	return mainW
 }
 
-func (a *app) commitTableWidth(c *ui.Context, tab *repoTab) float32 {
-	mainW := a.workspaceMainWidth(c)
+func (a *app) commitTableWidth(tab *repoTab) float32 {
+	mainW := a.workspaceMainWidth()
 	return mainW - a.rightInspectorWidth(tab, mainW)
 }
 
@@ -521,13 +478,15 @@ func syncCommitTableFlex(tab *repoTab, tableMainW float32, columns []ui.TableCol
 	widthChanged := tableMainW > 0 && tab.commitTableMainW > 0 && (diff < -0.5 || diff > 0.5)
 	colsChanged := tab.commitTableColMask != 0 && tab.commitTableColMask != mask
 	if widthChanged || colsChanged {
-		if _, ok := tab.list.Columns.Widths["subject"]; ok {
-			widths := maps.Clone(tab.list.Columns.Widths)
+		layout := tab.list.columnLayout()
+		if _, ok := layout.Widths["subject"]; ok {
+			widths := maps.Clone(layout.Widths)
 			delete(widths, "subject")
 			if len(widths) == 0 {
 				widths = nil
 			}
-			tab.list.Columns.Widths = widths
+			layout.Widths = widths
+			tab.list.setLayout(layout)
 		}
 	}
 	if tableMainW > 0 {
@@ -536,8 +495,8 @@ func syncCommitTableFlex(tab *repoTab, tableMainW float32, columns []ui.TableCol
 	tab.commitTableColMask = mask
 }
 
-func (a *app) subjectColumnWidth(c *ui.Context, columns []ui.TableColumn) float32 {
-	mainW := a.commitTableWidth(c, a.activeTab())
+func (a *app) subjectColumnWidth(columns []ui.TableColumn) float32 {
+	mainW := a.commitTableWidth(a.activeTab())
 	// Table has Padding(0, 12) -> 24px horizontal padding.
 	avail := mainW - 24
 	var subjectMin float32
@@ -558,7 +517,7 @@ func (a *app) subjectColumnWidth(c *ui.Context, columns []ui.TableColumn) float3
 	return avail
 }
 
-func worktreeBadgeColor(t *ui.Theme, label string, fallback ui.Color) ui.Color {
+func worktreeBadgeColor(t *ui.Theme, label string, fallback s.Color) s.Color {
 	switch {
 	case strings.HasPrefix(label, tr("冲突")):
 		return t.Danger
@@ -568,7 +527,7 @@ func worktreeBadgeColor(t *ui.Theme, label string, fallback ui.Color) ui.Color {
 		if t.Dark {
 			return t.Warning
 		}
-		return ui.Hex("#D97706")
+		return s.Hex("#D97706")
 	case strings.HasPrefix(label, tr("未跟踪")):
 		return t.TextMuted
 	default:
@@ -576,7 +535,8 @@ func worktreeBadgeColor(t *ui.Theme, label string, fallback ui.Color) ui.Color {
 	}
 }
 
-func (a *app) renderProvenancePill(c *ui.Context, tab *repoTab, item *commit, selected bool, maxWidth float32) {
+func (a *app) renderProvenancePill(tab *repoTab, item *commit, selected bool, maxWidth float32) {
+	c := ui.Current()
 	t := c.Theme()
 	prov := tab.provenance.Get(item.prov)
 	if prov.Agent == "" {
@@ -584,7 +544,8 @@ func (a *app) renderProvenancePill(c *ui.Context, tab *repoTab, item *commit, se
 	}
 	label := prov.Badge
 	if maxWidth > 0 {
-		if cW, _ := c.Size(); cW < 900 && item.prov != 1 {
+		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+		if cW := c.Size().Peek().Width; cW < 900 && item.prov != 1 {
 			label = "◎ " + prov.Agent
 		}
 	}
@@ -600,33 +561,43 @@ func (a *app) renderProvenancePill(c *ui.Context, tab *repoTab, item *commit, se
 		bgCol = tagCol.Alpha(0.16)
 		borderCol = tagCol.Alpha(0.40)
 	}
-	pill := ui.Row(c.Key("prov-pill-"+hashHex(item.hash))).
-		Padding(1, 6).Radius(9).AlignItems(ui.Center).Clip().
-		Background(bgCol).Border(1, borderCol).
+	// TODO(mygo 1.0): .Background(bgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Border(borderCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	pill := ui.Row().Key("prov-pill-"+hashHex(item.hash)).
+		Style(s.Padding(1, 6), s.Radius(9), s.Align(s.Center), s.Overflow(s.Clip), s.Background(bgCol), s.BorderWidth(1), s.BorderColor(borderCol)).
 		Tooltip(prov.Description()).ContextMenu(func(m *ui.Menu) {
-		if m.Item(tr("按此 Agent 筛选")).Chosen() {
+		// TODO(mygo 1.0): this handler changes tab.searchKind, tab.searchText, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		m.Item(tr("按此 Agent 筛选")).OnClick(func() {
 			tab.searchKind = "Agent"
 			tab.searchText = prov.Agent
 			a.searchHistory(tab)
-		}
-		if prov.Model != "" && m.Item(tr("按此模型筛选")).Chosen() {
-			tab.searchKind = "模型"
-			tab.searchText = normalizeModel(prov.Model)
-			a.searchHistory(tab)
+		})
+		// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
+		if prov.Model != "" {
+			m.Item(tr("按此模型筛选")).OnClick(func() {
+				tab.searchKind = "模型"
+				tab.searchText = normalizeModel(prov.Model)
+				a.searchHistory(tab)
+			})
 		}
 	})
 	if maxWidth > 0 {
-		pill.Shrink(0).MaxWidth(maxWidth)
+		// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+		pill.Style(s.NoShrink(true)).Style(s.MaxWidth(maxWidth))
 	} else {
-		pill.Shrink(1).MinWidth(0)
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+		pill.Style(s.Shrink(1)).Style(s.MinWidth(0))
 	}
 	pill.Children(func() {
-		ui.Text(c, label).SingleLine().FontSize(11).FontWeight(500).TextColor(tagCol)
+		// TODO(mygo 1.0): .TextColor(tagCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(label).Style(s.SingleLine(true), s.FontSize(11), s.FontWeight(500), s.TextColor(tagCol))
 	})
 }
 
-func (a *app) commitHeaderMenu(c *ui.Context, m *ui.Menu, tab *repoTab) {
-	specs := a.commitColumnSpecs(c, tab)
+func (a *app) commitHeaderMenu(m *ui.Menu, tab *repoTab) {
+	specs := a.commitColumnSpecs(tab)
 	for _, spec := range specs {
 		id := spec.col.ID
 		visible := a.commitColumnVisible(id, spec.defaultVisible)
@@ -635,40 +606,41 @@ func (a *app) commitHeaderMenu(c *ui.Context, m *ui.Menu, tab *repoTab) {
 			item.Disabled(true)
 			continue
 		}
-		if item.Chosen() {
+		item.OnClick(func() {
 			a.setCommitColumnVisible(id, !visible)
-		}
+		})
 	}
 	m.Separator()
-	canReset := len(a.commitColVisibility) > 0 || (tab != nil && (len(tab.list.Columns.Widths) > 0 || len(tab.list.Columns.Order) > 0))
-	if m.Item(tr("恢复默认列")).Disabled(!canReset).Chosen() {
+	canReset := len(a.commitColVisibility) > 0 || (tab != nil && (len(tab.list.columnLayout().Widths) > 0 || len(tab.list.columnLayout().Order) > 0))
+	m.Item(tr("恢复默认列")).Disabled(!canReset).OnClick(func() {
 		a.resetCommitColumns(tab)
-	}
+	})
 }
 
-func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subjectColW float32, hasRefsCol, hasProvCol bool, rowHovered func(ui.Rect) bool) {
+func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32, hasRefsCol, hasProvCol bool, rowHovered func(ui.Rect) bool) {
+	c := ui.Current()
 	t := c.Theme()
 	item := tab.rowData(i)
 	if item == nil {
 		return
 	}
 	selected := tab.selection.Has(item.hash)
-	muted := t.TextMuted
+	muted := s.Palette.TextMuted
 	if selected {
-		muted = t.Text.Alpha(0.75)
+		muted = s.Palette.Text.Alpha(0.75)
 	}
 	worktree := item.hash == worktreeHash
 	if column == "graph" {
 		padX, padY := c.Theme().Space(graphCellPadX), c.Theme().Space(graphCellPadY)
-		background := t.Background
+		background := s.Palette.Background
 		if selected {
-			background = t.Accent
+			background = s.Palette.Accent
 		}
-		ui.Box(c).Grow(1).MinHeight(28).AlignSelf(ui.Stretch).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(s.Grow(1), s.MinHeight(28), s.AlignSelf(s.Stretch)).Draw(func(p *ui.Painter, r ui.Rect) {
 			full := ui.Rect{X: r.X - padX, Y: r.Y - padY, W: r.W + padX*2, H: r.H + padY*2}
 			bg := background
 			if !selected && rowHovered(full) {
-				bg = t.SurfaceHover
+				bg = s.Palette.SurfaceHover
 			}
 			if worktree {
 				paintWorktreeCommit(p, full, item, bg)
@@ -696,13 +668,8 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 	case "hash":
 		padEnd = 16
 	}
-	cellRow := ui.Row(c).Fill().MinWidth(0).MinHeight(28).Padding(2, padEnd, 2, 8).Gap(gap).AlignItems(ui.Center)
-	if !worktree && (tab.query.term != "" || tab.query.filePath != "") {
-		commitHash := item.hash
-		if cellRow.RowDoubleClicked() {
-			a.locateCommitInGraph(tab, commitHash)
-		}
-	}
+	cellRow := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(28), s.Padding(2, padEnd, 2, 8), s.Gap(gap), s.Align(s.Center))
+
 	cellRow.Children(func() {
 		color := graphColor(item.nodeColor, nil)
 		switch column {
@@ -710,10 +677,10 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 			if worktree {
 				return
 			}
-			if !a.renderCommitRefBadges(c, tab, item, color, muted, false, 0) {
+			if !a.renderCommitRefBadges(tab, item, color, muted, false, 0) {
 				return
 			}
-			ui.Box(c).Grow(1).MinWidth(0).AlignSelf(ui.Stretch).Draw(func(p *ui.Painter, r ui.Rect) {
+			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.AlignSelf(s.Stretch)).Draw(func(p *ui.Painter, r ui.Rect) {
 				if r.W < 6 {
 					return
 				}
@@ -725,30 +692,31 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 				p.StrokePath(&path, 1, color.Alpha(0.35))
 			})
 		case "subject":
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if worktree {
-				ui.Text(c, tr("未提交改动")).FontWeight(600).SingleLine().Shrink(0)
+				ui.Text(tr("未提交改动")).Style(s.FontWeight(600), s.SingleLine(true), s.NoShrink(true))
 				for _, label := range worktreeBadges(tab.worktreeFiles) {
 					col := worktreeBadgeColor(t, label, color)
-					chip(c, "worktree-badge-"+label, label, chipStyle{
+					chip("worktree-badge-"+label, label, chipStyle{
 						Text:       col,
 						Background: col.Alpha(0.12),
 						Border:     col.Alpha(0.32),
 						FontSize:   11.5,
 					})
 				}
-				ui.Box(c).Grow(1).MinWidth(0)
+				ui.Box().Style(s.Grow(1), s.MinWidth(0))
 				return
 			}
 			if a.refsInline {
-				a.renderCommitRefBadges(c, tab, item, color, muted, true, subjectColW)
+				a.renderCommitRefBadges(tab, item, color, muted, true, subjectColW)
 			}
 			if tab.outgoing[item.hash] {
-				iconBadge(c, "sync-out-"+hashHex(item.hash), iconUpload, rowAccent(t), tr("待推送"))
+				iconBadge("sync-out-"+hashHex(item.hash), iconUpload, rowAccent(t), tr("待推送"))
 			} else if tab.incoming[item.hash] {
-				iconBadge(c, "sync-in-"+hashHex(item.hash), iconDownload, t.TextMuted, tr("远端独有"))
+				iconBadge("sync-in-"+hashHex(item.hash), iconDownload, s.Palette.TextMuted, tr("远端独有"))
 			}
 			if !hasProvCol && !a.isCommitColumnExplicitlyHidden("provenance") {
-				a.renderProvenancePill(c, tab, item, selected, 220)
+				a.renderProvenancePill(tab, item, selected, 220)
 			}
 			text := item.subject
 			if text == "" {
@@ -758,53 +726,61 @@ func (a *app) commitCell(c *ui.Context, tab *repoTab, i int, column string, subj
 			if subjectColW > 0 && subjectColW < 280 {
 				minSubjectW = 80
 			}
-			e := ui.Text(c, text).SingleLine().Grow(1).MinWidth(minSubjectW)
+			e := ui.Text(text).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(minSubjectW))
 			if len(item.parents) > 1 {
-				e.TextColor(muted)
+				// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+				e.Style(s.TextColor(muted))
 			}
 		case "provenance":
 			if worktree {
 				return
 			}
-			a.renderProvenancePill(c, tab, item, selected, 0)
+			a.renderProvenancePill(tab, item, selected, 0)
 		case "date":
 			text := item.whenText()
 			if worktree {
 				text = tr("现在")
 			}
-			ui.Text(c, text).FontFeatures("tnum").SingleLine().TextColor(muted)
+			ui.Text(text).Style(s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(muted))
 		case "author":
-			ui.Text(c, item.author).SingleLine().TextColor(muted)
+			ui.Text(item.author).Style(s.SingleLine(true), s.TextColor(muted))
 		case "hash":
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if worktree {
-				ui.Text(c, tr("工作区")).SingleLine().TextColor(muted)
+				ui.Text(tr("工作区")).Style(s.SingleLine(true), s.TextColor(muted))
 				return
 			}
 			full := hashHex(item.hash)
-			btn := ui.ButtonBase(c.Key("copy-hash-"+full)).Label(tr("复制哈希")).Tooltip(full).
-				Padding(1, 5).Radius(5).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Transition(colorMotion())
-			if btn.Clicked() {
-				c.Services().WriteClipboard(full)
-				c.Toast(tr("已复制哈希"))
-				btn.Jump("copied", 1)
-			}
-			copied := btn.AnimateTo("copied", 0, ui.Animation{Duration: 1500 * time.Millisecond}) > 0
-			hashFg := muted
-			switch {
-			case copied:
-				btn.Background(t.Success.Alpha(0.12))
-				hashFg = t.Success
-			case btn.Pressed():
-				btn.Background(t.SurfacePressed)
-			case btn.Hovered():
-				btn.Background(t.SurfaceHover)
-			}
-			btn.Children(func() {
-				if copied {
-					ui.Icon(c, iconCheck).Size(11, 11).TextColor(t.Success).Shrink(0)
+			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+			btn := ui.ButtonBase().Key("copy-hash-"+full).Label(tr("复制哈希")).Tooltip(full).
+				Style(s.Padding(1, 5), s.Radius(5), s.Gap(4), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+				Style(colorMotion())
+			copied := ui.NewSignal(false)
+			var cancel func()
+			ui.OnCleanup(func() {
+				if cancel != nil {
+					cancel()
 				}
-				ui.Text(c, shortHash(item.hash)).Font(currentMonoFont()).FontFeatures("tnum").SingleLine().TextColor(hashFg)
+			})
+			btn.OnClick(func() {
+				c.WriteClipboard(full)
+				c.Toast(tr("已复制哈希"))
+				copied.Set(true)
+				if cancel != nil {
+					cancel()
+				}
+				cancel = c.After(1500*time.Millisecond, func() { copied.Set(false) })
+			}).Style(
+				s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)),
+				s.When(copied.Get, s.Background(s.Palette.Success.Alpha(0.12))),
+			)
+			btn.Children(func() {
+				ui.Show(copied, func() {
+					ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Success), s.NoShrink(true))
+				})
+				ui.Text(shortHash(item.hash)).Style(s.Font(currentMonoFont()), s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(muted),
+					s.When(copied.Get, s.TextColor(s.Palette.Success)),
+				)
 			})
 		}
 	})
@@ -864,15 +840,14 @@ func inlineRefLayoutBudget(subjectWidth float32, isHead bool, badges []commitRef
 	return maxVisible, maxBadgeW
 }
 
-func (a *app) renderCommitRefBadges(c *ui.Context, tab *repoTab, item *commit, color, muted ui.Color, inline bool, subjectColW float32) bool {
-	t := c.Theme()
+func (a *app) renderCommitRefBadges(tab *repoTab, item *commit, color, muted s.Color, inline bool, subjectColW float32) bool {
 	isHead := item.hash == tab.head && tab.head != zeroHash
 	badges := groupCommitRefs(tab.refs[item.hash], tab.query.hideRemote)
 	if !isHead && len(badges) == 0 {
 		return false
 	}
 	if isHead {
-		chip(c, "chip-head", "HEAD", chipStyle{Text: ui.RGBA(255, 255, 255, 1), Background: color, Bold: true}).
+		chip("chip-head", "HEAD", chipStyle{Text: s.RGBA(255, 255, 255, 1), Background: color, Bold: true}).
 			Tooltip(tr("当前检出位置 (HEAD)"))
 	}
 	maxVisible := 1
@@ -886,6 +861,7 @@ func (a *app) renderCommitRefBadges(c *ui.Context, tab *repoTab, item *commit, c
 		}
 	}
 	hasMore := len(badges) > maxVisible
+	// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	for idx, badge := range badges {
 		if idx == maxVisible {
 			var rest []string
@@ -894,15 +870,17 @@ func (a *app) renderCommitRefBadges(c *ui.Context, tab *repoTab, item *commit, c
 				rest = append(rest, b.label())
 			}
 			commitCopy := *item
-			more := chip(c, fmt.Sprintf("ref-more-%s", hashHex(item.hash)), fmt.Sprintf("+%d", len(rest)),
-				chipStyle{Text: muted, Background: t.Surface, Border: t.Border}).
-				Cursor(ui.CursorPointer).
+			more := chip(fmt.Sprintf("ref-more-%s", hashHex(item.hash)), fmt.Sprintf("+%d", len(rest)),
+				chipStyle{Text: muted, Background: s.Palette.Surface, Border: s.Palette.Border}).
+				Role(ui.RoleButton).
+				Style(s.Cursor(s.CursorPointer)).
+				OnClick(func() {}).
 				Tooltip(strings.Join(rest, "\n") + "\n" + tr("（右键操作更多引用）"))
 			more.ContextMenu(func(m *ui.Menu) {
 				for _, rb := range collapsed {
 					b := rb
 					m.Submenu(b.label(), func(sub *ui.Menu) {
-						a.refBadgeMenu(c, sub, tab, commitCopy, b)
+						a.refBadgeMenu(sub, tab, commitCopy, b)
 					})
 				}
 			})
@@ -917,22 +895,26 @@ func (a *app) renderCommitRefBadges(c *ui.Context, tab *repoTab, item *commit, c
 			if len(b.remotes) > 0 {
 				tip = tr("本地分支 ") + b.name + tr(" · 同步远端 ") + strings.Join(b.remotes, ", ") + tr("（右键更多操作）")
 			}
-			pill = chip(c, fmt.Sprintf("ref-branch-%s-%s", hashHex(item.hash), b.name), b.name,
+			pill = chip(fmt.Sprintf("ref-branch-%s-%s", hashHex(item.hash), b.name), b.name,
 				chipStyle{Text: color, Background: color.Alpha(0.14), Border: color.Alpha(0.45), Bold: true, MaxWidth: maxBadgeW}).
-				Cursor(ui.CursorPointer).Tooltip(tip)
+				Style(s.Cursor(s.CursorPointer)).Tooltip(tip)
 			pill.ContextMenu(func(m *ui.Menu) {
-				a.refBadgeMenu(c, m, tab, commitCopy, b)
+				a.refBadgeMenu(m, tab, commitCopy, b)
 			})
 			if len(b.remotes) > 0 && (!hasMore && (!inline || subjectColW >= 360)) {
 				pill.Children(func() {
-					ui.Text(c, "· "+strings.Join(b.remotes, ",")).FontSize(11).SingleLine().MinWidth(0).Shrink(1).TextColor(muted)
+					ui.Text("· "+strings.Join(b.remotes, ",")).Style(s.FontSize(11), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.TextColor(muted))
 				})
 			}
 		case refRemote:
-			pill = chip(c, fmt.Sprintf("ref-remote-%s-%s", hashHex(item.hash), b.name), b.name,
-				chipStyle{Text: muted, Background: t.Surface, Border: t.Border, MaxWidth: maxBadgeW}).
-				Cursor(ui.CursorPointer).Tooltip(tr("远程分支 ") + b.name + tr("（双击检出跟踪分支，右键更多操作）"))
-			if pill.RowDoubleClicked() {
+			pill = chip(fmt.Sprintf("ref-remote-%s-%s", hashHex(item.hash), b.name), b.name,
+				chipStyle{Text: muted, Background: s.Palette.Surface, Border: s.Palette.Border, MaxWidth: maxBadgeW}).
+				Style(s.Cursor(s.CursorPointer)).Tooltip(tr("远程分支 ") + b.name + tr("（双击检出跟踪分支，右键更多操作）"))
+			// TODO(mygo 1.0): RowDoubleClicked is gone: the collection's .OnActivate(func(item T) { … }) runs on a double click and on Enter
+			pill.OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind != ui.PointerPress || ev.Button != 0 || ev.Clicks != 2 {
+					return
+				}
 				a.openCommitWrite(tab, writeBranch, commitCopy)
 				a.write.track = true
 				a.write.trackRemote = b.name
@@ -940,32 +922,37 @@ func (a *app) renderCommitRefBadges(c *ui.Context, tab *repoTab, item *commit, c
 					a.write.name = local
 				}
 				a.write.checkout = true
-			}
+			})
 			pill.ContextMenu(func(m *ui.Menu) {
-				a.refBadgeMenu(c, m, tab, commitCopy, b)
+				a.refBadgeMenu(m, tab, commitCopy, b)
 			})
 		case refTag:
-			pill = chip(c, fmt.Sprintf("ref-tag-%s-%s", hashHex(item.hash), b.name), tr("标签 ")+b.name,
-				chipStyle{Text: t.Warning, Background: t.Warning.Alpha(0.14), Border: t.Warning.Alpha(0.45), MaxWidth: maxBadgeW}).
-				Cursor(ui.CursorPointer).Tooltip(tr("标签 ") + b.name + tr("（右键更多操作）"))
+			pill = chip(fmt.Sprintf("ref-tag-%s-%s", hashHex(item.hash), b.name), tr("标签 ")+b.name,
+				chipStyle{Text: s.Palette.Warning, Background: s.Palette.Warning.Alpha(0.14), Border: s.Palette.Warning.Alpha(0.45), MaxWidth: maxBadgeW}).
+				Style(s.Cursor(s.CursorPointer)).Tooltip(tr("标签 ") + b.name + tr("（右键更多操作）"))
 			pill.ContextMenu(func(m *ui.Menu) {
-				a.refBadgeMenu(c, m, tab, commitCopy, b)
+				a.refBadgeMenu(m, tab, commitCopy, b)
 			})
 		}
 		if !inline && pill.Valid() {
-			pill.Shrink(1).MinWidth(0).Clip()
+			// TODO(mygo 1.0): .Clip is an attribute now: put s.Overflow(s.Clip) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+			// The chip keeps its size in a row of its own; in the refs column it
+			// gives room to the +N badge, whose menu reaches the folded refs.
+			pill.Style(s.NoShrink(false), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip))
 		}
 	}
 	return true
 }
 
-func (a *app) refBadgeMenu(c *ui.Context, m *ui.Menu, tab *repoTab, commitCopy commit, b commitRefBadge) {
+func (a *app) refBadgeMenu(m *ui.Menu, tab *repoTab, commitCopy commit, b commitRefBadge) {
 	switch b.kind {
 	case refBranch:
-		a.branchBadgeMenu(c, m, tab, commitCopy, b.name)
+		a.branchBadgeMenu(m, tab, commitCopy, b.name)
 	case refRemote:
-		a.remoteBadgeMenu(c, m, tab, commitCopy, b.name)
+		a.remoteBadgeMenu(m, tab, commitCopy, b.name)
 	case refTag:
-		a.tagBadgeMenu(c, m, tab, commitCopy, b.name)
+		a.tagBadgeMenu(m, tab, commitCopy, b.name)
 	}
 }

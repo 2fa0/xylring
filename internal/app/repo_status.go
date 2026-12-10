@@ -314,8 +314,13 @@ func (a *app) installRepoSummary(path string, result repoSummary) {
 			a.probeRemovedWorktreePath(parentRepo, path)
 		}
 	}
-	if (tabChanged || !ok || !repoSummaryEqual(old, result)) && a.win != nil {
-		a.win.Invalidate()
+	if tabChanged || !ok || !repoSummaryEqual(old, result) {
+		if a.repoSummaryRev != nil {
+			a.repoSummaryRev.Set(a.repoSummaryRev.Peek() + 1)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
 	}
 }
 

@@ -13,11 +13,8 @@ func TestAppearanceSwitchesFromSettings(t *testing.T) {
 		if graph {
 			a.tabs = []*repoTab{graphTabForWrite()}
 		}
-		var dark bool
-		tt := ui.NewTester(func(c *ui.Context) {
-			a.view(c)
-			dark = c.Theme().Dark
-		}, 1100, 720)
+		tt := ui.NewTester(a.view, 1100, 720)
+		isDark := func() bool { return a.viewContext.Theme().Dark }
 		defer retireTester(tt)
 		tt.SetDark(false)
 		tt.Frame()
@@ -39,13 +36,13 @@ func TestAppearanceSwitchesFromSettings(t *testing.T) {
 			}
 			tt.Frame()
 			saveLobePreview(t, tt, "appearance-"+step.mode)
-			if a.themeMode != step.mode || dark != step.dark {
-				t.Fatalf("%s: mode=%q dark=%t", step.label, a.themeMode, dark)
+			if a.themeMode != step.mode || isDark() != step.dark {
+				t.Fatalf("%s: mode=%q dark=%t", step.label, a.themeMode, isDark())
 			}
 		}
 		tt.SetDark(true)
 		tt.Frame()
-		if !dark {
+		if !isDark() {
 			t.Fatal("system appearance changes must apply in automatic mode")
 		}
 		clickControl(t, tt, "外观")
@@ -53,7 +50,7 @@ func TestAppearanceSwitchesFromSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if dark {
+		if isDark() {
 			t.Fatal("manual light mode must override a dark system")
 		}
 	}

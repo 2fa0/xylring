@@ -164,7 +164,7 @@ func clickControl(t *testing.T, tt *ui.Tester, name string) {
 	if !ok {
 		t.Fatalf("missing control %q", name)
 	}
-	tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 	tt.Frame()
 }
 
@@ -182,7 +182,7 @@ func clickInDialogBody(t *testing.T, tt *ui.Tester, width, height int, label str
 	x, y := float32(width)/2, float32(height)/2
 	for _, dy := range []float32{120, -120} {
 		for i := 0; i < 8; i++ {
-			tt.Scroll(x, y, 0, dy)
+			tt.Scroll(ui.Point{X: x, Y: y}, 0, dy)
 			if try() {
 				return
 			}
@@ -194,7 +194,7 @@ func clickInDialogBody(t *testing.T, tt *ui.Tester, width, height int, label str
 func TestSettingsDialogLayoutAndUnsavedEdits(t *testing.T) {
 	for _, width := range []int{420, 1100} {
 		a := &app{settings: settingsState{open: true, repo: "/work/repo", global: gitSettingsScope{loaded: true, fields: make([]gitSetting, len(settingsGitKeys))}}}
-		tt := ui.NewTester(a.view, width, 720)
+		tt := ui.NewTester(a.view, float32(width), 720)
 		defer retireTester(tt)
 		tt.Frame()
 		for _, label := range []string{"通用", "差异与视图", "Git", "当前项目", "数据与关于", "启动时恢复上次打开的仓库"} {
@@ -277,28 +277,28 @@ func TestSettingsGitTextRowInlineInputAndClear(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing inline text field for 提交邮箱: %q", tt.Texts())
 	}
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Type("   ")
 	tt.Frame()
 	if !a.settings.global.fields[1].enabled || !gitSettingsDirty(&a.settings.global) {
 		t.Fatalf("whitespace edit should mark pending invalid override: %+v", a.settings.global.fields[1])
 	}
-	if apply, ok := tt.Access("应用"); !ok || !apply.Disabled {
+	if apply, ok := tt.AccessNamed("应用"); !ok || !apply.Disabled {
 		t.Fatalf("a whitespace-only override must not be appliable: %q", tt.Texts())
 	}
 	clickControl(t, tt, "清除")
 	if a.settings.global.fields[1].enabled || a.settings.global.fields[1].value != "" || gitSettingsDirty(&a.settings.global) {
 		t.Fatalf("clear button did not remove the override: %+v", a.settings.global.fields[1])
 	}
-	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Type("alice@example.com")
 	tt.Frame()
 	if !a.settings.global.fields[1].enabled || a.settings.global.fields[1].value != "alice@example.com" || !gitSettingsDirty(&a.settings.global) {
 		t.Fatalf("typing did not set inline override: %+v", a.settings.global.fields[1])
 	}
-	if apply, ok := tt.Access("应用"); !ok || apply.Disabled {
+	if apply, ok := tt.AccessNamed("应用"); !ok || apply.Disabled {
 		t.Fatalf("valid override should enable Apply: %q", tt.Texts())
 	}
 }
@@ -307,19 +307,23 @@ func TestGitSettingsChoicesStayDisabledDuringSave(t *testing.T) {
 	s := gitSettingsScope{busy: true, loaded: true, fields: make([]gitSetting, len(settingsGitKeys))}
 	s.fields[2] = gitSetting{enabled: true, value: "false"}
 	a := &app{}
-	tt := ui.NewTester(func(c *ui.Context) { a.gitSettingRow(c, &s, 2, false) }, 720, 300)
-	defer retireTester(tt)
+	view := func() { a.gitSettingRow(&s, 2, false) }
+	tt := ui.NewTester(view, 720, 300)
+	defer func() { retireTester(tt) }()
 	tt.Frame()
 	choice, ok := tt.AccessByRole(ui.RoleMenuButton, "拉取方式")
 	if !ok || !choice.Disabled {
 		t.Fatal("pull strategy is editable during save")
 	}
-	tt.ClickAt(choice.Bounds.X+choice.Bounds.W/2, choice.Bounds.Y+choice.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: choice.Bounds.X + choice.Bounds.W/2, Y: choice.Bounds.Y + choice.Bounds.H/2})
 	tt.Frame()
 	if len(tt.Menu()) != 0 || s.fields[2].value != "false" {
 		t.Fatal("disabled choice opened its menu or changed the pending save")
 	}
 	s.busy = false
+	// The row reads busy as it is made: mount it again now the save is done.
+	tt.Close()
+	tt = ui.NewTester(view, 720, 300)
 	tt.Frame()
 	clickControl(t, tt, "拉取方式")
 	if err := tt.ChooseMenuItem("变基"); err != nil {
@@ -336,7 +340,7 @@ func TestGitSettingsProjectChoiceInheritsAndOverrides(t *testing.T) {
 	s := gitSettingsScope{loaded: true, fields: make([]gitSetting, len(settingsGitKeys))}
 	s.fields[2] = gitSetting{effective: "true", origin: "/home/x/.gitconfig", scope: "global"}
 	a := &app{}
-	tt := ui.NewTester(func(c *ui.Context) { a.gitSettingRow(c, &s, 2, true) }, 720, 300)
+	tt := ui.NewTester(func() { a.gitSettingRow(&s, 2, true) }, 720, 300)
 	defer retireTester(tt)
 	tt.Frame()
 	if !tt.HasText("变基") || !tt.HasText("继承全局设置") {
@@ -370,7 +374,7 @@ func TestGitSettingsGlobalChoiceUnsets(t *testing.T) {
 	s := gitSettingsScope{loaded: true, fields: make([]gitSetting, len(settingsGitKeys))}
 	s.fields[3] = gitSetting{enabled: true, value: "only", original: []string{"only"}}
 	a := &app{}
-	tt := ui.NewTester(func(c *ui.Context) { a.gitSettingRow(c, &s, 3, false) }, 720, 300)
+	tt := ui.NewTester(func() { a.gitSettingRow(&s, 3, false) }, 720, 300)
 	defer retireTester(tt)
 	tt.Frame()
 	if !tt.HasText("仅快进") {
@@ -826,7 +830,7 @@ func TestSettingsNavAccessibilityAndFixedConfirmCloseBanner(t *testing.T) {
 
 	// Scroll to bottom of Git page; confirmClose banner must stay fixed and visible.
 	for i := 0; i < 10; i++ {
-		tt.Scroll(550, 350, 0, 120)
+		tt.Scroll(ui.Point{X: 550, Y: 350}, 0, 120)
 		tt.Frame()
 	}
 	bannerRect, okBanner := tt.Find("有未应用的 Git 修改。")

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,7 +34,7 @@ func TestDragAndDropOpenRepo(t *testing.T) {
 	}
 
 	// Simulate dropping the repository directory into the window
-	taken := tt.DropFiles(200, 200, dir)
+	taken := tt.DropFiles(ui.Point{X: 200, Y: 200}, dir)
 	if !taken {
 		t.Fatal("DropFiles was not accepted by the window")
 	}
@@ -418,7 +419,7 @@ func TestSidebarRepoColorTagsAndFilter(t *testing.T) {
 	if !ok {
 		t.Fatal("expected 蓝色 radio dot in top-level context menu")
 	}
-	tt.ClickAt(blueDot.Bounds.X+blueDot.Bounds.W/2, blueDot.Bounds.Y+blueDot.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: blueDot.Bounds.X + blueDot.Bounds.W/2, Y: blueDot.Bounds.Y + blueDot.Bounds.H/2})
 	tt.Frame()
 	if _, ok := a.repoColors[dir2]; ok {
 		t.Fatalf("expected repo-two color cleared, got %+v", a.repoColors)
@@ -699,7 +700,7 @@ func TestRepoColorGroupEdgeCasesAndPersistence(t *testing.T) {
 	if !hasFirst || !hasSecond {
 		t.Fatal("expected rose and orange repositories in the sidebar")
 	}
-	tt.ClickAt(secondRepo.X+4, (firstRepo.Y+firstRepo.H/2+secondRepo.Y+secondRepo.H/2)/2)
+	tt.ClickAt(ui.Point{X: secondRepo.X + 4, Y: (firstRepo.Y + firstRepo.H/2 + secondRepo.Y + secondRepo.H/2) / 2})
 	if a.active != 0 {
 		t.Fatal("clicking the gap between color groups switched the active repository")
 	}
@@ -716,8 +717,8 @@ func TestRepoColorGroupEdgeCasesAndPersistence(t *testing.T) {
 	tt.Frame()
 
 	// 1b. A shorter window puts the end of the grouped list below the viewport.
-	tt.SetSize(1000, 300)
-	a.repoListState.ScrollTo(0, ui.Start)
+	tt.Resize(1000, 300)
+	a.repoListState.ScrollTo(0, s.Start)
 	tt.Frame()
 	before, _ := a.repoListState.Visible()
 	a.repoListState.ScrollToEnd()

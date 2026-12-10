@@ -14,7 +14,7 @@ func TestEnglishDialogsAndStoredErrorsContainNoChinese(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(*app)
-		view  func(*app, *ui.Context)
+		view  func(*app)
 	}{
 		{"settings", func(a *app) { a.settings = settingsState{open: true, confirmClose: true} }, (*app).settingsModal},
 		{"project-settings", func(a *app) {
@@ -67,7 +67,7 @@ func TestEnglishDialogsAndStoredErrorsContainNoChinese(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &app{tabs: []*repoTab{graphTabForWrite()}}
 			tc.setup(a)
-			tt := ui.NewTester(func(c *ui.Context) { tc.view(a, c) }, 900, 800)
+			tt := ui.NewTester(func() { tc.view(a) }, 900, 800)
 			defer retireTester(tt)
 			tt.SetLocale("en")
 			tt.Frame()

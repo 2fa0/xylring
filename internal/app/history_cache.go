@@ -6,7 +6,6 @@ import (
 	"sort"
 	"unsafe"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -210,7 +209,8 @@ func (t *repoTab) evictHistory() {
 	t.historyBytes = 0
 	t.historyStats = nil
 	t.historyStatsCapability = historyStatsCapability{}
-	t.list, t.fileList = ui.ListState{}, ui.ListState{}
+	// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
+	t.list, t.fileList = commitListState{}, fileListState{}
 	t.selected, t.fileSel = -1, -1
 	t.resetFileTree()
 	t.selection.Clear()

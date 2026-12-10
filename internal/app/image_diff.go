@@ -14,6 +14,7 @@ import (
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -120,7 +121,7 @@ func formatSizeDiff(oldSize, newSize int64) (string, bool) {
 }
 
 // paintCheckerboard 绘制透明棋盘格背景。
-func paintCheckerboard(p *ui.Painter, r ui.Rect, tileSize float32, c1, c2 ui.Color) {
+func paintCheckerboard(p *ui.Painter, r ui.Rect, tileSize float32, c1, c2 style.Color) {
 	if tileSize <= 0 {
 		tileSize = 10
 	}
@@ -139,103 +140,139 @@ func paintCheckerboard(p *ui.Painter, r ui.Rect, tileSize float32, c1, c2 ui.Col
 }
 
 // imageDiffControls 在顶栏渲染图片对比专用的视图控制与缩放切换按钮。
-func (a *app) imageDiffControls(c *ui.Context, keyID int, imgDiff *imageDiff, viewMode *int, fitActual *bool) {
+func (a *app) imageDiffControls(keyID int, imgDiff *imageDiff, viewMode *int, fitActual *bool) {
+	c := ui.Current()
 	theme := c.Theme()
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if imgDiff != nil && imgDiff.old != nil && imgDiff.new != nil {
-		seg := ui.SegmentedBase(c.Key(fmt.Sprintf("img-view-mode-%d", keyID)), viewMode, 3)
-		seg.Track.Height(24).Shrink(0).AlignItems(ui.Stretch).Padding(theme.Space(0.5)).Gap(theme.Space(0.5)).Radius(theme.Radius).Background(theme.Surface).Border(1, theme.Border).Label(tr("显示方式"))
-		seg.Track.Children(func() {
+		seg := ui.SegmentedBase(draftSignal(viewMode))
+		seg.Group.Key(fmt.Sprintf("img-view-mode-%d", keyID))
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
+		seg.Group.Style(style.Height(24)).Style(style.NoShrink(true)).Style(style.Align(style.Stretch)).Style(style.Padding(theme.Space(0.5))).Style(style.Gap(theme.Space(0.5))).Style(style.Radius(theme.Radius)).Style(style.Background(style.Palette.Surface)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Label(tr("显示方式"))
+		seg.Group.Children(func() {
 			names := [3]string{"并排", "新版", "旧版"}
 			tips := [3]string{"并排对比新旧版本", "仅显示新版本图片", "仅显示原版本图片"}
 			for i := 0; i < 3; i++ {
-				s := seg.Segment(i).Label(tr(names[i])).Tooltip(tr(tips[i])).Padding(0, 8).Radius(max(theme.Radius-theme.Space(0.5), 0)).Center().Transition(colorMotion())
+				// TODO(mygo 1.0): .Segment() takes no index in 1.0: the first call makes segment 0, the next segment 1, so call it in their order (it was i)
+				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+				// TODO(mygo 1.0): .Center is an attribute now: put s.Align(s.Center), s.Justify(s.Center) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+				s := seg.Segment().Label(tr(names[i])).Tooltip(tr(tips[i])).Style(style.Padding(0, 8)).Style(style.Radius(max(theme.Radius-theme.Space(0.5), 0))).Style(style.Align(style.Center), style.Justify(style.Center)).Style(colorMotion())
 				if i == *viewMode {
-					bg := theme.Background
+					bg := style.Palette.Background
 					if theme.Dark {
-						bg = theme.SurfacePressed
+						bg = style.Palette.SurfacePressed
 					}
-					s.Background(bg)
+					s.Style(style.Background(bg))
 				}
 				s.Children(func() {
-					ui.Text(c, tr(names[i])).FontSize(11).SingleLine()
+					ui.Text(tr(names[i])).Style(style.FontSize(11), style.SingleLine(true))
 				})
 			}
 		})
 	}
 
-	fitLabel := "自适应"
 	fitTip := "当前自适应窗口，点击切换至 1:1 实际尺寸"
 	if *fitActual {
-		fitLabel = "1:1 尺寸"
 		fitTip = "当前 1:1 实际尺寸，点击切换至自适应缩放"
 	}
-	fitBtn := ui.ButtonBase(c.Key(fmt.Sprintf("img-fit-%d", keyID))).Height(24).Label(tr(fitLabel)).Tooltip(tr(fitTip)).Padding(0, 8).Radius(theme.Radius).Cursor(ui.CursorPointer).Shrink(0).Center().Transition(colorMotion())
+	fitBtn := ui.ButtonBase().Key(fmt.Sprintf("img-fit-%d", keyID)).Style(style.Height(24), style.Padding(0, 8), style.Radius(theme.Radius), style.Cursor(style.CursorPointer), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(func() string {
+		a.live()
+		if *fitActual {
+			return tr("1:1 尺寸")
+		}
+		return tr("自适应")
+	}).Tooltip(tr(fitTip)).Style(colorMotion())
 	if *fitActual {
-		fitBtn.Background(theme.Accent.Alpha(0.16)).TextColor(theme.Accent).Border(1, theme.Accent.Alpha(0.4))
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		fitBtn.Style(style.Background(style.Palette.Accent.Alpha(0.16))).Style(style.TextColor(style.Palette.Accent)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4)))
 	} else {
-		fitBtn.Background(theme.Surface).TextColor(theme.TextMuted).Border(1, theme.Border)
+		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		fitBtn.Style(style.Background(style.Palette.Surface)).Style(style.TextColor(style.Palette.TextMuted)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border))
 	}
 	fitBtn.Children(func() {
-		ui.Text(c, tr(fitLabel)).FontSize(11).SingleLine()
+		ui.Text(func() string {
+			a.live()
+			if *fitActual {
+				return tr("1:1 尺寸")
+			}
+			return tr("自适应")
+		}).Style(style.FontSize(11), style.SingleLine(true))
 	})
-	if fitBtn.Clicked() {
+	// TODO(mygo 1.0): this handler changes *fitActual, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	fitBtn.OnClick(func() {
 		*fitActual = !*fitActual
-	}
+	})
 }
 
 // renderImageCard 渲染单个图片预览卡片，包含头部信息栏和带棋盘格背景的图像区域。
-func (a *app) renderImageCard(c *ui.Context, key string, title string, badge string, badgeColor ui.Color, info *imageInfo, fitActual bool, compareInfo *imageInfo) {
+func (a *app) renderImageCard(key string, title string, badge string, badgeColor style.Color, info *imageInfo, fitActual bool, compareInfo *imageInfo) {
+	c := ui.Current()
 	theme := c.Theme()
-	checkerC1 := ui.RGBA(255, 255, 255, 255)
-	checkerC2 := ui.RGBA(238, 240, 243, 255)
+	checkerC1 := style.RGBA(255, 255, 255, 255)
+	checkerC2 := style.RGBA(238, 240, 243, 255)
 	if theme.Dark {
-		checkerC1 = ui.RGBA(28, 29, 31, 255)
-		checkerC2 = ui.RGBA(38, 40, 44, 255)
+		checkerC1 = style.RGBA(28, 29, 31, 255)
+		checkerC2 = style.RGBA(38, 40, 44, 255)
 	}
 
-	ui.Column(c.Key(key)).Grow(1).Basis(0).MinWidth(0).MinHeight(0).Radius(theme.Radius).Border(1, theme.Border).Background(theme.Surface).Children(func() {
+	ui.Column().Key(key).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(0), style.Radius(theme.Radius), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Background(style.Palette.Surface)).Children(func() {
 		// 顶部信息栏
-		ui.Row(c).FillWidth().Padding(6, 10).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Shrink(0).Children(func() {
-			ui.Text(c, title).Bold().FontSize(12).SingleLine()
+		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 10), style.Gap(8), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.NoShrink(true), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(12), style.SingleLine(true))
 			if badge != "" {
-				chipSoft(c, key+"-badge", tr(badge), badgeColor, false)
+				chipSoft(key+"-badge", tr(badge), badgeColor, false)
 			}
-			ui.Box(c).Grow(1)
+			ui.Box().Style(style.Grow(1))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if info != nil {
 				if res := formatResolution(info); res != "" {
-					ui.Text(c, res).FontSize(11).TextColor(theme.TextMuted).SingleLine()
-					ui.Text(c, "·").FontSize(11).TextColor(theme.TextMuted)
+					ui.Text(res).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+					ui.Text("·").Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 				}
 				sizeStr := formatFileSize(info.size)
-				ui.Text(c, sizeStr).FontSize(11).TextColor(theme.TextMuted).SingleLine()
+				ui.Text(sizeStr).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				if compareInfo != nil && compareInfo.size != info.size {
 					diffStr, decreased := formatSizeDiff(compareInfo.size, info.size)
-					col := theme.Accent
+					col := style.Palette.Accent
 					if decreased {
-						col = theme.Success
+						col = style.Palette.Success
 					}
-					ui.Text(c, fmt.Sprintf("(%s)", diffStr)).FontSize(11).TextColor(col).SingleLine()
+					ui.Textf("(%s)", diffStr).Style(style.FontSize(11), style.TextColor(col), style.SingleLine(true))
 				}
 				if info.format != "" {
-					chip(c, key+"-format", info.format, chipStyle{Text: theme.TextMuted, Background: theme.Border.Alpha(0.5), FontSize: 10})
+					chip(key+"-format", info.format, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.5), FontSize: 10})
 				}
 			}
 		})
 
 		// 图像展示区
 		if info == nil || info.img == nil {
-			emptyHint(c, key+"-empty", emptyHintProps{Icon: iconImage, Title: tr("无图片内容")}).Grow(1)
+			emptyHint(key+"-empty", emptyHintProps{Icon: iconImage, Title: tr("无图片内容")}).Style(style.Grow(1))
 			return
 		}
-		ui.Scroll(c.Key(key + "-scroll")).Grow(1).FillWidth().Children(func() {
-			ui.Box(c.Key(key + "-canvas")).Grow(1).FillWidth().FillHeight().MinHeight(220).Center().Padding(16).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.ScrollView().Key(key+"-scroll").Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+			ui.Box().Key(key+"-canvas").Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.MinHeight(220), style.Align(style.Center), style.Justify(style.Center), style.Padding(16)).Draw(func(p *ui.Painter, r ui.Rect) {
 				paintCheckerboard(p, r, 12, checkerC1, checkerC2)
 			}).Children(func() {
 				w, h := ui.ImageSize(info.img)
 				if fitActual {
-					ui.Image(c, info.img).Size(w, h).Fit(ui.NaturalSize)
+					// TODO(mygo 1.0): .Size(w) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Image(func() ui.ImageSource { return info.img }).Fit(ui.NaturalSize).Style(style.Width(w), style.Height(h))
 				} else {
-					ui.Image(c, info.img).Fill().Fit(ui.ScaleDown)
+					ui.Image(func() ui.ImageSource { return info.img }).Fit(ui.ScaleDown).Style(style.Width(style.Fill), style.Height(style.Fill))
 				}
 			})
 		})
@@ -243,35 +280,35 @@ func (a *app) renderImageCard(c *ui.Context, key string, title string, badge str
 }
 
 // imageDiffView 渲染图片比对整体视图（支持并排、新增、删除及单侧查看）。
-func (a *app) imageDiffView(c *ui.Context, imgDiff *imageDiff, viewMode int, fitActual bool) {
-	theme := c.Theme()
-	ui.Column(c.Key("image-diff-view")).Grow(1).Padding(8).Children(func() {
+func (a *app) imageDiffView(imgDiff *imageDiff, viewMode int, fitActual bool) {
+	ui.Column().Key("image-diff-view").Style(style.Grow(1), style.Padding(8)).Children(func() {
+		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case imgDiff.old == nil && imgDiff.new != nil:
-			a.renderImageCard(c, "img-added", tr("新增图片"), "新增", theme.Success, imgDiff.new, fitActual, nil)
+			a.renderImageCard("img-added", tr("新增图片"), "新增", style.Palette.Success, imgDiff.new, fitActual, nil)
 		case imgDiff.old != nil && imgDiff.new == nil:
-			a.renderImageCard(c, "img-deleted", tr("已删除图片"), "删除", theme.Danger, imgDiff.old, fitActual, nil)
+			a.renderImageCard("img-deleted", tr("已删除图片"), "删除", style.Palette.Danger, imgDiff.old, fitActual, nil)
 		case imgDiff.old != nil && imgDiff.new != nil:
 			switch viewMode {
 			case 1:
-				a.renderImageCard(c, "img-modified-new", tr("新版本"), "新版", theme.Accent, imgDiff.new, fitActual, imgDiff.old)
+				a.renderImageCard("img-modified-new", tr("新版本"), "新版", style.Palette.Accent, imgDiff.new, fitActual, imgDiff.old)
 			case 2:
-				a.renderImageCard(c, "img-modified-old", tr("原版本"), "原版", theme.TextMuted, imgDiff.old, fitActual, nil)
+				a.renderImageCard("img-modified-old", tr("原版本"), "原版", style.Palette.TextMuted, imgDiff.old, fitActual, nil)
 			default:
-				ui.Row(c).Grow(1).Gap(8).Children(func() {
-					a.renderImageCard(c, "img-split-old", tr("原版本"), "", theme.TextMuted, imgDiff.old, fitActual, nil)
-					a.renderImageCard(c, "img-split-new", tr("新版本"), "", theme.Accent, imgDiff.new, fitActual, imgDiff.old)
+				ui.Row().Style(style.Grow(1), style.Gap(8)).Children(func() {
+					a.renderImageCard("img-split-old", tr("原版本"), "", style.Palette.TextMuted, imgDiff.old, fitActual, nil)
+					a.renderImageCard("img-split-new", tr("新版本"), "", style.Palette.Accent, imgDiff.new, fitActual, imgDiff.old)
 				})
 			}
 		default:
-			emptyHint(c, "image-diff-empty", emptyHintProps{Icon: iconImage, Title: tr("无图片内容")}).Grow(1)
+			emptyHint("image-diff-empty", emptyHintProps{Icon: iconImage, Title: tr("无图片内容")}).Style(style.Grow(1))
 		}
 	})
 }
 
 // imageSingleView 渲染单张图片全貌（用于完整文件标签页）。
-func (a *app) imageSingleView(c *ui.Context, info *imageInfo, path string, fitActual bool) {
-	ui.Column(c.Key("image-single-view")).Grow(1).Padding(8).Children(func() {
-		a.renderImageCard(c, "img-single", displayPath(path), "", c.Theme().TextMuted, info, fitActual, nil)
+func (a *app) imageSingleView(info *imageInfo, path string, fitActual bool) {
+	ui.Column().Key("image-single-view").Style(style.Grow(1), style.Padding(8)).Children(func() {
+		a.renderImageCard("img-single", displayPath(path), "", style.Palette.TextMuted, info, fitActual, nil)
 	})
 }

@@ -3,6 +3,7 @@ package uikit
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,32 +14,37 @@ const (
 
 var UISpring = ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.12}}
 
-func ColorMotion() ui.ElementTransition {
-	return ui.ElementTransition{Colors: true, Duration: MotionColor, Ease: ui.EaseOut}
+func ColorMotion() style.Attr {
+	return ui.Animate(&ui.Transition{
+		Colors: true, Animation: ui.Animation{Duration: MotionColor, Ease: ui.EaseOut},
+	})
 }
 
-func PaneMotion() ui.ElementTransition {
-	return ui.ElementTransition{Duration: MotionPane, Ease: ui.EaseOut}
-}
-
-func FadeEnter() ui.ElementTransition {
-	return ui.ElementTransition{
-		Duration: MotionPane,
-		Ease:     ui.EaseOut,
-		Enter:    &ui.Motion{Opacity: 0},
+func paneTransition() *ui.Transition {
+	return &ui.Transition{
+		Position: true, Size: true, Colors: true, Shadow: true, Radius: true, Opacity: true,
+		Animation: ui.Animation{Duration: MotionPane, Ease: ui.EaseOut},
 	}
 }
 
-func WorkspaceMainMotion() ui.ElementTransition {
-	t := PaneMotion()
-	t.Match = workspaceMainMatch{}
-	return t
+func PaneMotion() style.Attr {
+	return ui.Animate(paneTransition())
 }
 
-func CommitGraphMotion(id int) ui.ElementTransition {
-	t := PaneMotion()
+func FadeEnter() style.Attr {
+	return style.Of(PaneMotion(), style.Enter(style.Opacity(0)))
+}
+
+func WorkspaceMainMotion() style.Attr {
+	t := paneTransition()
+	t.Match = workspaceMainMatch{}
+	return ui.Animate(t)
+}
+
+func CommitGraphMotion(id int) style.Attr {
+	t := paneTransition()
 	t.Match = commitGraphMatch{id: id}
-	return t
+	return ui.Animate(t)
 }
 
 type workspaceMainMatch struct{}

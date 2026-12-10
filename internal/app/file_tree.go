@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -169,7 +170,8 @@ func (t fileTree) children(key string) []string {
 	return t.kids[key]
 }
 
-func (t fileTree) rowOf(key string, open *ui.Selection[string]) int {
+// TODO(mygo 1.0): ui.Selection is gone: a multiple selection is a *ui.Set[K] (ui.NewSet[K]()) given to the collection's .SelectMany, one row a *ui.Signal[K] given to .Select
+func (t fileTree) rowOf(key string, open *ui.Set[string]) int {
 	row := 0
 	var walk func([]string) int
 	walk = func(items []string) int {
@@ -178,7 +180,7 @@ func (t fileTree) rowOf(key string, open *ui.Selection[string]) int {
 				return row
 			}
 			row++
-			if kids := t.kids[item]; kids != nil && open.Has(item) {
+			if kids := t.kids[item]; kids != nil && open.PeekHas(item) {
 				if found := walk(kids); found >= 0 {
 					return found
 				}
@@ -241,16 +243,20 @@ func (t *repoTab) filteredFileIndices() []int {
 }
 
 func (t *repoTab) resetFileTree() {
-	t.fileOutline = ui.OutlineState[string]{}
+	// TODO(mygo 1.0): ui.OutlineState is gone: ui.Tree and ui.OutlineTable take the items, a key and their children; what is open is .Expanded(set), a *ui.Set of keys
+	t.fileOutline = newFileOutlineState()
 	t.fileOutlineSel = -1
-	t.fileTreeScroll, t.fileTreeScrollY = ui.ScrollState{}, 0
-	t.fileHoverID, t.fileHoverY = "", 0
+	// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
+	t.fileTreeScroll = nil
 	t.fileTreeKey, t.fileTreeFilter = "", ""
 	t.fileTreeInput, t.fileTreeCount = nil, 0
 	t.fileTreeData = fileTree{}
 }
 
 func (t *repoTab) prepareFileTree() fileTree {
+	if t.fileOutline.Open == nil {
+		t.fileOutline = newFileOutlineState()
+	}
 	filter := strings.ToLower(strings.TrimSpace(t.fileFilter))
 	var input *fileChange
 	if len(t.compareFiles) > 0 {
@@ -265,12 +271,14 @@ func (t *repoTab) prepareFileTree() fileTree {
 		t.fileTreeKey = key
 		indices := t.filteredFileIndices()
 		t.fileTreeData = buildFilteredFileTree(t.compareFiles, indices, true)
-		t.fileOutline.Open.Clear()
+		keys := make([]string, 0, len(t.fileTreeData.kids))
 		for k, n := range t.fileTreeData.nodes {
 			if n.dir {
-				t.fileOutline.Open.Add(k)
+				keys = append(keys, k)
 			}
 		}
+		t.fileOutline = newFileOutlineState(keys...)
+		t.fileOutline.tree = t.fileTreeData
 		t.fileOutlineSel = -1
 	}
 	return t.fileTreeData
@@ -303,9 +311,12 @@ func (t *repoTab) syncFileOutlineSel(tree fileTree) {
 			return
 		}
 	}
-	row := tree.rowOf(want, &t.fileOutline.Open)
+	row := tree.rowOf(want, t.fileOutline.Open)
 	if row >= 0 {
 		t.fileOutlineSel = row
-		t.fileOutline.List.ScrollIntoView(row)
+		t.fileOutline.selected.Set(want)
+		if t.fileOutline.view != nil {
+			t.fileOutline.view.ScrollTo(row, style.Alignment(0))
+		}
 	}
 }

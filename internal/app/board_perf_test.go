@@ -50,7 +50,7 @@ func TestBoardWallBuildsOnlyCardsNearTheViewport(t *testing.T) {
 		t.Fatalf("built %d of %d cards; the wall should build only the window", built, len(tasks))
 	}
 	// Scrolling to the end of the Todo lane still builds the last cards.
-	a.board.laneScrolls[0].Y = math.MaxFloat32
+	a.board.laneScrolls[0].ScrollTo(0, math.MaxFloat32)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Task 500") {
@@ -99,7 +99,7 @@ func TestBoardWallKeepsAFocusedCardBuilt(t *testing.T) {
 		t.Fatalf("the card did not take focus, texts=%q", tt.Texts())
 	}
 	// Scrolling far away keeps the focused card built, without building all.
-	a.board.laneScrolls[0].Y = math.MaxFloat32
+	a.board.laneScrolls[0].ScrollTo(0, math.MaxFloat32)
 	tt.Frame()
 	tt.Frame()
 	if !tt.Focused("Task 5") {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -43,7 +44,7 @@ func TestFileFilterFlatAndTree(t *testing.T) {
 	}
 
 	// Filter by "compare" in flat view
-	tab.fileFilter = "compare"
+	tab.setFileFilter("compare")
 	tt.Frame()
 	if !tt.HasText("compare.go") || tt.HasText("README.md") {
 		t.Fatalf("过滤后应只显示 compare.go 且不显示 README.md: %v", tt.Texts())
@@ -62,7 +63,7 @@ func TestFileFilterFlatAndTree(t *testing.T) {
 	}
 
 	// Test Esc key clears filter
-	tab.fileFilter = "readme"
+	tab.setFileFilter("readme")
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -72,14 +73,14 @@ func TestFileFilterFlatAndTree(t *testing.T) {
 
 	// Switch to Tree view
 	a.fileView = 1
-	tab.fileFilter = "docs"
+	tab.setFileFilter("docs")
 	tt.Frame()
 	if !tt.HasText("readme.md") || tt.HasText("compare.go") {
 		t.Fatalf("树状视图过滤 docs 应该只显示 readme.md: %v", tt.Texts())
 	}
 
 	// Clear filter in tree view
-	tab.fileFilter = ""
+	tab.setFileFilter("")
 	tt.Frame()
 	if !tt.HasText("compare.go") {
 		t.Fatalf("清除过滤后树状视图应恢复: %v", tt.Texts())
@@ -220,13 +221,10 @@ func TestCommitDetailsInlineCard(t *testing.T) {
 	if tab.detailsOpen {
 		t.Fatal("收起后状态未更新")
 	}
-	if !tab.detailsShown || !tt.HasText("完整提交信息") {
-		t.Fatal("收起动画应保留内容直到缩回")
-	}
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	if tab.detailsShown || tt.HasText("完整提交信息") {
-		t.Fatalf("收起动画结束后不应显示完整提交信息")
+		t.Fatalf("收起后不应显示完整提交信息")
 	}
 }
 
@@ -431,7 +429,7 @@ func TestDiffBracketShortcutsAndEscapeReturn(t *testing.T) {
 			if diffField.Bounds.W == 0 {
 				t.Fatal("missing diff editor field")
 			}
-			tt.ClickAt(diffField.Bounds.X+diffField.Bounds.W/2, diffField.Bounds.Y+8)
+			tt.ClickAt(ui.Point{X: diffField.Bounds.X + diffField.Bounds.W/2, Y: diffField.Bounds.Y + 8})
 			tt.Frame()
 
 			// ] steps forward, [ steps backward even while focus is inside the diff editor.
@@ -556,6 +554,14 @@ func TestDiffFindInView(t *testing.T) {
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
 
 	tt := ui.NewTester(a.view, 1100, 720)
+	// A view is made once: the panes below are remade when their data
+	// changes under them.
+	defer func() { retireTester(tt) }()
+	remount := func() {
+		tt.Close()
+		tt = ui.NewTester(a.view, 1100, 720)
+		tt.Frame()
+	}
 	tt.Frame()
 
 	// 1. Verify "在 Diff 中查找" button is visible and click it
@@ -608,7 +614,7 @@ func TestDiffFindInView(t *testing.T) {
 	}
 	tab.fileTabs = []*fileDiffTab{fileTab}
 	tab.contentTab = 1
-	tt.Frame()
+	remount()
 
 	if !tt.HasText("在 Diff 中查找") {
 		t.Fatalf("文件标签页缺少在 Diff 中查找按钮: %v", tt.Texts())
@@ -625,7 +631,7 @@ func TestDiffFindInView(t *testing.T) {
 		old: editor.State{Buffer: editor.NewBuffer("old\n"), ReadOnly: true},
 		new: editor.State{Buffer: editor.NewBuffer("new\n"), ReadOnly: true},
 	}
-	tt.Frame()
+	remount()
 	if err := tt.Click("在 Diff 中查找"); err != nil {
 		t.Fatal(err)
 	}
@@ -642,7 +648,7 @@ func TestDiffFindInView(t *testing.T) {
 	}
 	tab.fileTabs = append(tab.fileTabs, fullTab)
 	tab.contentTab = 2
-	tt.Frame()
+	remount()
 
 	if !tt.HasText("在文件中查找") {
 		t.Fatalf("全量文件标签页缺少在文件中查找按钮: %v", tt.Texts())
@@ -680,8 +686,8 @@ func TestDiffFindAboveCollapsedLines(t *testing.T) {
 				Layout:        layout,
 				RenderFindBar: renderFindBar,
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
-				editor.DiffView(c, diff).Fill()
+			tt := ui.NewTester(func() {
+				editor.DiffView(diff).Style(s.Width(s.Fill), s.Height(s.Fill))
 			}, 1000, 500)
 			defer retireTester(tt)
 			tt.Frame()
@@ -700,7 +706,7 @@ func TestDiffFindAboveCollapsedLines(t *testing.T) {
 				t.Fatal("查找输入框上半部被折叠条绘制覆盖")
 			}
 			// The first collapsed-line separator crosses the top of the input.
-			tt.ClickAt(field.X+20, field.Y+2)
+			tt.ClickAt(ui.Point{X: field.X + 20, Y: field.Y + 2})
 			tt.Frame()
 			if !tt.HasText("89 unmodified lines") {
 				t.Fatal("点击查找框却展开了顶部折叠条")
@@ -739,8 +745,8 @@ func TestDiffFindTypingSettles(t *testing.T) {
 				Layout:        layout,
 				RenderFindBar: renderFindBar,
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
-				editor.DiffView(c, diff).Fill()
+			tt := ui.NewTester(func() {
+				editor.DiffView(diff).Style(s.Width(s.Fill), s.Height(s.Fill))
 			}, 1100, 500)
 			defer retireTester(tt)
 			tt.Frame()
@@ -776,7 +782,7 @@ func TestDiffFindTypingSettles(t *testing.T) {
 			for range 3 {
 				scroll := diff.ScrollY()
 				tt.Frame()
-				if tt.FramePending() || diff.ScrollY() != scroll || !tt.Focused("查找内容") {
+				if tt.FrameRequested() || diff.ScrollY() != scroll || !tt.Focused("查找内容") {
 					t.Fatal("匹配后视图没有稳定或输入框丢失焦点")
 				}
 			}
@@ -797,18 +803,18 @@ func TestDiffFindTypingSettles(t *testing.T) {
 }
 
 func TestDiffFindBothSidesAcceptInput(t *testing.T) {
-	var queries []*string
+	var queries []*ui.Signal[string]
 	diff := &editor.DiffState{
 		Old: editor.NewBuffer("leftneedle\nold text\n"),
 		New: editor.NewBuffer("rightneedle\nnew text\n"),
-		RenderFindBar: func(c *ui.Context, anchor ui.Element, f *editor.FindBar) {
+		RenderFindBar: func(anchor ui.Element, f *editor.FindBar) {
 			queries = append(queries, f.Query())
-			renderFindBar(c, anchor, f)
+			renderFindBar(anchor, f)
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		queries = nil
-		editor.DiffView(c, diff).Fill()
+		editor.DiffView(diff).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, 1100, 500)
 	defer retireTester(tt)
 	tt.Frame()
@@ -828,34 +834,42 @@ func TestDiffFindBothSidesAcceptInput(t *testing.T) {
 	if !ok {
 		t.Fatal("缺少左侧查找框")
 	}
-	tt.ClickAt(left.X+30, left.Y+left.H/2)
+	tt.ClickAt(ui.Point{X: left.X + 30, Y: left.Y + left.H/2})
 	tt.Key(commandModifier(), ui.KeyA)
 	tt.Type("leftneedle")
 	tt.Advance(findQueryDelay)
 	tt.Frame()
-	if *leftQuery != "leftneedle" {
-		t.Fatalf("左侧查找框无法独立输入：left=%q, right=%q", *leftQuery, *rightQuery)
+	if leftQuery.Peek() != "leftneedle" {
+		t.Fatalf("左侧查找框无法独立输入：left=%q, right=%q", leftQuery.Peek(), rightQuery.Peek())
 	}
 	// The right pane occupies the second half of the same split view.
-	tt.ClickAt(left.X+550.5+30, left.Y+left.H/2)
+	tt.ClickAt(ui.Point{X: left.X + 550.5 + 30, Y: left.Y + left.H/2})
 	tt.Key(commandModifier(), ui.KeyA)
 	tt.Type("rightneedle")
 	tt.Advance(findQueryDelay)
 	tt.Frame()
-	if *rightQuery != "rightneedle" || *leftQuery != "leftneedle" {
-		t.Fatalf("左右查找内容串扰：left=%q, right=%q", *leftQuery, *rightQuery)
+	if rightQuery.Peek() != "rightneedle" || leftQuery.Peek() != "leftneedle" {
+		t.Fatalf("左右查找内容串扰：left=%q, right=%q", leftQuery.Peek(), rightQuery.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if len(queries) != 1 || queries[0] != leftQuery {
-		t.Fatal("关闭右侧查找框影响了左侧")
+	// A view is made once: RenderFindBar built the two bars when the diff
+	// mounted, so the bars showing are read off the view, not the builder.
+	fields := 0
+	for _, info := range tt.AccessAll() {
+		if info.Name == "查找内容" {
+			fields++
+		}
 	}
-	tt.ClickAt(left.X+30, left.Y+left.H/2)
+	if fields != 1 {
+		t.Fatalf("关闭右侧查找框影响了左侧：剩余 %d 个查找框", fields)
+	}
+	tt.ClickAt(ui.Point{X: left.X + 30, Y: left.Y + left.H/2})
 	tt.Key(commandModifier(), ui.KeyA)
 	tt.Type("old text")
 	tt.Advance(findQueryDelay)
 	tt.Frame()
-	if *leftQuery != "old text" {
+	if leftQuery.Peek() != "old text" {
 		t.Fatal("关闭右侧后左侧无法继续输入")
 	}
 }

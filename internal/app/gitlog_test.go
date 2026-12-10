@@ -271,8 +271,12 @@ func TestGitLogPanelShowsAndClears(t *testing.T) {
 	}
 	a := &app{}
 	a.openGitLog(dir, true)
-	defer func() { gitLogView.open, gitLogView.dir, gitLogView.state = false, "", ui.ListState{} }()
-	tt := ui.NewTester(func(c *ui.Context) { a.gitLogModal(c) }, 900, 620)
+	defer func() {
+		gitLogView.open.Set(false)
+		gitLogView.entries.Set(nil)
+		gitLogView.selected.Set(0)
+	}()
+	tt := ui.NewTester(func() { a.gitLogModal() }, 900, 620)
 	defer retireTester(tt)
 	tt.Frame()
 	saveLobePreview(t, tt, "git-log-panel")
@@ -281,8 +285,8 @@ func TestGitLogPanelShowsAndClears(t *testing.T) {
 			t.Fatalf("missing %q in the panel: %q", text, tt.Texts())
 		}
 	}
-	if gitLogView.selected != 0 {
-		t.Fatalf("the panel did not select the recent failure: %d", gitLogView.selected)
+	if gitLogView.selected.Peek() != id {
+		t.Fatalf("the panel did not select the recent failure: %d", gitLogView.selected.Peek())
 	}
 	// 流式调用只记命令，不记输出。
 	if err := tt.Click("log --date-order --format=%H"); err != nil {

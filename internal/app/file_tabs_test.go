@@ -49,7 +49,7 @@ func TestFileTabsKeepVersionsAndHistorySelection(t *testing.T) {
 	}
 	selected, diff := tab.inspecting, tab.diff
 	for _, size := range [][2]int{{1200, 800}, {860, 560}} {
-		tt := ui.NewTester(a.view, size[0], size[1])
+		tt := ui.NewTester(a.view, float32(size[0]), float32(size[1]))
 		tt.SetTitleBar(ui.TitleBar{Height: 40, Left: 72, Right: 12})
 		for _, dark := range []bool{false, true} {
 			tt.SetDark(dark)
@@ -195,17 +195,17 @@ func TestFileTabWheelScrolling(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	initX := tab.fileTabsScroll.X
+	initX := tab.fileTabsScroll.X()
 	r, ok := tt.Find("提交历史")
 	if !ok {
 		t.Fatal("missing 提交历史")
 	}
 	// Scroll vertically with wheel over the tab bar
-	tt.Wheel(r.X+10, r.Y+10, 0, 100)
+	tt.Wheel(ui.Point{X: r.X + 10, Y: r.Y + 10}, 0, 100, false, 0)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if tab.fileTabsScroll.X <= initX {
-		t.Fatalf("wheel dy should have scrolled file tabs horizontally: before=%v after=%v", initX, tab.fileTabsScroll.X)
+	if tab.fileTabsScroll.X() <= initX {
+		t.Fatalf("wheel dy should have scrolled file tabs horizontally: before=%v after=%v", initX, tab.fileTabsScroll.X())
 	}
 }
 

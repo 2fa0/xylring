@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,22 +21,23 @@ func sidebarToggleTip(visible bool) string {
 	return tr("显示侧边栏 (") + mod + "+B)"
 }
 
-func (a *app) emptyState(c *ui.Context) {
+func (a *app) emptyState() {
+	c := ui.Current()
 	t := c.Theme()
-	canvasBg := ui.Hex("#F4F3EF")
+	canvasBg := style.Hex("#F4F3EF")
 	if t.Dark {
-		canvasBg = ui.Hex("#111215")
+		canvasBg = style.Hex("#111215")
 	}
 	wood := woodColor(t)
 	glowAlpha := float32(0.08)
 	if t.Dark {
 		glowAlpha = 0.11
 	}
-	dotCol := ui.RGBA(15, 23, 42, 0.045)
+	dotCol := style.RGBA(15, 23, 42, 0.045)
 	if t.Dark {
-		dotCol = ui.RGBA(255, 255, 255, 0.032)
+		dotCol = style.RGBA(255, 255, 255, 0.032)
 	}
-	ui.Scroll(c).Grow(1).Background(canvasBg).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.ScrollView().Style(style.Grow(1), style.Background(canvasBg)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
@@ -45,7 +47,7 @@ func (a *app) emptyState(c *ui.Context) {
 			Oklab:  true,
 			Stops: []ui.GradientStop{
 				{Color: wood.Alpha(glowAlpha), At: 0},
-				{Color: ui.Transparent, At: 1},
+				{Color: style.Transparent, At: 1},
 			},
 		}, 0)
 		const pitch = float32(24)
@@ -55,203 +57,168 @@ func (a *app) emptyState(c *ui.Context) {
 			}
 		}
 	}).Children(func() {
-		ui.Column(c).FillWidth().Padding(36, 40, 28, 40).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(480).MaxWidthPercent(100).Gap(18).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(28, 28).Radius(8).
-						Background(wood.Alpha(0.12)).Border(1, wood.Alpha(0.28)).
-						Center().Shrink(0).Children(func() {
-						ui.Icon(c, iconTreeRings).Size(18, 18).TextColor(wood)
+		ui.Column().Style(style.Width(style.Fill), style.Padding(36, 40, 28, 40), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Width(480), style.MaxWidth(style.Percent(100)), style.Gap(18)).Children(func() {
+				ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					// TODO(mygo 1.0): .Background(wood.Alpha(0.12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .Border(wood.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Box().Style(style.Width(28), style.Height(28), style.Radius(8), style.Background(wood.Alpha(0.12)), style.BorderWidth(1), style.BorderColor(wood.Alpha(0.28)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+						ui.Icon(iconTreeRings).Style(style.Width(18), style.Height(18), style.TextColor(wood))
 					})
-					ui.Text(c, "Xylring").FontSize(26).Bold().LetterSpacing(-0.5)
+					ui.Text("Xylring").Style(style.FontSize(26), style.FontWeight(style.Bold), style.LetterSpacing(-0.5))
 				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.PrimaryButton(c.Key("import-empty"), "").Label(tr("导入仓库")).Children(func() {
-						ui.Icon(c, iconFolderPlus).Size(16, 16)
-						ui.Text(c, tr("导入仓库"))
-					}).Clicked() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.PrimaryButton("").Key("import-empty").Label(tr("导入仓库")).Children(func() {
+						ui.Icon(iconFolderPlus).Style(style.Width(16), style.Height(16))
+						ui.Text(tr("导入仓库"))
+					}).OnClick(func() {
 						a.pickRepo()
-					}
+					})
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if dockerReposSupported() {
-						if ui.Button(c.Key("import-docker-empty"), tr("打开容器仓库…")).Clicked() {
+						ui.Button(tr("打开容器仓库…")).Key("import-docker-empty").OnClick(func() {
 							a.openDockerRepoDialog()
-						}
+						})
 					}
 					if runtime.GOOS == "windows" {
-						if ui.Button(c.Key("import-wsl-empty"), tr("导入 WSL 仓库")).Clicked() {
+						ui.Button(tr("导入 WSL 仓库")).Key("import-wsl-empty").OnClick(func() {
 							a.pickWSLRepo()
-						}
+						})
 					}
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if a.activeTab() != nil || len(a.found) > 1 {
-						if ui.Button(c.Key("return-open-repo"), tr("返回当前仓库")).Clicked() {
+						// TODO(mygo 1.0): this handler changes a.showHome, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+						ui.Button(tr("返回当前仓库")).Key("return-open-repo").OnClick(func() {
 							a.showHome = false
-						}
+							a.updateWindowPage()
+						})
 					}
 				})
 				if a.banner != "" && !a.bannerOnRecentVisible() {
-					a.globalAlertBanner(c, nil)
+					a.globalAlertBanner(nil)
 				}
-				a.gitNoticeCard(c)
+				a.gitNoticeCard()
 				if len(a.recent) == 0 {
 					return
 				}
-				ui.Column(c).Gap(6).FillWidth().Children(func() {
-					ui.Text(c, tr("最近的仓库")).FontSize(12).TextColor(t.TextMuted).Padding(4, 2, 4, 2)
-					if len(a.recent) > 8 {
-						search := ui.SearchField(c.Key("search-recent"), &a.recentSearch).
-							Placeholder(tr("查找最近仓库")).
-							Label(tr("查找最近仓库")).
-							Bind(&a.recentSearchInput).
-							FillWidth().
-							Margin(0, 0, 4, 0)
-						if search.Submitted() {
-							for _, p := range a.recent {
-								if matchRecentRepo(p, a.recentSearch) {
-									a.openRepo(p)
-									break
+				ui.Column().Style(style.Gap(6), style.Width(style.Fill)).Children(func() {
+					ui.Text(tr("最近的仓库")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Padding(4, 2, 4, 2))
+					if a.recentFilter == nil {
+						a.recentFilter = ui.NewSignal(a.recentSearch)
+						a.recentVersion = ui.NewSignal(uint64(0))
+					}
+					ui.Show(func() bool {
+						_ = a.recentVersion.Get()
+						return len(a.recent) > 8
+					}, func() {
+						search := ui.SearchField(a.recentFilter).Placeholder(tr("查找最近仓库"))
+						search.OnChange(func() { a.recentSearch = a.recentFilter.Peek() }).
+							OnSubmit(func() {
+								for _, path := range a.recent {
+									if matchRecentRepo(path, a.recentFilter.Peek()) {
+										a.openRepo(path)
+										break
+									}
 								}
+							})
+						search.Key("search-recent").Label(tr("查找最近仓库")).Ref(&a.recentSearchInput).
+							Style(style.Width(style.Fill), style.Margin(0, 0, 4, 0))
+					})
+					ui.Dynamic(func() {
+						query := a.recentFilter.Get()
+						_ = a.recentVersion.Get()
+						matches := 0
+						for i, path := range a.recent {
+							if matchRecentRepo(path, query) {
+								a.recentRepoRow(i, path)
+								matches++
 							}
 						}
-					} else {
-						a.recentSearch = ""
-					}
-					forget := ""
-					matches := 0
-					for i, p := range a.recent {
-						if !matchRecentRepo(p, a.recentSearch) {
-							continue
+						if query != "" && matches == 0 {
+							emptyHint("recent-empty", emptyHintProps{Icon: iconSearch, Title: tr("未找到匹配的仓库"), Action: func() {
+								ui.Button(tr("清空搜索")).Key("recent-clear-search").OnClick(func() { a.setRecentFilter("") })
+							}})
 						}
-						matches++
-						if a.recentRepoRow(c, i, p) {
-							forget = p
-						}
-					}
-					if a.recentSearch != "" && matches == 0 {
-						emptyHint(c, "recent-empty", emptyHintProps{
-							Icon:  iconSearch,
-							Title: tr("未找到匹配的仓库"),
-							Action: func() {
-								if ui.Button(c.Key("recent-clear-search"), tr("清空搜索")).Clicked() {
-									a.recentSearch = ""
-								}
-							},
-						})
-					}
-					if forget != "" {
-						a.forget(forget)
-					}
+					})
 				})
 			})
 		})
 	})
 }
 
-func (a *app) recentRepoRow(c *ui.Context, i int, path string) bool {
-	t := c.Theme()
+func (a *app) setRecentFilter(filter string) {
+	a.recentSearch = filter
+	if a.recentFilter != nil {
+		a.recentFilter.Set(filter)
+	}
+}
+
+func (a *app) recentRepoRow(i int, path string) {
+	t := ui.Current().Theme()
 	title := dockerRepoDisplayLabel(path, a.recent)
-	row := ui.ButtonBase(c.Key(fmt.Sprintf("recent-%d", i))).Label(title).FillWidth().
-		Padding(10, 12).Gap(10).Radius(12).Justify(ui.Start).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).
-		Transition(ui.ElementTransition{Animation: &uiSpring, Colors: true, Shadows: true})
-	hovered := row.Hovered()
-	pressed := row.Pressed()
-	liftTarget := float32(0)
-	if hovered && !pressed {
-		liftTarget = -1.5
-	}
-	if liftY := row.AnimateTo("hover-lift", liftTarget, uiSpring); liftY != 0 {
-		row.Translate(0, liftY)
-	}
+	row := ui.ButtonBase().Key(fmt.Sprintf("recent-%d", i)).Label(title).Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(10), style.Radius(12), style.Justify(style.Start), style.Align(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: uiSpring, Colors: true, Shadow: true}))
+	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	hovered, focused := ui.NewSignal(false), ui.NewSignal(false)
+	row.OnHover(hovered.Set).OnFocus(focused.Set)
+	gradient := ui.LinearGradient{From: style.Hex("#FFFFFF"), To: style.Hex("#FCFBF9"), Angle: 180}
 	if t.Dark {
-		row.LinearGradient(ui.LinearGradient{From: ui.Hex("#1D2028"), To: ui.Hex("#171920"), Angle: 180}).
-			InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.06))
-	} else {
-		row.LinearGradient(ui.LinearGradient{From: ui.Hex("#FFFFFF"), To: ui.Hex("#FCFBF9"), Angle: 180}).
-			InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.95))
+		gradient = ui.LinearGradient{From: style.Hex("#1D2028"), To: style.Hex("#171920"), Angle: 180}
 	}
-	switch {
-	case pressed:
-		if t.Dark {
-			row.Border(1, t.Accent.Alpha(0.55)).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.25))
-		} else {
-			row.Border(1, t.Accent.Alpha(0.45)).Shadow(0, 1, 2, 0, ui.RGBA(15, 23, 42, 0.05))
-		}
-	case hovered:
-		if t.Dark {
-			row.Border(1, t.Accent.Alpha(0.45)).
-				Shadow(0, 3, 8, 0, ui.RGBA(0, 0, 0, 0.28)).
-				Shadow(0, 10, 22, -4, ui.RGBA(0, 0, 0, 0.36))
-		} else {
-			row.Border(1, t.Accent.Alpha(0.45)).
-				Shadow(0, 2, 4, 0, ui.RGBA(15, 23, 42, 0.06)).
-				Shadow(0, 10, 22, -4, ui.RGBA(15, 23, 42, 0.10))
-		}
-	default:
-		if t.Dark {
-			row.Border(1, ui.RGBA(255, 255, 255, 0.08)).
-				Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.20)).
-				Shadow(0, 4, 12, -3, ui.RGBA(0, 0, 0, 0.24))
-		} else {
-			row.Border(1, ui.RGBA(15, 23, 42, 0.08)).
-				Shadow(0, 1, 2, 0, ui.RGBA(15, 23, 42, 0.04)).
-				Shadow(0, 4, 12, -3, ui.RGBA(15, 23, 42, 0.06))
-		}
-	}
-	remove := false
-	a.repoContextMenu(c, row, repoContextMenuOptions{
-		path:       path,
-		allowColor: true,
-		removeRecent: func() {
-			remove = true
-		},
-	})
+	row.Style(
+		ui.GradientFill(gradient),
+		style.BorderWidth(1), style.BorderColor(style.LightDark(style.RGBA(15, 23, 42, 0.08), style.RGBA(255, 255, 255, 0.08))),
+		style.Shadow(style.BoxShadow{Y: 3, Blur: 10, Color: style.LightDark(style.RGBA(15, 23, 42, 0.08), style.RGBA(0, 0, 0, 0.24))}),
+		style.Hover(style.Y(-1.5), style.BorderColor(style.Palette.Accent.Alpha(0.45))),
+		style.Pressed(style.Y(0), style.BorderColor(style.Palette.Accent.Alpha(0.55))),
+		ui.Animate(&ui.Transition{Animation: uiSpring, Pose: true, Colors: true, Shadow: true}),
+	)
+	a.repoContextMenu(row, repoContextMenuOptions{path: path, allowColor: true, removeRecent: func() { a.forget(path) }})
 	row.Children(func() {
-		ui.Icon(c, iconFolder).Size(16, 16).TextColor(t.TextMuted).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+		ui.Icon(iconFolder).Style(style.Width(16), style.Height(16), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if tag, ok := a.repoColor(path); ok {
-					ui.Box(c).Size(8, 8).Radius(4).Background(tag.color).Shrink(0)
+					// TODO(mygo 1.0): .Background(tag.color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(tag.color), style.NoShrink(true))
 				}
-				ui.Text(c, title).SingleLine().MinWidth(0)
+				ui.Text(title).Style(style.SingleLine(true), style.MinWidth(0))
 			})
 			shown := homePath(path)
-			sub := ui.Text(c, shown).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+			sub := ui.Text(shown).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
 			// 路径看得全就不弹黑框；只有副行被裁掉时才把整条路径放上去。
-			if hovered || row.Focused() {
-				w, _ := c.MeasureText(0, ui.Span{Text: shown, Size: 12})
-				if tip := cutTip(repoLocationTooltip(path), w, sub.Bounds().W); tip != "" {
-					sub.Tooltip(tip)
+			truncated := sub.Truncated()
+			sub.Tooltip(func() string {
+				if truncated.Get() {
+					return repoLocationTooltip(path)
 				}
-			}
+				return ""
+			})
 			if a.banner != "" && a.bannerPath == path {
-				ui.Text(c, trMessage(bannerWithoutLocation(a.banner, path))).FontSize(12).TextColor(t.Danger)
+				ui.Text(trMessage(bannerWithoutLocation(a.banner, path))).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 			}
 		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if taskCount := a.boardRepoActiveCount(path); taskCount > 0 {
-			ui.Row(c).Padding(2, 7).Gap(4).Radius(10).Background(t.Accent.Alpha(0.10)).
-				AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Icon(c, iconKanban).Size(11, 11).TextColor(t.Accent).Shrink(0)
-				ui.Text(c, fmt.Sprintf("%d", taskCount)).FontSize(11).FontWeight(600).
-					FontFeatures("tnum").TextColor(t.Accent).SingleLine()
+			// TODO(mygo 1.0): .Background(style.Palette.Accent.Alpha(0.10)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Padding(2, 7), style.Gap(4), style.Radius(10), style.Background(style.Palette.Accent.Alpha(0.10)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Icon(iconKanban).Style(style.Width(11), style.Height(11), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+				ui.Textf("%d", taskCount).Style(style.FontSize(11), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(style.Palette.
+					Accent), style.SingleLine(true))
 			})
 		}
-		closeBtn := closeIconButton(c, fmt.Sprintf("close-recent-%d", i), tr("关闭 ")+title)
-		if hovered || row.Focused() || closeBtn.Hovered() || closeBtn.Focused() {
-			closeBtn.Opacity(1)
-		} else {
-			closeBtn.Opacity(0.22)
-		}
-		if closeBtn.Clicked() {
-			remove = true
-		}
+		closeFocused := ui.NewSignal(false)
+		closeIconButton(fmt.Sprintf("close-recent-%d", i), tr("关闭 ")+title).
+			Style(ui.LiveOpacity(func() float32 {
+				if hovered.Get() || focused.Get() || closeFocused.Get() {
+					return 1
+				}
+				return 0.22
+			})).
+			OnFocus(closeFocused.Set).OnClick(func() { a.forget(path) })
 	})
-	if remove {
-		return true
-	}
-	if row.Clicked() {
-		a.openRepo(path)
-	}
-	return false
+	row.OnClick(func() { a.openRepo(path) })
+
 }
 
 // cutTip 返回 tip 只在内容放不下的时候：看得全的内容，悬停不该在它上面盖一个黑框。
@@ -383,74 +350,62 @@ func (a *app) repoItems() []string {
 	return a.orderRepoItems(items)
 }
 
-func repoSidebarBackground(t *ui.Theme) ui.Color {
+func repoSidebarBackground(t *ui.Theme) style.Color {
 	if t.Dark {
-		return ui.Hex("#141519")
+		return style.Hex("#141519")
 	}
-	return ui.Hex("#F7F6F3")
+	return style.Hex("#F7F6F3")
 }
 
-func (a *app) repoList(c *ui.Context) {
+func (a *app) repoList() {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Column(c).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Background(repoSidebarBackground(t)).Padding(6, 8, 8, 8).Children(func() {
-		a.sidebarBoardRow(c)
-		ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.55)).Margin(2, 2, 8, 2).Shrink(0)
-		a.sidebarRepoSection(c)
+	// TODO(mygo 1.0): .Background(repoSidebarBackground(t)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.MinHeight(0), style.Background(repoSidebarBackground(t)), style.Padding(6, 8, 8, 8)).Children(func() {
+		a.sidebarBoardRow()
+		// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border.Alpha(0.55)), style.Margin(2, 2, 8, 2), style.NoShrink(true))
+		a.sidebarRepoSection()
 		if !a.showBoard {
 			if tab := a.activeTab(); tab != nil && !tab.unavailable {
-				a.ringStatusControl(c, tab, "sidebar-ring-settings")
+				a.ringStatusControl(tab, "sidebar-ring-settings")
 			}
 		}
 	})
 }
 
-func (a *app) sidebarRepoSection(c *ui.Context) {
+func (a *app) sidebarRepoSection() {
+	c := ui.Current()
 	active := ""
 	if !a.showBoard {
 		if tab := a.activeTab(); tab != nil {
 			active = tab.path
 		}
 	}
-	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
 		plan := a.buildSidebarRepoPlan(true)
 		items := plan.items
 		usedColors := plan.usedColors
 		if len(usedColors) > 0 {
-			a.sidebarColorFilterBar(c, usedColors, plan.hasUntagged)
+			a.sidebarColorFilterBar(usedColors, plan.hasUntagged)
 		}
 		visibleItems := plan.visibleItems
 		rows := plan.rows
 		grouped := plan.grouped
-		a.repoSel = -1
-		for i, row := range rows {
-			if row.path == active {
-				a.repoSel = i
-				break
-			}
+		selected := ui.NewSignal(active)
+		if a.repoListState.scroll == nil {
+			a.repoListState.scroll = ui.NewScrollState()
 		}
-		a.repoListState.Selected = &a.repoSel
-		a.repoListState.Key = func(i int) any { return rows[i].path }
-		if c.Theme().Dark {
-			a.repoListState.SelectionColor = ui.Hex("#21242D")
-		} else {
-			a.repoListState.SelectionColor = ui.Hex("#FFFFFF")
+		reorder := func(dragged []int, to int) {
+			a.reorderRepos(items, repoIndexes(rows, dragged), repoIndexAt(rows, to, len(items)))
 		}
-		a.repoListState.SelectionTextColor = c.Theme().Text
-		if a.repoColorFilter == "" && !grouped {
-			a.repoListState.Reorder = func(dragged []int, to int) {
-				a.reorderRepos(items, repoIndexes(rows, dragged), repoIndexAt(rows, to, len(items)))
-			}
-		} else {
-			a.repoListState.Reorder = nil
+		if a.repoColorFilter != "" || grouped {
+			reorder = nil
 		}
-		closing := ""
-		requestClose := func(p string) {
-			closing = p
-		}
-		var list ui.Element
-		ui.Themed(c.Key("sidebar-repo-theme"), sidebarListTheme(c)).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-			list = ui.List(c.Key("repositories"), &a.repoListState, len(rows), func(i int) {
-				record := rows[i]
+		a.repoListState.Reorder = reorder
+		requestClose := a.closeRepoTree
+		ui.Themed(sidebarListTheme()).Key("sidebar-repo-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+			list := ui.List(rows, func(r sidebarRow) string { return r.path }, func(record sidebarRow, item ui.ListRow) {
 				p := record.path
 				tabIdx := a.tabIndex(p)
 				level := repoNestLevel(visibleItems, visibleItems[record.repo])
@@ -460,7 +415,7 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 				padL := float32(9) + float32(level)*c.Theme().Space(4)
 				if record.worktree != nil {
 					parentRepo := record.parentRepo
-					a.sidebarWorktreeRow(c, p, *record.worktree, padL, p == active, repoContextMenuOptions{
+					a.sidebarWorktreeRow(p, *record.worktree, padL, p == active, repoContextMenuOptions{
 						path:       p,
 						parentRepo: parentRepo,
 						worktree:   record.worktree,
@@ -482,16 +437,16 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 				if dirty {
 					tip += tr("（工作区有未提交或未跟踪的代码）")
 				}
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if record.startsColorGroup {
-					// 分组间距接住按下事件，避免选中下方仓库。
-					ui.Box(c).FillWidth().Height(10).Background(repoSidebarBackground(c.Theme())).AccessHidden(true).HandleInput(func(ev ui.InputEvent) bool {
-						return ev.Kind == ui.InputPointerDown
-					})
+					ui.Box().Style(style.Width(style.Fill), style.Height(10), style.Background(repoSidebarBackground(c.Theme()))).
+						AccessHidden(true).OnClick(func() {})
 				}
-				row := ui.Row(c).FillWidth().MinHeight(36).Padding(7, 9, 7, padL).Gap(6).Radius(8).
-					AlignItems(ui.Center).Transition(colorMotion())
-				styleSidebarCardRow(c, row, isActive)
-				a.repoContextMenu(c, row, repoContextMenuOptions{
+				// TODO(mygo 1.0): .Padding(padL) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+				row := ui.Row().Style(style.Width(style.Fill), style.MinHeight(36), style.Padding(7, 9, 7, padL), style.Gap(6), style.Radius(8), style.Align(style.Center)).Style(colorMotion())
+				styleSidebarCardRow(row, isActive)
+				a.repoContextMenu(row, repoContextMenuOptions{
 					path:       p,
 					parentRepo: p,
 					allowColor: level == 0,
@@ -499,206 +454,221 @@ func (a *app) sidebarRepoSection(c *ui.Context) {
 				})
 				row.Children(func() {
 					th := c.Theme()
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if level == 0 {
 						if tag, ok := a.repoColor(p); ok {
-							dot := ui.Box(c).Size(8, 8).Radius(4).Background(tag.color).Shrink(0)
+							// TODO(mygo 1.0): .Background(tag.color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+							dot := ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(tag.color), style.NoShrink(true))
 							if isActive {
-								dot.Shadow(0, 0, 0, 2, tag.color.Alpha(0.24))
+								// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+								dot.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: tag.color.Alpha(0.24)}))
 							}
 						}
 					}
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if isDockerRepoPath(p) {
 						// 类型标记只出现一次：名字已经说明是哪个容器。
-						ui.Icon(c, iconContainer).Size(12, 12).TextColor(th.TextMuted).Shrink(0).Tooltip(tr("容器仓库"))
+						ui.Icon(iconContainer).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true)).Tooltip(tr("容器仓库"))
 					}
-					nameLbl := ui.Text(c, label).FontSize(13).SingleLine().MinWidth(0).Grow(1).Tooltip(repoLocationTooltip(p))
+					nameLbl := ui.Text(label).Style(style.FontSize(13), style.SingleLine(true), style.MinWidth(0), style.Grow(1)).Tooltip(repoLocationTooltip(p))
 					if isActive {
-						nameLbl.FontWeight(600)
+						// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+						nameLbl.Style(style.FontWeight(600))
 					}
+					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if branchName != "" || branchStatus != "" {
 						// 分支名可以被截断，状态标记不参与收缩：侧栏再窄也留得下状态。
-						ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).MaxWidth(130).Tooltip(tip).Children(func() {
-							ui.Icon(c, iconGitBranch).Size(12, 12).TextColor(th.TextMuted)
+						ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true), style.MaxWidth(130)).Tooltip(tip).Children(func() {
+							ui.Icon(iconGitBranch).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted))
 							if branchName != "" {
-								ui.Text(c, branchName).FontSize(11).TextColor(th.TextMuted).SingleLine().MinWidth(0)
+								ui.Text(branchName).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
 							}
 							if branchStatus != "" {
-								statusCol := th.TextMuted
+								statusCol := style.Palette.TextMuted
 								switch {
 								case dirty:
 									if th.Dark {
-										statusCol = th.Warning
+										statusCol = style.Palette.Warning
 									} else {
-										statusCol = ui.Hex("#B45309")
+										statusCol = style.Hex("#B45309")
 									}
 								case ahead > 0 || behind > 0:
 									statusCol = rowAccent(th)
 								}
-								statusLbl := ui.Text(c, branchStatus).FontSize(11).FontFeatures("tnum").TextColor(statusCol).SingleLine().Shrink(0)
+								statusLbl := ui.Text(branchStatus).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(statusCol), style.SingleLine(true), style.NoShrink(true))
 								if dirty || ahead > 0 || behind > 0 {
-									statusLbl.FontWeight(500)
+									// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+									statusLbl.Style(style.FontWeight(500))
 								}
 							}
 						})
 					}
-					closeBtn := closeIconButton(c, "close-repo:"+p, tr("关闭 ")+label)
-					if row.Hovered() || isActive || closeBtn.Hovered() || closeBtn.Focused() {
-						closeBtn.Opacity(1)
-					} else {
-						closeBtn.Opacity(0.18)
-					}
-					if closeBtn.Clicked() {
-						requestClose(p)
+					hovered := ui.NewSignal(false)
+					focused := ui.NewSignal(false)
+					item.Element().OnHover(hovered.Set)
+					closeIconButton("close-repo:"+p, tr("关闭 ")+label).
+						Style(ui.LiveOpacity(func() float32 {
+							if item.Selected() || hovered.Get() || focused.Get() {
+								return 1
+							}
+							return 0.18
+						})).
+						OnFocus(focused.Set).OnClick(func() { requestClose(p) })
+
+				})
+			}).Select(selected).
+				SelectionColor(style.LightDark(style.Hex("#FFFFFF"), style.Hex("#21242D"))).
+				SelectionTextColor(style.Palette.Text).
+				Reorder(reorder)
+			a.repoListState.view = list
+			list.Key("repositories").Style(style.Grow(1), style.MinHeight(0), style.Gap(2)).
+				TrackScroll(a.repoListState.scroll).
+				OnChange(func() {
+					for i, row := range rows {
+						if row.path != selected.Peek() {
+							continue
+						}
+						a.repoSel = i
+						if wt := row.worktree; wt != nil {
+							if wt.prunable != "" {
+								a.openWorktreeRemoveModal(row.parentRepo, *wt)
+							} else {
+								a.openWorktreeRepo(row.parentRepo, *wt)
+							}
+						} else {
+							a.openRoot(visibleItems[row.repo])
+						}
+						return
 					}
 				})
-			}).Grow(1).MinHeight(0).Gap(2)
 		})
-		if closing != "" {
-			a.closeRepoTree(closing)
-		} else if list.Changed() && a.repoSel >= 0 && a.repoSel < len(rows) {
-			if wt := rows[a.repoSel].worktree; wt != nil {
-				if wt.prunable != "" {
-					a.openWorktreeRemoveModal(rows[a.repoSel].parentRepo, *wt)
-				} else {
-					a.openWorktreeRepo(rows[a.repoSel].parentRepo, *wt)
-				}
-			} else {
-				a.openRoot(visibleItems[rows[a.repoSel].repo])
-			}
-		}
 	})
 }
 
-func (a *app) sidebarColorFilterBar(c *ui.Context, usedColors []repoColorTag, hasUntagged bool) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Padding(0, 4, 6, 4).Gap(4).AlignItems(ui.Start).Shrink(0).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(3).Wrap().AlignItems(ui.Center).Children(func() {
+func (a *app) sidebarColorFilterBar(usedColors []repoColorTag, hasUntagged bool) {
+	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 4, 6, 4), style.Gap(4), style.Align(style.Start), style.NoShrink(true)).Children(func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(3), style.Wrap(true), style.Align(style.Center)).Children(func() {
 			allActive := a.repoColorFilter == ""
-			allBtn := ui.ButtonBase(c.Key("color-filter-all")).
+			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+			allBtn := ui.ButtonBase().Key("color-filter-all").
 				Role(ui.RoleToggleButton).
 				Label(tr("全部")).
 				Checked(allActive).
-				Height(22).
-				Padding(0, 8).
-				Radius(11).
-				Center().
-				Shrink(0).
-				Cursor(ui.CursorPointer).
-				Transition(colorMotion())
+				Style(style.Height(22), style.Padding(0, 8), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+				Style(colorMotion())
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 			if allActive {
-				allBtn.Background(t.SurfaceHover)
-			} else if allBtn.Hovered() {
-				allBtn.Background(t.SurfaceHover.Alpha(0.6))
+				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+				allBtn.Style(style.Background(style.Palette.SurfaceHover))
+			} else {
+				allBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))))
 			}
 			allBtn.Children(func() {
-				col := t.TextMuted
+				col := style.Palette.TextMuted
 				if allActive {
-					col = t.Text
+					col = style.Palette.Text
 				}
-				lbl := ui.Text(c, tr("全部")).FontSize(11).TextColor(col).SingleLine()
+				lbl := ui.Text(tr("全部")).Style(style.FontSize(11), style.TextColor(col), style.SingleLine(true))
 				if allActive {
-					lbl.FontWeight(500)
+					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+					lbl.Style(style.FontWeight(500))
 				}
 			})
-			if allBtn.Clicked() {
+			// TODO(mygo 1.0): this handler changes a.repoColorFilter, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			allBtn.OnClick(func() {
 				a.repoColorFilter = ""
-			}
+			})
 			for _, tag := range usedColors {
 				active := a.repoColorFilter == tag.id
-				dotBtn := ui.ButtonBase(c.Key("color-filter-"+tag.id)).
+				dotBtn := ui.ButtonBase().Key("color-filter-"+tag.id).
 					Role(ui.RoleToggleButton).
 					Label(tr(tag.label)).
 					Tooltip(tr(tag.label)).
 					Checked(active).
-					Size(22, 22).
-					Radius(11).
-					Center().
-					Shrink(0).
-					Cursor(ui.CursorPointer).
-					Transition(colorMotion())
+					Style(style.Width(22), style.Height(22), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+					Style(colorMotion())
+				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 				if active {
-					dotBtn.Background(t.SurfaceHover).Border(1.5, tag.color.Alpha(0.65))
-				} else if dotBtn.Hovered() {
-					dotBtn.Background(t.SurfaceHover.Alpha(0.6))
+					// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+					dotBtn.Style(style.Background(style.Palette.SurfaceHover)).Style(style.BorderWidth(1.5), style.BorderColor(tag.color.Alpha(0.65)))
+				} else {
+					dotBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))))
 				}
 				dotBtn.Children(func() {
-					ui.Box(c).Size(9, 9).Radius(4.5).Background(tag.color).Shrink(0)
+					// TODO(mygo 1.0): .Background(tag.color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Box().Style(style.Width(9), style.Height(9), style.Radius(4.5), style.Background(tag.color), style.NoShrink(true))
 				})
-				if dotBtn.Clicked() {
+				dotBtn.OnClick(func() {
 					if active {
 						a.repoColorFilter = ""
 					} else {
 						a.repoColorFilter = tag.id
 					}
-				}
+				})
 			}
 			if hasUntagged {
 				active := a.repoColorFilter == repoColorFilterUntagged
-				untaggedBtn := ui.ButtonBase(c.Key("color-filter-untagged")).
+				untaggedBtn := ui.ButtonBase().Key("color-filter-untagged").
 					Role(ui.RoleToggleButton).
 					Label(tr("无标签")).
 					Tooltip(tr("无标签")).
 					Checked(active).
-					Size(22, 22).
-					Radius(11).
-					Center().
-					Shrink(0).
-					Cursor(ui.CursorPointer).
-					Transition(colorMotion())
+					Style(style.Width(22), style.Height(22), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+					Style(colorMotion())
+				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 				if active {
-					untaggedBtn.Background(t.SurfaceHover).Border(1.5, t.TextMuted.Alpha(0.55))
-				} else if untaggedBtn.Hovered() {
-					untaggedBtn.Background(t.SurfaceHover.Alpha(0.6))
+					// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+					untaggedBtn.Style(style.Background(style.Palette.SurfaceHover)).Style(style.BorderWidth(1.5), style.BorderColor(style.Palette.TextMuted.Alpha(0.55)))
+				} else {
+					untaggedBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))))
 				}
 				untaggedBtn.Children(func() {
-					ringCol := t.TextMuted.Alpha(0.65)
+					ringCol := style.Palette.TextMuted.Alpha(0.65)
 					if active {
-						ringCol = t.Text
+						ringCol = style.Palette.Text
 					}
-					ui.Box(c).Size(9, 9).Radius(4.5).Border(1.5, ringCol).Shrink(0)
+					// TODO(mygo 1.0): .Border(ringCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Box().Style(style.Width(9), style.Height(9), style.Radius(4.5), style.BorderWidth(1.5), style.BorderColor(ringCol), style.NoShrink(true))
 				})
-				if untaggedBtn.Clicked() {
+				untaggedBtn.OnClick(func() {
 					if active {
 						a.repoColorFilter = ""
 					} else {
 						a.repoColorFilter = repoColorFilterUntagged
 					}
-				}
+				})
 			}
 		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.repoColorFilter == "" {
-			groupBtn := ui.ButtonBase(c.Key("group-repos-by-color")).
+			groupBtn := ui.ButtonBase().Key("group-repos-by-color").
 				Role(ui.RoleToggleButton).
 				Label(tr("按颜色分组")).
 				Tooltip(tr("按颜色分组")).
 				Checked(a.repoGroupByColor).
-				Height(22).
-				Padding(0, 8).
-				Radius(11).
-				Center().
-				Shrink(0).
-				Cursor(ui.CursorPointer).
-				Transition(colorMotion())
-			groupCol := t.TextMuted
-			switch {
-			case groupBtn.Pressed():
-				groupBtn.Background(t.SurfacePressed)
-			case a.repoGroupByColor:
-				groupBtn.Background(t.Accent.Alpha(0.12))
-				groupCol = t.Accent
-			case groupBtn.Hovered():
-				groupBtn.Background(t.SurfaceHover.Alpha(0.6))
+				Style(style.Height(22), style.Padding(0, 8), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+				Style(colorMotion())
+			groupCol := style.Palette.TextMuted
+			groupBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))),
+				style.Pressed(style.Background(style.Palette.SurfacePressed)))
+			if a.repoGroupByColor {
+				groupCol = style.Palette.Accent
+				groupBtn.Style(style.Background(style.Palette.Accent.Alpha(0.12)))
 			}
 			groupBtn.Children(func() {
-				lbl := ui.Text(c, tr("分组")).FontSize(11).TextColor(groupCol).SingleLine()
+				lbl := ui.Text(tr("分组")).Style(style.FontSize(11), style.TextColor(groupCol), style.SingleLine(true))
 				if a.repoGroupByColor {
-					lbl.FontWeight(500)
+					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+					lbl.Style(style.FontWeight(500))
 				}
 			})
-			if groupBtn.Clicked() {
+			// TODO(mygo 1.0): this handler changes a.repoGroupByColor, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			groupBtn.OnClick(func() {
 				a.repoGroupByColor = !a.repoGroupByColor
 				a.queueSession()
-			}
+			})
 		}
 	})
 }
@@ -954,7 +924,8 @@ func repoIndexAt(rows []sidebarRow, at, count int) int {
 
 // sidebarWorktreeRow 画一个工作树子行：比它所属的仓库低一层，主文案是分支，
 // 后面是锁定 / 可清理两个图标，点开这个目录。
-func (a *app) sidebarWorktreeRow(c *ui.Context, p string, wt repoWorktree, padL float32, isActive bool, menuOpts repoContextMenuOptions) {
+func (a *app) sidebarWorktreeRow(p string, wt repoWorktree, padL float32, isActive bool, menuOpts repoContextMenuOptions) {
+	c := ui.Current()
 	var dirty bool
 	if wt.prunable == "" {
 		_, dirty, _, _ = a.repoStatus(p)
@@ -968,80 +939,77 @@ func (a *app) sidebarWorktreeRow(c *ui.Context, p string, wt repoWorktree, padL 
 	} else if isTempWorktreePath(p) {
 		tip = p + "\n" + tr("临时目录")
 	}
-	row := ui.Row(c).FillWidth().MinHeight(28).Padding(5, 9, 5, padL).Gap(6).Radius(8).
-		AlignItems(ui.Center).Transition(colorMotion())
-	styleSidebarCardRow(c, row, isActive)
-	a.repoContextMenu(c, row, menuOpts)
+	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	row := ui.Row().Style(style.Width(style.Fill), style.MinHeight(28), style.Padding(5, 9, 5, padL), style.Gap(6), style.Radius(8), style.Align(style.Center)).Style(colorMotion())
+	styleSidebarCardRow(row, isActive)
+	a.repoContextMenu(row, menuOpts)
 	row.Children(func() {
 		th := c.Theme()
-		label := ui.Text(c, worktreeRowLabel(wt)).FontSize(12).SingleLine().MinWidth(0).Grow(1).Tooltip(tip)
+		label := ui.Text(worktreeRowLabel(wt)).Style(style.FontSize(12), style.SingleLine(true), style.MinWidth(0), style.Grow(1)).Tooltip(tip)
 		if wt.prunable != "" {
-			label.TextColor(th.TextMuted)
+			// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+			label.Style(style.TextColor(style.Palette.TextMuted))
 		} else if isActive {
-			label.FontWeight(600)
+			// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+			label.Style(style.FontWeight(600))
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if status := sidebarBranchStatus(dirty, 0, 0); status != "" {
-			statusCol := th.Warning
+			statusCol := style.Palette.Warning
 			if !th.Dark {
-				statusCol = ui.Hex("#B45309")
+				statusCol = style.Hex("#B45309")
 			}
-			ui.Text(c, status).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(statusCol).SingleLine().Shrink(0)
+			ui.Text(status).Style(style.FontSize(12), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(statusCol), style.SingleLine(true), style.NoShrink(true))
 		}
 		if wt.locked != "" {
-			ui.Icon(c, iconLock).Size(12, 12).TextColor(th.TextMuted).Shrink(0).Tooltip(tr("已锁定"))
+			ui.Icon(iconLock).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true)).Tooltip(tr("已锁定"))
 		}
 		if wt.prunable != "" {
-			ui.Icon(c, iconAlertCircle).Size(12, 12).TextColor(th.Warning).Shrink(0).Tooltip(tr("目录已不存在，可清理"))
+			ui.Icon(iconAlertCircle).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.Warning), style.NoShrink(true)).Tooltip(tr("目录已不存在，可清理"))
 		}
 	})
 }
 
-func listTheme(c *ui.Context) *ui.Theme {
+func listTheme() *ui.Theme {
+	c := ui.Current()
 	theme := *c.Theme()
 	theme.Accent = theme.SurfacePressed
 	theme.AccentText = theme.Text
 	return &theme
 }
 
-func sidebarListTheme(c *ui.Context) *ui.Theme {
+func sidebarListTheme() *ui.Theme {
+	c := ui.Current()
 	theme := *c.Theme()
 	// 保留 theme.Accent 供 MyGo 绘制拖拽排序时的插入提示线和圆点；
 	// 选中行底色由 ListState.SelectionColor 控制，悬停态由 styleSidebarCardRow 绘制。
 	if theme.Dark {
-		theme.InactiveAccent = ui.Hex("#21242D")
+		theme.InactiveAccent = style.Hex("#21242D")
 	} else {
-		theme.InactiveAccent = ui.Hex("#FFFFFF")
+		theme.InactiveAccent = style.Hex("#FFFFFF")
 	}
-	theme.SurfaceHover = ui.Transparent
+	theme.SurfaceHover = style.Transparent
 	theme.AccentText = theme.Text
 	theme.Radius = 8
 	return &theme
 }
 
-func styleSidebarCardRow(c *ui.Context, row ui.Element, isActive bool) {
-	th := c.Theme()
+func styleSidebarCardRow(row ui.Element, isActive bool) {
+	row.Style(style.BorderWidth(1), style.BorderColor(style.Transparent))
 	if !isActive {
-		row.Border(1, ui.Transparent)
-		if row.Hovered() {
-			if th.Dark {
-				row.Background(ui.RGBA(255, 255, 255, 0.05))
-			} else {
-				row.Background(ui.RGBA(15, 23, 42, 0.045))
-			}
-		}
+		row.Style(style.Hover(style.Background(style.LightDark(
+			style.RGBA(15, 23, 42, 0.045), style.RGBA(255, 255, 255, 0.05),
+		))))
 		return
 	}
-	if th.Dark {
-		row.Background(ui.Hex("#21242D")).
-			Border(1, ui.RGBA(255, 255, 255, 0.10)).
-			Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.28)).
-			InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.07))
-		return
-	}
-	row.Background(ui.Hex("#FFFFFF")).
-		Border(1, ui.RGBA(15, 23, 42, 0.09)).
-		Shadow(0, 1, 2, 0, ui.RGBA(15, 23, 42, 0.06)).
-		InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.9))
+	row.Style(
+		style.Background(style.LightDark(style.Hex("#FFFFFF"), style.Hex("#21242D"))),
+		style.BorderColor(style.LightDark(style.RGBA(15, 23, 42, 0.09), style.RGBA(255, 255, 255, 0.10))),
+		style.Shadow(
+			style.BoxShadow{Y: 1, Blur: 3, Color: style.LightDark(style.RGBA(15, 23, 42, 0.06), style.RGBA(0, 0, 0, 0.28))},
+			style.BoxShadow{Y: 1, Inset: true, Color: style.LightDark(style.RGBA(255, 255, 255, 0.9), style.RGBA(255, 255, 255, 0.07))},
+		),
+	)
 }
 
 func (a *app) hasTabPath(path string) bool {
@@ -1064,107 +1032,115 @@ type repoContextMenuOptions struct {
 
 // repoContextMenu 用无样式菜单基座绘制仓库右键菜单，使顶层仓库可在一级菜单
 // 顶部直接横排选择颜色标签（类似 macOS 访达），同时保持工作树与嵌套仓库视觉一致。
-func (a *app) repoContextMenu(c *ui.Context, target ui.Element, opts repoContextMenuOptions) {
-	open := ui.Local(target, "repo-ctx-open", func() bool { return false })
-	m := ui.ContextMenuBase(c, target, open)
+func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
+	c := ui.Current()
+	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
+	open := ui.NewSignal(false)
+	m := ui.ContextMenuBase(target, open)
 	m.Popup(func(panel ui.Element) {
 		t := c.Theme()
-		panel.MinWidth(196).Padding(5).Gap(1).Radius(10)
-		highlightBg := ui.Hex("#007AFF")
-		dotHoverBg := ui.RGBA(15, 23, 42, 0.08)
-		dotEdge := ui.RGBA(0, 0, 0, 0.16)
+		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
+		panel.Style(style.MinWidth(196)).Style(style.Padding(5)).Style(style.Gap(1)).Style(style.Radius(10))
+		highlightBg := style.Hex("#007AFF")
+		dotHoverBg := style.RGBA(15, 23, 42, 0.08)
+		dotEdge := style.RGBA(0, 0, 0, 0.16)
 		if t.Dark {
-			panel.Background(ui.Hex("#25272F")).
-				Border(1, ui.RGBA(255, 255, 255, 0.12)).
-				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.45)).
-				Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.28))
-			highlightBg = ui.Hex("#0A84FF")
-			dotHoverBg = ui.RGBA(255, 255, 255, 0.10)
-			dotEdge = ui.RGBA(255, 255, 255, 0.18)
+			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+			panel.Style(style.Background(style.Hex("#25272F"))).
+				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, 0.12))).
+				Style(style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)})).
+				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.28)}))
+			highlightBg = style.Hex("#0A84FF")
+			dotHoverBg = style.RGBA(255, 255, 255, 0.10)
+			dotEdge = style.RGBA(255, 255, 255, 0.18)
 		} else {
-			panel.Background(ui.Hex("#FFFFFF")).
-				Border(1, ui.RGBA(15, 23, 42, 0.12)).
-				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.14)).
-				Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.08))
+			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
+			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+			panel.Style(style.Background(style.Hex("#FFFFFF"))).
+				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(15, 23, 42, 0.12))).
+				Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.14)})).
+				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.08)}))
 		}
 
-		menuItem := func(label string) bool {
-			item := m.Item().Label(label).FillWidth().Padding(5, 10).Radius(6).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Transition(colorMotion())
-			fg := t.Text
-			if item.Highlighted() {
-				item.Background(highlightBg)
-				fg = ui.Hex("#FFFFFF")
-			}
-			item.Children(func() {
-				ui.Text(c, label).FontSize(13).TextColor(fg).SingleLine()
-			})
-			return item.Clicked()
+		menuItem := func(label string, action func()) {
+			item := m.Item().Label(label).Style(style.Width(style.Fill), style.Padding(5, 10), style.Radius(6),
+				style.Align(style.Center), style.Cursor(style.CursorPointer), colorMotion(),
+				style.Hover(style.Background(highlightBg), style.TextColor(style.Hex("#FFFFFF"))),
+				style.Focused(style.Background(highlightBg), style.TextColor(style.Hex("#FFFFFF"))),
+			).OnClick(action)
+			item.Children(func() { ui.Text(label).Style(style.FontSize(13), style.SingleLine(true)) })
 		}
 		menuSep := func() {
-			ui.Box(c).FillWidth().Height(1).Margin(4, 6).Background(t.Border.Alpha(0.55))
+			// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Margin(4, 6), style.Background(style.Palette.Border.Alpha(0.55)))
 		}
 
 		p := opts.path
 		if opts.worktree != nil && opts.worktree.prunable != "" {
-			if menuItem(tr("清理失效记录")) {
+			menuItem(tr("清理失效记录"), func() {
 				a.runPruneWorktreeRecord(opts.parentRepo, p)
-			}
+			})
 			menuSep()
-			if menuItem(tr("复制路径")) {
-				c.Services().WriteClipboard(repoCopyPath(p))
+			menuItem(tr("复制路径"), func() {
+				// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
+				c.WriteClipboard(repoCopyPath(p))
 				c.Toast(tr("已复制路径"))
-			}
+			})
 			return
 		}
 
 		if opts.allowColor {
 			currentColor := a.repoColors[p]
 			m.Group(func(group ui.Element) {
-				group.FillWidth().Padding(4, 6).Gap(4).AlignItems(ui.Center).
-					Justify(ui.SpaceBetween).Label(tr("标签颜色"))
+				// TODO(mygo 1.0): .Justify is an attribute now: put s.Justify(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
+				// TODO(mygo 1.0): .FillWidth is an attribute now: put s.Width(s.Fill) in the element's Style, given a signal or a function of the state
+				group.Style(style.Width(style.Fill)).Style(style.Padding(4, 6)).Style(style.Gap(4)).Style(style.Align(style.Center)).
+					Style(style.Justify(style.SpaceBetween)).Label(tr("标签颜色"))
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, tag := range repoColorTags {
 					selected := currentColor == tag.id
-					dot := m.RadioItem(selected).
-						Label(tr(tag.label)).
-						Tooltip(tr(tag.label)).
-						Size(22, 22).
-						Radius(11).
-						Center().
-						Cursor(ui.CursorPointer).
-						Transition(colorMotion())
-					switch {
-					case selected:
-						dot.Border(1.5, t.Text.Alpha(0.75))
-						if dot.Highlighted() {
-							dot.Background(tag.color.Alpha(0.22))
-						} else {
-							dot.Background(tag.color.Alpha(0.12))
-						}
-					case dot.Highlighted():
-						dot.Background(dotHoverBg).Border(1, tag.color.Alpha(0.45))
-					default:
-						dot.Border(1, ui.Transparent)
+					// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Center is an attribute now: put s.Align(s.Center), s.Justify(s.Center) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .Size is an attribute now: put s.Width(…), s.Height(…) in the element's Style, given a signal or a function of the state
+					dot := m.Item().Role(ui.RoleMenuItemRadio).Checked(selected).Label(tr(tag.label)).Tooltip(tr(tag.label)).
+						Style(style.Width(22), style.Height(22), style.Radius(11), style.Align(style.Center), style.Justify(style.Center),
+							style.Cursor(style.CursorPointer), colorMotion(), style.BorderWidth(1), style.BorderColor(style.Transparent),
+							style.Hover(style.Background(dotHoverBg), style.BorderColor(tag.color.Alpha(0.45))),
+						)
+					if selected {
+						dot.Style(style.BorderWidth(1.5), style.BorderColor(style.Palette.Text.Alpha(0.75)),
+							style.Background(tag.color.Alpha(0.12)), style.Hover(style.Background(tag.color.Alpha(0.22))))
 					}
 					dot.Children(func() {
-						ui.Box(c).Size(14, 14).Radius(7).Background(tag.color).Border(0.75, dotEdge).Shrink(0)
+						// TODO(mygo 1.0): .Background(tag.color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Background(tag.color), style.BorderWidth(0.75), style.BorderColor(dotEdge), style.NoShrink(true))
 					})
-					if dot.Clicked() {
+					dot.OnClick(func() {
 						if selected {
 							a.setRepoColor(p, "")
 						} else {
 							a.setRepoColor(p, tag.id)
 						}
-					}
+					})
 				}
 			})
 			menuSep()
 		}
 
 		if isDockerRepoPath(p) {
-			if menuItem(tr("进入容器终端")) {
+			menuItem(tr("进入容器终端"), func() {
 				a.enterDockerTerminal(p)
-			}
+			})
 		} else {
 			revealName := "在访达中显示"
 			if runtime.GOOS == "windows" {
@@ -1172,58 +1148,58 @@ func (a *app) repoContextMenu(c *ui.Context, target ui.Element, opts repoContext
 			} else if runtime.GOOS != "darwin" {
 				revealName = "在文件管理器中显示"
 			}
-			if menuItem(tr(revealName)) {
+			menuItem(tr(revealName), func() {
 				if err := revealInFileManager(p); err != nil {
 					a.setBanner("定位失败: "+err.Error(), p)
 				}
-			}
-			if menuItem(tr("在终端中打开")) {
+			})
+			menuItem(tr("在终端中打开"), func() {
 				if err := openInTerminal(p); err != nil {
 					a.setBanner("打开终端失败: "+err.Error(), p)
 				}
-			}
-			if menuItem(a.openEditorMenuLabel()) {
+			})
+			menuItem(a.openEditorMenuLabel(), func() {
 				if err := a.openInEditor(p); err != nil {
 					a.setBanner("打开失败: "+err.Error(), p)
 				}
-			}
+			})
 		}
 
 		copyLabel := tr("复制路径")
 		if isDockerRepoPath(p) {
 			copyLabel = tr("复制容器内路径")
 		}
-		if menuItem(copyLabel) {
-			c.Services().WriteClipboard(repoCopyPath(p))
+		menuItem(copyLabel, func() {
+			c.WriteClipboard(repoCopyPath(p))
 			c.Toast(tr("已复制路径"))
-		}
+		})
 
 		if opts.removeRecent != nil {
 			menuSep()
-			if menuItem(tr("从最近列表中移除")) {
+			menuItem(tr("从最近列表中移除"), func() {
 				opts.removeRecent()
-			}
+			})
 			return
 		}
 
 		if opts.worktree != nil {
 			menuSep()
-			if menuItem(tr("移除工作树…")) {
+			menuItem(tr("移除工作树…"), func() {
 				a.openWorktreeRemoveModal(opts.parentRepo, *opts.worktree)
-			}
+			})
 			if a.tabIndex(p) >= 0 && opts.closeRepo != nil {
-				if menuItem(tr("关闭标签页")) {
+				menuItem(tr("关闭标签页"), func() {
 					opts.closeRepo(p)
-				}
+				})
 			}
 			return
 		}
 
 		if opts.closeRepo != nil {
 			menuSep()
-			if menuItem(tr("关闭仓库")) {
+			menuItem(tr("关闭仓库"), func() {
 				opts.closeRepo(p)
-			}
+			})
 		}
 	})
 }

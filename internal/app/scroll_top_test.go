@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,7 +37,7 @@ func TestCommitScrollTopButtonDoesNotSelectOrOpenDiff(t *testing.T) {
 	}
 
 	// Scroll down without selecting anything; button should appear.
-	tab.list.ScrollTo(commitScrollTopThreshold+2, ui.Start)
+	tab.list.ScrollTo(commitScrollTopThreshold+2, s.Start)
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 
@@ -46,7 +47,7 @@ func TestCommitScrollTopButtonDoesNotSelectOrOpenDiff(t *testing.T) {
 	}
 	// The bottom-right rows must still receive wheel input while the button is visible.
 	beforeWheel, _ := tab.list.Visible()
-	tt.Wheel(table.Bounds.X+table.Bounds.W-33, table.Bounds.Y+table.Bounds.H-29, 0, 120)
+	tt.Wheel(ui.Point{X: table.Bounds.X + table.Bounds.W - 33, Y: table.Bounds.Y + table.Bounds.H - 29}, 0, 120, false, 0)
 	tt.Advance(500 * time.Millisecond)
 	if afterWheel, _ := tab.list.Visible(); afterWheel <= beforeWheel {
 		t.Fatalf("wheel at the bottom right did not scroll: before=%d after=%d", beforeWheel, afterWheel)
@@ -97,7 +98,7 @@ func TestCommitScrollTopButtonKeepsExistingSelection(t *testing.T) {
 	wantHash := tab.commits[15].hash
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
-	tab.list.ScrollTo(commitScrollTopThreshold+2, ui.Start)
+	tab.list.ScrollTo(commitScrollTopThreshold+2, s.Start)
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 
