@@ -1,9 +1,10 @@
 {
   "name": "Xylring",
   "identifier": "dev.xylring.app",
-  "version": "0.12.2",
+  "version": "0.12.3-rc1",
   "icon": "resources/logo.png",
   "resources": ["../../LICENSE", "../../NOTICE"],
+  "resourcesExclude": ["icon.png", "logo.png", "update-window.png"],
   "out": "build",
   "updates": {
     "publicKey": "zXh69xdr2qd3FX6g4ev7j10DuQgNE4USGIc21RBWYQ8=",
