@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a local macOS preview with the beta.10 runtime and the 0.11 UI."""
+"""Build a local macOS preview with the MyGo beta runtime and the 0.11 UI."""
 
 import argparse
 import json
@@ -13,6 +13,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 MYGO = "github.com/egoist/mygo"
+MYGO_VERSION = "v1.0.0-beta.11"
+LEGACY_SOURCE_TAG = "v0.12.2"  # Last release using the 0.11 UI API.
 LEGACY_UI = f"{MYGO}/legacyui"
 LOBE = "github.com/lobehub/lobe-mygo"
 LUCIDE = f"{LOBE}/pkg/lucide"
@@ -34,16 +36,10 @@ def edit(path, old, new):
 
 
 def stage_source(stage):
-    paths = output(
-        "git", "ls-files", "-z", "--", "go.mod", "go.sum", "LICENSE",
-        "NOTICE", "CHANGELOG.md", "third_party", "internal", "cmd", "scripts",
-    ).split("\0")
-    for name in paths:
-        source = ROOT / name
-        if source.is_file():
-            target = stage / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+    paths = ("go.mod", "go.sum", "LICENSE", "NOTICE", "CHANGELOG.md",
+             "third_party", "internal", "cmd", "scripts")
+    archive = subprocess.check_output(["git", "archive", LEGACY_SOURCE_TAG, *paths], cwd=ROOT)
+    subprocess.run(["tar", "-xf", "-", "-C", str(stage)], input=archive, check=True)
 
 
 def copy_module_tree(source, target):
@@ -89,6 +85,13 @@ def copy_legacy_ui(stage):
 
 
 def configure_preview(stage, legacy):
+    # Keep the comparison build on its pinned source instead of self-updating.
+    updates = stage / "internal" / "app" / "updates.go"
+    edit(updates, f'\n\t"{MYGO}/plugins/updater/native"', "")
+    edit(updates, "func useUpdater() {\n"
+         "\tmygo.Use(native.New(updater.Options{Icon: updateIcon}))\n"
+         "\tupdaterReady.Store(true)\n}", "func useUpdater() {}")
+
     lucide = stage / "lucide"
     copy_module_tree(module_dir(LOBE) / "pkg" / "lucide", lucide)
     (lucide / "go.mod").write_text(f"module {LUCIDE}\n\ngo 1.27.3\n")
@@ -100,14 +103,16 @@ def configure_preview(stage, legacy):
                 path.write_bytes(routed)
     subprocess.run(
         ["go", "mod", "edit", f"-droprequire={LOBE}",
+         f"-require={MYGO}@{MYGO_VERSION}",
          f"-require={LUCIDE}@v0.0.0", f"-replace={LUCIDE}=./lucide",
          f"-require={LEGACY_UI}@v0.0.0", f"-replace={LEGACY_UI}=./legacyui"],
         cwd=stage, check=True,
     )
+    subprocess.run(["go", "mod", "download", MYGO], cwd=stage, check=True)
     edit(
         stage / "cmd" / "xylring-main" / "resources" / "THIRD_PARTY_NOTICES.txt",
-        "MyGo v1.0.0-beta.10\n",
-        "MyGo v1.0.0-beta.10 and v0.11.1 UI compatibility layer\n",
+        "MyGo v0.11.1\n",
+        f"MyGo {MYGO_VERSION} and v0.11.1 UI compatibility layer\n",
     )
 
 
@@ -118,16 +123,16 @@ def main():
     arch = {"arm64": "arm64", "x86_64": "amd64"}.get(platform.machine())
     if platform.system() != "Darwin" or arch is None:
         parser.error("this preview builder requires macOS")
-    if output("go", "list", "-m", "-f", "{{.Version}}", MYGO) != "v1.0.0-beta.10":
-        parser.error("the project must use MyGo v1.0.0-beta.10")
+    if output("go", "list", "-m", "-f", "{{.Version}}", MYGO) != MYGO_VERSION:
+        parser.error(f"the project must use MyGo {MYGO_VERSION}")
 
-    config = json.loads((ROOT / "cmd" / "xylring-main" / "mygo.json").read_text())
-    dest = ROOT / "release-dev" / "mygo-beta10" / config["version"]
-    dest.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="xylring-beta10-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="xylring-mygo-preview-") as tmp:
         stage = Path(tmp)
         stage_source(stage)
         configure_preview(stage, copy_legacy_ui(stage))
+        app_dir = stage / "cmd" / "xylring-main"
+        config = json.loads((app_dir / "mygo.json").read_text())
+        dest = ROOT / "release-dev" / f"mygo-{MYGO_VERSION}" / config["version"]
         if args.test:
             subprocess.run(["go", "test", "./..."], cwd=stage, check=True)
         env = os.environ.copy()
@@ -135,7 +140,7 @@ def main():
         subprocess.run(
             ["go", "tool", "mygo", "build", "-platform", f"darwin/{arch}",
              "-skip-dmg", "-skip-notarize", "-o", str(dest)],
-            cwd=stage / "cmd" / "xylring-main", env=env, check=True,
+            cwd=app_dir, env=env, check=True,
         )
     print(dest / f"darwin-{arch}" / f"{config['name']}.app")
 

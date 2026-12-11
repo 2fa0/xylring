@@ -65,6 +65,8 @@ Xylring 诞生于一个很具体的真实需求：我想在不手写一行代码
 
 ### macOS
 
+需要 macOS 13 或更新版本。
+
 根据芯片架构从 [最新 Release](https://github.com/2fa0/xylring/releases/latest) 下载对应的 `.dmg`：
 
 - **Apple 芯片 (M1/M2/M3/M4 系列)**：`xylring-<version>-arm64.dmg`

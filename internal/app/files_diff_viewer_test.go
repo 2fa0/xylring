@@ -802,74 +802,57 @@ func TestDiffFindTypingSettles(t *testing.T) {
 	}
 }
 
-func TestDiffFindBothSidesAcceptInput(t *testing.T) {
-	var queries []*ui.Signal[string]
+func TestDiffFindUsesOneBarAcrossBothSides(t *testing.T) {
 	diff := &editor.DiffState{
-		Old: editor.NewBuffer("leftneedle\nold text\n"),
-		New: editor.NewBuffer("rightneedle\nnew text\n"),
-		RenderFindBar: func(anchor ui.Element, f *editor.FindBar) {
-			queries = append(queries, f.Query())
-			renderFindBar(anchor, f)
-		},
+		Old:           editor.NewBuffer("needle on old side\nold text\n"),
+		New:           editor.NewBuffer("needle on new side\nnew text\n"),
+		Layout:        editor.DiffSplit,
+		RenderFindBar: renderFindBar,
 	}
 	tt := ui.NewTester(func() {
-		queries = nil
 		editor.DiffView(diff).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, 1100, 500)
 	defer retireTester(tt)
 	tt.Frame()
+	fields := func() int {
+		count := 0
+		for _, info := range tt.AccessAll() {
+			if info.Name == "查找内容" {
+				count++
+			}
+		}
+		return count
+	}
 	for _, side := range []string{"Old text", "New text"} {
 		if err := tt.Click(side); err != nil {
 			t.Fatal(err)
 		}
-		tt.Frame()
 		diff.Run(editor.Find)
 		tt.Frame()
-	}
-	if len(queries) != 2 {
-		t.Fatalf("应同时显示左右查找框，实际 %d", len(queries))
-	}
-	leftQuery, rightQuery := queries[0], queries[1]
-	left, ok := tt.Find("查找内容")
-	if !ok {
-		t.Fatal("缺少左侧查找框")
-	}
-	tt.ClickAt(ui.Point{X: left.X + 30, Y: left.Y + left.H/2})
-	tt.Key(commandModifier(), ui.KeyA)
-	tt.Type("leftneedle")
-	tt.Advance(findQueryDelay)
-	tt.Frame()
-	if leftQuery.Peek() != "leftneedle" {
-		t.Fatalf("左侧查找框无法独立输入：left=%q, right=%q", leftQuery.Peek(), rightQuery.Peek())
-	}
-	// The right pane occupies the second half of the same split view.
-	tt.ClickAt(ui.Point{X: left.X + 550.5 + 30, Y: left.Y + left.H/2})
-	tt.Key(commandModifier(), ui.KeyA)
-	tt.Type("rightneedle")
-	tt.Advance(findQueryDelay)
-	tt.Frame()
-	if rightQuery.Peek() != "rightneedle" || leftQuery.Peek() != "leftneedle" {
-		t.Fatalf("左右查找内容串扰：left=%q, right=%q", leftQuery.Peek(), rightQuery.Peek())
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	// A view is made once: RenderFindBar built the two bars when the diff
-	// mounted, so the bars showing are read off the view, not the builder.
-	fields := 0
-	for _, info := range tt.AccessAll() {
-		if info.Name == "查找内容" {
-			fields++
+		if got := fields(); got != 1 || !tt.Focused("查找内容") {
+			t.Fatalf("从 %s 打开查找后有 %d 个输入框，焦点应在唯一的输入框上", side, got)
 		}
-	}
-	if fields != 1 {
-		t.Fatalf("关闭右侧查找框影响了左侧：剩余 %d 个查找框", fields)
-	}
-	tt.ClickAt(ui.Point{X: left.X + 30, Y: left.Y + left.H/2})
-	tt.Key(commandModifier(), ui.KeyA)
-	tt.Type("old text")
-	tt.Advance(findQueryDelay)
-	tt.Frame()
-	if leftQuery.Peek() != "old text" {
-		t.Fatal("关闭右侧后左侧无法继续输入")
+		tt.Key(commandModifier(), ui.KeyA)
+		tt.Type("needle")
+		tt.Advance(findQueryDelay)
+		first := "1 of 2"
+		second := "2 of 2"
+		if tt.HasText(second) {
+			first, second = second, first
+		}
+		if !tt.HasText(first) {
+			t.Fatalf("应找到左右两侧的匹配项: %v", tt.Texts())
+		}
+		if err := tt.Click("下一个匹配"); err != nil {
+			t.Fatal(err)
+		}
+		if !tt.HasText(second) {
+			t.Fatalf("下一项应跳到另一侧: %v", tt.Texts())
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		if got := fields(); got != 0 {
+			t.Fatalf("关闭查找后仍有 %d 个输入框", got)
+		}
 	}
 }

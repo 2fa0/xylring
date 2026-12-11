@@ -1597,12 +1597,11 @@ func (a *app) fileDiffContent(diff *editor.DiffState, simple *simpleDiff, imgDif
 }
 
 func renderFindBar(anchor ui.Element, f *editor.FindBar) {
-	// 查找栏随所在的编辑器一次建好：左右两栏各在自己的编辑器里，谁先建好谁在
-	// 下，查找仍按树序先找到左栏。放在编辑器自己的 parts 里也就盖住了分隔条，
-	// 与默认查找栏一样不再另开一层浮层。
+	// 查找栏建在编辑器内部，跟随编辑器布局。并排差异由 MyGo 负责用同一栏查找两侧。
 	anchor.Style(style.Width(360), style.MaxWidth(style.Percent(100)), style.Cursor(style.CursorDefault)).
 		Role(ui.RoleToolbar).Label(tr("文件内查找"))
-	renderFindBarContent(anchor, f)
+	// 内容随查找栏开关重新挂载，避免复用的锚点累积旧控件。
+	renderFindBarContent(ui.Column().Style(style.Width(style.Fill)), f)
 }
 
 // findQueryDelay keeps fast typing from scrolling and repainting after every letter.

@@ -65,6 +65,8 @@ So Xylring was stitched together as a lightweight, Go-native desktop companionâ€
 
 ### macOS
 
+Requires macOS 13 or later.
+
 Download the `.dmg` matching your architecture from the [latest Release](https://github.com/2fa0/xylring/releases/latest):
 
 - **Apple Silicon (M1/M2/M3/M4)**: `xylring-<version>-arm64.dmg`

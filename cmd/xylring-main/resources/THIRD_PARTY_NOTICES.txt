@@ -65,7 +65,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ========================================================================
-MyGo v1.0.0-beta.10
+MyGo v1.0.0-beta.11
 https://github.com/egoist/mygo
 ========================================================================
 
