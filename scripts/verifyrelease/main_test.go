@@ -49,9 +49,10 @@ func buildValidTestRelease(t *testing.T, version string) (string, string, ed2551
 	}
 	cfgPath := filepath.Join(t.TempDir(), "mygo.json")
 	cfg := mygoConfig{
-		Name:      "Xylring",
-		Version:   version,
-		Resources: []string{"../../LICENSE", "../../NOTICE"},
+		Name:       "Xylring",
+		Identifier: "com.example.demo-app",
+		Version:    version,
+		Resources:  []string{"../../LICENSE", "../../NOTICE"},
 	}
 	cfg.Updates.PublicKey = base64.StdEncoding.EncodeToString(pub)
 	cfg.Updates.GitHub = "2fa0/xylring"
@@ -84,22 +85,32 @@ func buildValidTestRelease(t *testing.T, version string) (string, string, ed2551
 
 	for _, target := range requiredTargets {
 		archName := fmt.Sprintf("xylring-%s-%s.tar.gz", version, target)
-		archSize, archSig := writeFile(archName, "archive-"+target)
+		archContent := "archive-" + target
+		archSize, archSig := writeFile(archName, archContent)
+		archive := updateFile{app: cfg.Identifier, kind: "archive", target: target, version: version}
+		archDigest := sha256.Sum256([]byte(archContent))
+		archSig2 := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, archive.statement(archDigest[:])))
 
 		deltaName := fmt.Sprintf("xylring-0.10.0-to-%s-%s.delta", version, target)
-		deltaSize, deltaSig := writeFile(deltaName, "delta-"+target)
+		deltaContent := "delta-" + target
+		deltaSize, deltaSig := writeFile(deltaName, deltaContent)
+		delta := updateFile{app: cfg.Identifier, kind: "delta", target: target, version: version, from: "0.10.0"}
+		deltaDigest := sha256.Sum256([]byte(deltaContent))
+		deltaSig2 := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, delta.statement(deltaDigest[:])))
 
 		m := updateManifest{
-			Version:   version,
-			URL:       fmt.Sprintf("https://github.com/2fa0/xylring/releases/download/v%s/%s", version, archName),
-			Size:      archSize,
-			Signature: archSig,
+			Version:    version,
+			URL:        fmt.Sprintf("https://github.com/2fa0/xylring/releases/download/v%s/%s", version, archName),
+			Size:       archSize,
+			Signature:  archSig,
+			Signature2: archSig2,
 			Deltas: []updateDelta{
 				{
-					From:      "0.10.0",
-					URL:       fmt.Sprintf("https://github.com/2fa0/xylring/releases/download/v%s/%s", version, deltaName),
-					Size:      deltaSize,
-					Signature: deltaSig,
+					From:       "0.10.0",
+					URL:        fmt.Sprintf("https://github.com/2fa0/xylring/releases/download/v%s/%s", version, deltaName),
+					Size:       deltaSize,
+					Signature:  deltaSig,
+					Signature2: deltaSig2,
 				},
 			},
 		}
@@ -203,6 +214,42 @@ func TestVerifyReleaseRejectsMissingPlatformOrFullArchiveOrBadSig(t *testing.T) 
 		}
 	})
 
+	for _, tt := range []struct {
+		name   string
+		tamper func(*updateManifest)
+		want   string
+	}{
+		{"missing archive signature2", func(m *updateManifest) { m.Signature2 = "" }, "missing signature2"},
+		{"delta signed as archive", func(m *updateManifest) { m.Deltas[0].Signature2 = m.Signature2 }, "signature2 verification failed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const version = "0.11.0"
+			dir, cfgPath, _ := buildValidTestRelease(t, version)
+			p := filepath.Join(dir, "update-darwin-arm64.json")
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m updateManifest
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			tt.tamper(&m)
+			raw, err = json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeChecksums(t, dir)
+			writeBuildMeta(t, dir, version, "deadbeef1234567890", false)
+			if err := verifyRelease(verifyOptions{Dir: dir, ConfigPath: cfgPath, RequireWinInstaller: true}); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("expected %s, got %v", tt.want, err)
+			}
+		})
+	}
+
 	t.Run("stale old version file rejected", func(t *testing.T) {
 		dir, cfgPath, _ := buildValidTestRelease(t, "0.11.0")
 		_ = os.WriteFile(filepath.Join(dir, "xylring-0.10.0-arm64.dmg"), []byte("old"), 0o600)
@@ -299,9 +346,9 @@ func TestVerifyReleaseStrictURLDeltaZipAndBuildMeta(t *testing.T) {
 		dir, cfgPath, _ := buildValidTestRelease(t, "0.11.0")
 		zipPath := filepath.Join(dir, "xylring-0.11.0-windows-x64.zip")
 		_ = os.WriteFile(zipPath, makeZipBytes(t, map[string]string{
-			"Xylring.exe":    "MZ-fake-exe",
-			"LICENSE":        "MIT",
-			"nested/NOTICE":  "notice",
+			"Xylring.exe":   "MZ-fake-exe",
+			"LICENSE":       "MIT",
+			"nested/NOTICE": "notice",
 		}), 0o600)
 		writeChecksums(t, dir)
 		writeBuildMeta(t, dir, "0.11.0", "deadbeef1234567890", false)

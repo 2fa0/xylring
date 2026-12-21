@@ -27,28 +27,41 @@ var requiredTargets = []string{
 const buildMetaFileName = ".build-meta.json"
 
 type mygoConfig struct {
-	Name      string   `json:"name"`
-	Version   string   `json:"version"`
-	Resources []string `json:"resources"`
-	Updates   struct {
+	Name       string   `json:"name"`
+	Identifier string   `json:"identifier"`
+	Version    string   `json:"version"`
+	Resources  []string `json:"resources"`
+	Updates    struct {
 		PublicKey string `json:"publicKey"`
 		GitHub    string `json:"github"`
 	} `json:"updates"`
 }
 
 type updateManifest struct {
-	Version   string        `json:"version"`
-	URL       string        `json:"url"`
-	Size      int64         `json:"size"`
-	Signature string        `json:"signature"`
-	Deltas    []updateDelta `json:"deltas"`
+	Version    string        `json:"version"`
+	URL        string        `json:"url"`
+	Size       int64         `json:"size"`
+	Signature  string        `json:"signature"`
+	Signature2 string        `json:"signature2"`
+	Deltas     []updateDelta `json:"deltas"`
 }
 
 type updateDelta struct {
-	From      string `json:"from"`
-	URL       string `json:"url"`
-	Size      int64  `json:"size"`
-	Signature string `json:"signature"`
+	From       string `json:"from"`
+	URL        string `json:"url"`
+	Size       int64  `json:"size"`
+	Signature  string `json:"signature"`
+	Signature2 string `json:"signature2"`
+}
+
+// updateFile identifies the artifact in MyGo's mygo-update-file-2 format.
+type updateFile struct {
+	app, kind, target, version, from string
+}
+
+func (f updateFile) statement(digest []byte) []byte {
+	return fmt.Appendf(nil, "mygo-update-file-2\napp %s\nkind %s\ntarget %s\nversion %s\nfrom %s\nsha256 %x\n",
+		f.app, f.kind, f.target, f.version, f.from, digest)
 }
 
 type buildMetadata struct {
@@ -89,6 +102,9 @@ func verifyRelease(opts verifyOptions) error {
 	var cfg mygoConfig
 	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
 		return fmt.Errorf("parse config %s: %w", opts.ConfigPath, err)
+	}
+	if strings.TrimSpace(cfg.Identifier) == "" {
+		return fmt.Errorf("%s has empty identifier", opts.ConfigPath)
 	}
 	cfgVersion := strings.TrimSpace(cfg.Version)
 	if cfgVersion == "" {
@@ -215,7 +231,8 @@ func verifyRelease(opts verifyOptions) error {
 		if err := verifyDownloadURL(m.URL, cfg.Updates.GitHub, tag, expectedArchive); err != nil {
 			return fmt.Errorf("%s archive url: %w", manifestName, err)
 		}
-		if err := verifySignedArtifact(filepath.Join(opts.Dir, expectedArchive), m.Size, m.Signature, pubKey); err != nil {
+		archive := updateFile{app: cfg.Identifier, kind: "archive", target: target, version: expectedVersion}
+		if err := verifySignedArtifact(filepath.Join(opts.Dir, expectedArchive), m.Size, m.Signature, m.Signature2, pubKey, archive); err != nil {
 			return fmt.Errorf("%s full archive %s: %w", manifestName, expectedArchive, err)
 		}
 		expectedFiles[expectedArchive] = struct{}{}
@@ -235,7 +252,8 @@ func verifyRelease(opts verifyOptions) error {
 			if err := verifyDownloadURL(d.URL, cfg.Updates.GitHub, tag, expectedDelta); err != nil {
 				return fmt.Errorf("%s delta (from %s) url: %w", manifestName, from, err)
 			}
-			if err := verifySignedArtifact(filepath.Join(opts.Dir, expectedDelta), d.Size, d.Signature, pubKey); err != nil {
+			delta := updateFile{app: cfg.Identifier, kind: "delta", target: target, version: expectedVersion, from: d.From}
+			if err := verifySignedArtifact(filepath.Join(opts.Dir, expectedDelta), d.Size, d.Signature, d.Signature2, pubKey, delta); err != nil {
 				return fmt.Errorf("%s delta %s: %w", manifestName, expectedDelta, err)
 			}
 			expectedFiles[expectedDelta] = struct{}{}
@@ -434,7 +452,7 @@ func verifyDownloadURL(rawURL, githubRepo, tag, expectedFile string) error {
 	return nil
 }
 
-func verifySignedArtifact(filePath string, expectedSize int64, signature string, pubKey ed25519.PublicKey) error {
+func verifySignedArtifact(filePath string, expectedSize int64, signature, signature2 string, pubKey ed25519.PublicKey, file updateFile) error {
 	info, err := os.Stat(filePath)
 	if err != nil {
 		return err
@@ -455,6 +473,16 @@ func verifySignedArtifact(filePath string, expectedSize int64, signature string,
 	}
 	if !ed25519.Verify(pubKey, digest, sig) {
 		return fmt.Errorf("ed25519 signature verification failed")
+	}
+	if strings.TrimSpace(signature2) == "" {
+		return fmt.Errorf("missing signature2")
+	}
+	sig2, err := base64.StdEncoding.DecodeString(signature2)
+	if err != nil {
+		return fmt.Errorf("invalid base64 signature2: %w", err)
+	}
+	if !ed25519.Verify(pubKey, file.statement(digest), sig2) {
+		return fmt.Errorf("ed25519 signature2 verification failed")
 	}
 	return nil
 }

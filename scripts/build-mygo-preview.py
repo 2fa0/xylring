@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 MYGO = "github.com/egoist/mygo"
-MYGO_VERSION = "v1.0.0-beta.11"
+MYGO_VERSION = "v1.0.0-beta.12"
 LEGACY_SOURCE_TAG = "v0.12.2"  # Last release using the 0.11 UI API.
 LEGACY_UI = f"{MYGO}/legacyui"
 LOBE = "github.com/lobehub/lobe-mygo"
@@ -36,10 +36,12 @@ def edit(path, old, new):
 
 
 def stage_source(stage):
-    paths = ("go.mod", "go.sum", "LICENSE", "NOTICE", "CHANGELOG.md",
+    paths = ("LICENSE", "NOTICE", "CHANGELOG.md",
              "third_party", "internal", "cmd", "scripts")
     archive = subprocess.check_output(["git", "archive", LEGACY_SOURCE_TAG, *paths], cwd=ROOT)
     subprocess.run(["tar", "-xf", "-", "-C", str(stage)], input=archive, check=True)
+    for name in ("go.mod", "go.sum"):
+        shutil.copyfile(ROOT / name, stage / name)
 
 
 def copy_module_tree(source, target):
@@ -103,12 +105,10 @@ def configure_preview(stage, legacy):
                 path.write_bytes(routed)
     subprocess.run(
         ["go", "mod", "edit", f"-droprequire={LOBE}",
-         f"-require={MYGO}@{MYGO_VERSION}",
          f"-require={LUCIDE}@v0.0.0", f"-replace={LUCIDE}=./lucide",
          f"-require={LEGACY_UI}@v0.0.0", f"-replace={LEGACY_UI}=./legacyui"],
         cwd=stage, check=True,
     )
-    subprocess.run(["go", "mod", "download", MYGO], cwd=stage, check=True)
     edit(
         stage / "cmd" / "xylring-main" / "resources" / "THIRD_PARTY_NOTICES.txt",
         "MyGo v0.11.1\n",
