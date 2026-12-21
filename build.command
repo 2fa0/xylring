@@ -249,8 +249,13 @@ echo
 echo "手工发布（浏览器上传）："
 echo "  1. 打开 https://github.com/2fa0/xylring/releases/new，标签填 v${version}"
 echo "  2. 把 release/ 里的全部文件拖上去：安装包、*.tar.gz、*.delta、update-*.json、checksums.txt"
-echo "  3. 勾上 Set as the latest release；正文粘 CHANGELOG.md 里 ${version} 那一段"
-echo "  4. 发完打开 https://github.com/2fa0/xylring/releases/latest/download/update-darwin-arm64.json 确认能下载"
+if [[ "$version" == *-* ]]; then
+  echo "  3. 勾上 Set as a pre-release（测试版不能设成 Latest release）；正文粘 CHANGELOG.md 里 ${version} 那一段"
+  echo "  4. 发完打开 https://github.com/2fa0/xylring/releases 找到 v${version}，确认 update-darwin-arm64.json 能下载"
+else
+  echo "  3. 勾上 Set as the latest release；正文粘 CHANGELOG.md 里 ${version} 那一段"
+  echo "  4. 发完打开 https://github.com/2fa0/xylring/releases/latest/download/update-darwin-arm64.json 确认能下载"
+fi
 echo
 if [ "${#dmgs_arm[@]}" -eq 1 ]; then
   echo "macOS Apple 芯片（ARM64）：把 arm64 磁盘镜像发给 M1/M2/M3/M4 系列 Mac。对方打开后把 Xylring 拖进“应用程序”。"

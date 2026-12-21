@@ -75,11 +75,19 @@ if ! command -v gh >/dev/null 2>&1; then
   exit 1
 fi
 
+# 版本号带后缀（-rc1、-beta.1）的构建只能走预发布通道：应用内更新器查的是
+# 非 prerelease 的 Release，勾错了线上稳定版用户会被自动升到测试版。
+release_flags=(--draft)
+if [[ "$version" == *-* ]]; then
+  release_flags+=(--prerelease)
+  echo "🧪 ${version} 是预发布版本，草稿会标记为 pre-release。"
+fi
+
 echo "📦 正在为 ${TAG} 创建 GitHub Release 草稿..."
 gh release create "$TAG" "$RELEASE_DIR"/* \
   --repo "$RELEASE_REPO" \
   --verify-tag \
-  --draft \
+  "${release_flags[@]}" \
   --title "Xylring ${TAG}" \
   --notes-file "$NOTES_FILE"
 

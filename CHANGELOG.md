@@ -1,3 +1,15 @@
+## 0.13.0-beta.1 - 2026-12-21
+
+### 更新内容
+
+- 运行时迁移到 MyGo v1.0.0-beta，界面改用新的 UI API。此版本单独走测试通道，与 0.12.x 稳定版分开下载和更新。
+- 旧的 0.11 界面仍可通过 `scripts/build-mygo-preview.py` 在 beta 运行时下生成本地预览，用于对照。
+
+### Changes
+
+- Move to the MyGo v1.0.0-beta runtime and its new UI API. This version ships on a separate beta channel from the 0.12.x stable line.
+- The 0.11 UI stays available through `scripts/build-mygo-preview.py`, which builds a local preview on the beta runtime for comparison.
+
 ## 0.12.2 - 2026-12-10
 
 ### 更新内容
