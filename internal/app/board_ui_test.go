@@ -891,7 +891,8 @@ func TestBoardNoteEditDeleteAndReorder(t *testing.T) {
 		t.Fatalf("missing notes: %q", tt.Texts())
 	}
 	stepY := secondNote.Y - firstNote.Y
-	fromX, fromY := firstNote.X+firstNote.W/2, firstNote.Y+firstNote.H/2
+	// Drag from the note header row (above the selectable Markdown body).
+	fromX, fromY := firstNote.X+firstNote.W/2, firstNote.Y-14
 	toX, toY := firstNote.X+firstNote.W/2, secondNote.Y+stepY+firstNote.H+2
 	tt.Press(ui.Point{X: fromX, Y: fromY}, 0)
 	for k := 1; k <= 4; k++ {
@@ -923,8 +924,8 @@ func TestBoardNoteEditDeleteAndReorder(t *testing.T) {
 		t.Fatalf("missing reordered notes: %q", tt.Texts())
 	}
 	stepY = midNote.Y - topNote.Y
-	fromX, fromY = topNote.X+topNote.W/2, midNote.Y+stepY+topNote.H/2
-	toX, toY = topNote.X+topNote.W/2, topNote.Y-2
+	fromX, fromY = topNote.X+topNote.W/2, midNote.Y+stepY-14
+	toX, toY = topNote.X+topNote.W/2, topNote.Y-14
 	tt.Press(ui.Point{X: fromX, Y: fromY}, 0)
 	for k := 1; k <= 4; k++ {
 		f := float32(k) / 4
@@ -2232,5 +2233,226 @@ func TestBoardRepairsLocationThenSavesDraftInOriginalBoard(t *testing.T) {
 	got, err := loadBoardFile()
 	if err != nil || len(got.Tasks) != 1 || got.Tasks[0].Title != "saved after repair" {
 		t.Fatalf("repair did not save the original board's draft: %+v, %v", got.Tasks, err)
+	}
+}
+
+func TestBoardDrawerEscapeWithMenuAndSearch(t *testing.T) {
+	withTempBoardConfig(t)
+	_, created, err := boardAddTask("看板详情 Esc 关闭测试", "原始描述", boardTodo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := boardAddNote(created.ID, "第一条备注", "human", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app{
+		menu:      mygo.NewMenu(nil),
+		showBoard: true,
+		dispatch:  func(fn func()) { fn() },
+	}
+	a.ensureBoardLoaded()
+	a.board.search = "Esc"
+	a.selectBoardTask(created.ID)
+
+	tt := ui.NewTester(a.view, 1280, 820)
+	defer retireTester(tt)
+	tt.Frame()
+
+	// 1. Editing a note: first Esc cancels note edit without closing the drawer.
+	if err := tt.Click("编辑备注"); err != nil {
+		t.Fatalf("click edit note: %v", err)
+	}
+	tt.Frame()
+	if a.board.editingNoteID == "" {
+		t.Fatal("expected editingNoteID to be set")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.board.editingNoteID != "" {
+		t.Fatalf("expected Esc to cancel note edit, editingNoteID=%q", a.board.editingNoteID)
+	}
+	if a.board.selectedID != created.ID {
+		t.Fatalf("expected drawer to stay open after cancelling note edit, selectedID=%q", a.board.selectedID)
+	}
+
+	// 2. Focus inside drawer description input: Esc closes the drawer (even with a.menu != nil and active search).
+	descInput, ok := tt.AccessByRole(ui.RoleTextField, "任务描述")
+	if !ok {
+		t.Fatalf("missing drawer description input: %q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: descInput.Bounds.X + descInput.Bounds.W/2, Y: descInput.Bounds.Y + descInput.Bounds.H/2})
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.board.selectedID != "" {
+		t.Fatalf("expected Esc to close drawer when menu is installed, selectedID=%q", a.board.selectedID)
+	}
+	if a.board.search != "Esc" {
+		t.Fatalf("expected background search to remain until drawer is closed, search=%q", a.board.search)
+	}
+
+	// 3. Second Esc with drawer closed clears board search.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.board.search != "" {
+		t.Fatalf("expected second Esc to clear search, search=%q", a.board.search)
+	}
+}
+
+func TestBoardDrawerResizeAndSessionPersistence(t *testing.T) {
+	withTempBoardConfig(t)
+	_, created, err := boardAddTask("详情面板宽度调整测试", "验证拖拽调宽、边界限制、双击重置和会话持久化", boardTodo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app{
+		showBoard: true,
+		dispatch:  func(fn func()) { fn() },
+	}
+	a.ensureBoardLoaded()
+	a.selectBoardTask(created.ID)
+
+	const winW float32 = 1280
+	tt := ui.NewTester(a.view, winW, 820)
+	defer retireTester(tt)
+	tt.Frame()
+
+	handle, ok := tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatalf("missing drawer resize handle: %q", tt.Texts())
+	}
+	// Default width is 50% of 1280 = 640, anchored 12px from right edge -> handle X = 1280 - 12 - 640 = 628.
+	const defaultX = winW - 12 - winW*0.5
+	if handle.X < defaultX-2 || handle.X > defaultX+2 {
+		t.Fatalf("expected default handle X near %.1f, got %.1f", defaultX, handle.X)
+	}
+
+	// 1. Drag left by 160px to widen drawer to 800px.
+	midY := handle.Y + handle.H/2
+	startX := handle.X + handle.W/2
+	tt.Press(ui.Point{X: startX, Y: midY}, 0)
+	tt.MoveTo(ui.Point{X: startX - 160, Y: midY})
+	tt.Release(ui.Point{X: startX - 160, Y: midY})
+	tt.Frame()
+	if a.board.drawerWidth < 798 || a.board.drawerWidth > 802 {
+		t.Fatalf("expected drawerWidth near 800 after widening, got %.1f", a.board.drawerWidth)
+	}
+
+	// 2. Drag far right to verify minimum width clamp (420px).
+	handle, ok = tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatalf("missing resize handle after widen")
+	}
+	startX = handle.X + handle.W/2
+	tt.Press(ui.Point{X: startX, Y: midY}, 0)
+	tt.MoveTo(ui.Point{X: winW - 50, Y: midY})
+	tt.Release(ui.Point{X: winW - 50, Y: midY})
+	tt.Frame()
+	if a.board.drawerWidth != boardDrawerMinWidth {
+		t.Fatalf("expected drawerWidth clamped to min %.1f, got %.1f", boardDrawerMinWidth, a.board.drawerWidth)
+	}
+
+	// 3. Drag far left to verify maximum width clamp (85% of winW).
+	handle, ok = tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatalf("missing resize handle after narrow")
+	}
+	startX = handle.X + handle.W/2
+	tt.Press(ui.Point{X: startX, Y: midY}, 0)
+	tt.MoveTo(ui.Point{X: 10, Y: midY})
+	tt.Release(ui.Point{X: 10, Y: midY})
+	tt.Frame()
+	wantMax := clampBoardDrawerWidth(winW, winW)
+	if a.board.drawerWidth != wantMax {
+		t.Fatalf("expected drawerWidth clamped to max %.1f, got %.1f", wantMax, a.board.drawerWidth)
+	}
+
+	// 4. Double-click resize handle resets to default width (0 -> 50%).
+	handle, ok = tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatalf("missing resize handle before double click")
+	}
+	dblPt := ui.Point{X: handle.X + handle.W/2, Y: midY}
+	tt.PressButton(dblPt, 0, 2)
+	tt.ReleaseButton(dblPt, 0)
+	tt.Frame()
+	if a.board.drawerWidth != 0 {
+		t.Fatalf("expected double-click to reset drawerWidth to 0, got %.1f", a.board.drawerWidth)
+	}
+
+	// 5. Session persistence and restore of BoardDrawerWidth.
+	sessionPath, err := configFile("session.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sessionPath, []byte(`{"board_drawer_width":760,"repos":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadSession()
+	if loaded.BoardDrawerWidth != 760 {
+		t.Fatalf("expected BoardDrawerWidth=760 from session.json, got %.1f", loaded.BoardDrawerWidth)
+	}
+	var restarted app
+	restarted.applySharedSessionState(loaded)
+	if restarted.board.drawerWidth != 760 {
+		t.Fatalf("expected restored drawerWidth=760, got %.1f", restarted.board.drawerWidth)
+	}
+}
+
+func TestBoardDrawerNoteMarkdownRenderingAndTaskToggle(t *testing.T) {
+	withTempBoardConfig(t)
+	_, created, err := boardAddTask("备注 Markdown 渲染测试", "", boardDoing, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteMD := "### 阶段总结\n\n支持 **加粗** 和 `inline_code`\n\n```go\nfmt.Println(\"hello\")\n```\n\n- [ ] 待完成子项\n- [x] 已完成子项"
+	if _, _, err := boardAddNote(created.ID, noteMD, "human", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app{
+		showBoard: true,
+		dispatch:  func(fn func()) { fn() },
+	}
+	a.ensureBoardLoaded()
+	a.selectBoardTask(created.ID)
+
+	tt := ui.NewTester(a.view, 1280, 1200)
+	defer retireTester(tt)
+	tt.Frame()
+
+	// Verify Markdown syntax is rendered in the drawer (heading, inline bold/code, fenced code block with copy control, task list).
+	for _, want := range []string{"阶段总结", "支持 加粗 和 inline_code", "Code, go", "fmt.Println(\"hello\")", "待完成子项", "已完成子项"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected rendered Markdown text %q in drawer, got %q", want, tt.Texts())
+		}
+	}
+
+	// Toggle the unchecked task checkbox in the Markdown note and verify persistence.
+	chk, ok := tt.AccessByRole(ui.RoleCheckBox, "待完成子项")
+	if !ok {
+		t.Fatalf("missing Markdown task checkbox in note: %q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: chk.Bounds.X + chk.Bounds.W/2, Y: chk.Bounds.Y + chk.Bounds.H/2})
+	tt.Frame()
+
+	bf, err := loadBoardFile()
+	if err != nil || len(bf.Tasks) != 1 || len(bf.Tasks[0].Notes) != 1 {
+		t.Fatalf("loadBoardFile: %+v err=%v", bf, err)
+	}
+	if !hasSubstr(bf.Tasks[0].Notes[0].Text, "- [x] 待完成子项") {
+		t.Fatalf("expected toggled task checkbox persisted in note, got %q", bf.Tasks[0].Notes[0].Text)
+	}
+
+	// Unit tests for toggleMarkdownTaskLine edge cases.
+	got, ok := toggleMarkdownTaskLine("1. [ ] ordered\r\n> - [x] quoted", 1, true)
+	if !ok || got != "1. [x] ordered\r\n> - [x] quoted" {
+		t.Fatalf("unexpected ordered CRLF toggle: ok=%v got=%q", ok, got)
+	}
+	got, ok = toggleMarkdownTaskLine(got, 2, false)
+	if !ok || got != "1. [x] ordered\r\n> - [ ] quoted" {
+		t.Fatalf("unexpected quoted toggle: ok=%v got=%q", ok, got)
 	}
 }

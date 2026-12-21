@@ -100,3 +100,26 @@ func TestParseLineRangeAndDeriveClonePath(t *testing.T) {
 		t.Fatalf("deriveClonePath on empty dir = %q", got)
 	}
 }
+
+// The dialog is built once: the run button has to follow the confirmation
+// checkbox through a signal, or it stays disabled however the box is set.
+func TestDestructiveOperationRunFollowsConfirmation(t *testing.T) {
+	a := &app{showOperation: true, op: repoOperation{repo: "/tmp/example", action: "硬重置", target: "d4e7edd", ready: true}}
+	tt := ui.NewTester(a.operationModal, 660, 400)
+	tt.Frame()
+	tt.Frame()
+	if info, ok := tt.AccessByRole(ui.RoleButton, "执行"); !ok || !info.Disabled {
+		t.Fatalf("run before confirming: %+v ok=%v", info, ok)
+	}
+	if err := tt.Click("确认对上述仓库和目标执行操作"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !a.op.confirmed {
+		t.Fatal("the checkbox did not write the confirmation back")
+	}
+	if info, ok := tt.AccessByRole(ui.RoleButton, "执行"); !ok || info.Disabled {
+		t.Fatalf("run after confirming: %+v ok=%v", info, ok)
+	}
+}

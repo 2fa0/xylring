@@ -8,6 +8,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 func (a *app) boardDetailDrawer() {
@@ -35,28 +36,81 @@ func (a *app) boardDetailDrawer() {
 		bandCol = s.Palette.Warning
 	}
 	h, _, _, _, _, _, _ := a.chromeMetrics()
-	// TODO(mygo 1.0): .Top(h + 12) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(s.Palette.Border.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	drawerWidthSig := a.boardDrawerWidthSignal()
 	drawer := ui.Column().Key("board-detail-drawer").
-		Style(s.Position(s.Absolute), s.Top(h+12), s.Bottom(12), s.Right(12), s.Width(s.Percent(50)), s.ZIndex(20), s.Radius(16), s.Background(s.Palette.
-			Background), s.BorderWidth(1), s.BorderColor(s.Palette.
-			Border.Alpha(0.8)), s.Overflow(s.Clip)).
+		Style(s.Position(s.Absolute), s.Top(h+12), s.Bottom(12), s.Right(12),
+			s.Width(func() s.Length {
+				return s.Px(clampBoardDrawerWidth(drawerWidthSig.Get(), c.Size().Get().Width))
+			}),
+			s.ZIndex(20), s.Radius(16), s.Background(s.Palette.Background),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.8)), s.Overflow(s.Clip)).
 		Style(boardDrawerMotion())
 	if t.Dark {
-		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
 		drawer.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: s.RGBA(255, 255, 255, 0.10), Inset: true})).
 			Style(s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: s.RGBA(0, 0, 0, 0.32)})).
 			Style(s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 42, Spread: -6, Color: s.RGBA(0, 0, 0, 0.50)}))
 	} else {
-		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
 		drawer.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: s.RGBA(255, 255, 255, 0.90), Inset: true})).
 			Style(s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: s.RGBA(15, 23, 42, 0.08)})).
 			Style(s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 42, Spread: -6, Color: s.RGBA(15, 23, 42, 0.16)}))
 	}
 	drawer.Children(func() {
+		// Left-edge resize handle (drag to resize, double-click to reset to default width)
+		var resizeFrom, resizeStartW float32
+		resizing := ui.NewSignal(false)
+		resizeHover := ui.NewSignal(false)
+		ui.Box().Key("board-drawer-resize-handle").
+			Label(tr("调整详情面板宽度")).
+			Tooltip(tr("拖拽调整宽度（双击恢复默认）")).
+			Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(8),
+				s.ZIndex(30), s.Cursor(s.CursorResizeEW),
+				s.Align(s.Center), s.Justify(s.Center),
+			).
+			OnHover(resizeHover.Set).
+			OnPointer(func(ev ui.PointerEvent) {
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button != 0 {
+						return
+					}
+					if ev.Clicks >= 2 {
+						resizing.Set(false)
+						a.setBoardDrawerWidth(0)
+						a.queueSession()
+						return
+					}
+					resizeFrom = ev.Window.X
+					resizeStartW = clampBoardDrawerWidth(drawerWidthSig.Peek(), c.Size().Peek().Width)
+					resizing.Set(true)
+				case ui.PointerMove:
+					if !resizing.Peek() {
+						return
+					}
+					next := clampBoardDrawerWidth(resizeStartW+resizeFrom-ev.Window.X, c.Size().Peek().Width)
+					a.setBoardDrawerWidth(next)
+				case ui.PointerRelease, ui.PointerCancel:
+					if !resizing.Peek() {
+						return
+					}
+					resizing.Set(false)
+					a.queueSession()
+				}
+			}).
+			Children(func() {
+				ui.Box().Style(
+					s.Width(3), s.Height(36), s.Radius(1.5),
+					s.Background(func() s.Color {
+						if resizing.Get() {
+							return s.Palette.Accent
+						}
+						if resizeHover.Get() {
+							return s.Palette.TextMuted.Alpha(0.55)
+						}
+						return s.Transparent
+					}),
+				).IgnoreInput(true)
+			})
 		// Top ambient drawer header
 		// TODO(mygo 1.0): .LinearGradient(ui.LinearGradient{From: bandCol.Alpha(0.09), To: s.Transparent, Angle: 180, Oklab: true}) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, ui.GradientFill(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): .BorderColor(s.Palette.Border.Alpha(0.65)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -508,20 +562,17 @@ func (a *app) boardNoteCard(task boardTask, idx int, n boardNote) {
 	slot.Children(func() {
 		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
 		card := ui.Column().Key("board-note-"+n.ID).Style(s.Width(s.Fill), s.Padding(9, 11), s.Gap(5), s.Radius(8)).Style(boardNoteMotion(n.ID))
+		var dragging *ui.Signal[bool]
 
 		switch {
 		case editing:
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			card.Style(s.Background(s.Palette.Background)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Accent)).Style(s.Shadow(s.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})).
 				OnShortcut(commandModifier(), ui.KeyEnter, saveEdit).
 				OnShortcut(0, ui.KeyEscape, cancelEdit)
 		default:
 			if len(task.Notes) > 1 {
-				dragging := ui.NewSignal(false)
-				card.Drag(boardNoteDrag{taskID: task.ID, noteID: n.ID, index: idx}).OnDragging(dragging.Set).
-					Style(s.Cursor(s.CursorGrab), s.When(dragging.Get, s.Opacity(0.4), s.Cursor(s.CursorGrabbing)))
+				dragging = ui.NewSignal(false)
+				card.Style(s.When(dragging.Get, s.Opacity(0.4)))
 			}
 			card.Style(s.Background(s.Palette.Surface.Alpha(0.6)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.45)),
 				s.When(func() bool { return dropOver.Get() == nil },
@@ -530,7 +581,12 @@ func (a *app) boardNoteCard(task boardTask, idx int, n boardNote) {
 		}
 
 		card.Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+			headerRow := ui.Row().Key("board-note-header-"+n.ID).Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center))
+			if dragging != nil {
+				headerRow.Drag(boardNoteDrag{taskID: task.ID, noteID: n.ID, index: idx}).OnDragging(dragging.Set).
+					Style(s.Cursor(s.CursorGrab), s.When(dragging.Get, s.Cursor(s.CursorGrabbing)))
+			}
+			headerRow.Children(func() {
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if !editing && len(task.Notes) > 1 {
 					// TODO(mygo 1.0): .TextColor(s.Palette.TextMuted.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -589,11 +645,96 @@ func (a *app) boardNoteCard(task boardTask, idx int, n boardNote) {
 					})
 				})
 			} else {
-				ui.Text(n.Text).Style(s.FontSize(15), s.LineHeight(1.4), s.TextColor(s.Palette.Text))
+				markdown.View(n.Text, a.boardNoteMarkdownOptions(task.ID, n)).
+					Key("board-note-md-" + n.ID).
+					Style(s.Width(s.Fill))
 			}
 		})
 	})
+}
 
+func (a *app) boardNoteMarkdownOptions(taskID string, n boardNote) *markdown.Options {
+	return &markdown.Options{
+		PreserveLineBreaks: true,
+		WrapCode:           true,
+		Theme: &markdown.Theme{
+			FontSize:         14.5,
+			LineHeight:       1.45,
+			CodeFont:         currentMonoFont(),
+			CodeLineHeight:   1.4,
+			BlockSpacing:     8,
+			ItemSpacing:      4,
+			CodeBlockPadding: 10,
+		},
+		OnTask: func(line int, checked bool) {
+			next, ok := toggleMarkdownTaskLine(n.Text, line, checked)
+			if !ok || next == n.Text {
+				return
+			}
+			a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+				bf, _, err := boardUpdateNote(taskID, n.ID, next, path)
+				return bf, err
+			}, func(err error) {
+				if err != nil {
+					a.setBanner(err.Error(), "")
+				}
+			})
+		},
+	}
+}
+
+func toggleMarkdownTaskLine(src string, line int, checked bool) (string, bool) {
+	if line < 1 {
+		return src, false
+	}
+	lines := strings.Split(src, "\n")
+	if line > len(lines) {
+		return src, false
+	}
+	raw := lines[line-1]
+	cr := ""
+	if strings.HasSuffix(raw, "\r") {
+		cr = "\r"
+		raw = strings.TrimSuffix(raw, "\r")
+	}
+	i := 0
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '>') {
+		i++
+	}
+	if i >= len(raw) {
+		return src, false
+	}
+	switch raw[i] {
+	case '-', '*', '+':
+		i++
+	default:
+		start := i
+		for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
+			i++
+		}
+		if i == start || i >= len(raw) || (raw[i] != '.' && raw[i] != ')') {
+			return src, false
+		}
+		i++
+	}
+	if i >= len(raw) || (raw[i] != ' ' && raw[i] != '\t') {
+		return src, false
+	}
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t') {
+		i++
+	}
+	if i+2 >= len(raw) || raw[i] != '[' || raw[i+2] != ']' {
+		return src, false
+	}
+	if raw[i+1] != ' ' && raw[i+1] != 'x' && raw[i+1] != 'X' {
+		return src, false
+	}
+	mark := byte(' ')
+	if checked {
+		mark = 'x'
+	}
+	lines[line-1] = raw[:i+1] + string(mark) + raw[i+2:] + cr
+	return strings.Join(lines, "\n"), true
 }
 
 func (a *app) boardCommitChipRow(task boardTask, link boardCommitLink) {

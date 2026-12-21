@@ -81,6 +81,66 @@ func testGraphLinesMeetAcrossRows(t *testing.T, dark bool) {
 	}
 }
 
+func TestWorktreeRowJoinsHeadLane(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dark=%t", dark), func(t *testing.T) {
+			tab := newTab(1, "/tmp/graph-worktree")
+			tab.loaded, tab.branch = true, "main"
+			tab.commits = []commit{
+				{hash: hashN(1), parents: [][20]byte{hashN(2), hashN(3)}, subject: "merge", author: "A", when: 1700000000},
+				{hash: hashN(2), parents: [][20]byte{hashN(4)}, subject: "left", author: "A", when: 1700000000},
+				{hash: hashN(3), parents: [][20]byte{hashN(4)}, subject: "right", author: "A", when: 1700000000},
+				{hash: hashN(4), subject: "base", author: "A", when: 1700000000},
+			}
+			for i := range tab.commits {
+				tab.graph.add(&tab.commits[i])
+			}
+			tab.head = tab.commits[0].hash
+			a := &app{tabs: []*repoTab{tab}}
+			tt := ui.NewTester(a.view, 900, 500)
+			tt.SetDark(dark)
+			tt.Frame()
+			// 首屏里工作区行比提交晚一帧到达，只有它自己是新挂载的，
+			// 已经画过的提交行不会被重建，行号却整体下移了一行。
+			tab.worktreeCount = 1
+			tab.worktreeFiles = []fileChange{{path: "a.go", indexStatus: 'M', workStatus: 'M'}}
+			tab.publishCommitRows()
+			// 行插到最上面之后，框架有时只搬动已有行的图层、不重绘它们：
+			// 改一次宽度强制整屏重绘，相当于真实窗口随后的某次重绘。
+			tt.Resize(901, 500)
+			img := tt.Image()
+			wt, ok := tt.Find(tr("未提交改动"))
+			if !ok {
+				t.Fatal("工作区行没有显示")
+			}
+			head, ok := tt.Find("merge")
+			if !ok {
+				t.Fatal("head 行没有显示")
+			}
+			header, ok := tt.Find(tr("图谱"))
+			if !ok {
+				t.Fatal("图谱列没有显示")
+			}
+			col, _, connected := tab.worktreeLane()
+			if !connected {
+				t.Fatal("工作区行没有连上 HEAD")
+			}
+			x := header.X + lanePad + laneGap/2 + float32(col)*laneGap
+			// 只查两行之间的接缝，节点光晕本来就压在线上。
+			for y := int(wt.Y+wt.H) - 4; y <= int(head.Y)+8; y++ {
+				ink := false
+				for px := int(x) - 2; px <= int(x)+2; px++ {
+					r, g, b, _ := img.At(px, y).RGBA()
+					ink = ink || max(r, g, b)-min(r, g, b) > 0x1800
+				}
+				if !ink {
+					t.Fatalf("工作区行与 HEAD 行在 y=%d 断开", y)
+				}
+			}
+		})
+	}
+}
+
 func TestGraphLaneBendsAreSmooth(t *testing.T) {
 	for _, span := range []int{1, 3} {
 		for _, reverse := range []bool{false, true} {

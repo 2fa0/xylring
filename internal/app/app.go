@@ -694,7 +694,7 @@ func (a *app) shortcutRepo() *repoTab {
 
 func (a *app) handleFindShortcut(key ui.Key) {
 	if a.showBoard {
-		if a.menu == nil && !a.boardModalOpen() {
+		if !a.boardModalOpen() {
 			a.board.searchInput.Focus()
 		}
 		return
@@ -737,11 +737,21 @@ func (a *app) handleFindShortcut(key ui.Key) {
 
 func (a *app) handleEscapeShortcut() {
 	if a.showBoard {
-		if a.menu == nil && !a.boardModalOpen() {
-			if a.board.search != "" {
+		if !a.boardModalOpen() {
+			if a.board.searchInput.Focused() && a.board.search != "" {
 				a.board.search = ""
+				a.updateWindowPage()
 			} else if a.board.selectedID != "" {
-				a.closeBoardDrawer()
+				if a.board.editingNoteID != "" {
+					a.board.editingNoteID = ""
+					a.board.editingNoteText = ""
+					a.updateWindowPage()
+				} else {
+					a.closeBoardDrawer()
+				}
+			} else if a.board.search != "" {
+				a.board.search = ""
+				a.updateWindowPage()
 			}
 		}
 		return

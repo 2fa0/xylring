@@ -649,8 +649,14 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 			if hasRefsCol && item.nodeCol > 0 && commitHasRefs(tab, item) {
 				paintGuideLeft(p, full, laneCenter(full, item.nodeCol), commitRadius(item)+3, nil, item.nodeColor)
 			}
-			paintCommit(p, full, item, tab.worktreeConnectsFromTop(i), nil, bg, tab.provenance.Get(item.prov).Attribution == "inferred")
-			if tab.worktreeThrough(i) {
+			// 单元格按哈希复用，工作区行插到最上面之后，建单元格时的行号就旧了；
+			// 画线按哈希重新取行号，否则 HEAD 行会以为自己是第一行而不向上接线。
+			row := i
+			if r := tab.rowIndex(item.hash); r >= 0 {
+				row = r
+			}
+			paintCommit(p, full, item, tab.worktreeConnectsFromTop(row), nil, bg, tab.provenance.Get(item.prov).Attribution == "inferred")
+			if tab.worktreeThrough(row) {
 				if h := tab.worktreeHead(); h != nil {
 					x := laneCenter(full, h.nodeCol)
 					p.Line(x, full.Y-1, x, full.Y+full.H+1, graphStroke, graphColor(h.nodeColor, nil))

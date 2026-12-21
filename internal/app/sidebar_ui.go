@@ -442,6 +442,9 @@ func (a *app) sidebarRepoSection() {
 				if record.startsColorGroup {
 					ui.Box().Style(style.Width(style.Fill), style.Height(10), style.Background(repoSidebarBackground(c.Theme()))).
 						AccessHidden(true).OnClick(func() {})
+				} else if record.afterWorktree && level > 0 {
+					ui.Box().Style(style.Width(style.Fill), style.Height(4), style.Background(repoSidebarBackground(c.Theme()))).
+						AccessHidden(true).OnClick(func() {})
 				}
 				// TODO(mygo 1.0): .Padding(padL) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
@@ -465,6 +468,12 @@ func (a *app) sidebarRepoSection() {
 								dot.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: tag.color.Alpha(0.24)}))
 							}
 						}
+					} else if !isDockerRepoPath(p) {
+						iconCol := style.Palette.TextMuted
+						if isActive {
+							iconCol = style.Palette.Text.Alpha(0.85)
+						}
+						ui.Icon(iconFolderGit).Style(style.Width(13), style.Height(13), style.TextColor(iconCol), style.NoShrink(true))
 					}
 					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if isDockerRepoPath(p) {
@@ -834,6 +843,7 @@ type sidebarRow struct {
 	worktree         *repoWorktree
 	repo             int // visibleItems 里的下标，工作树行指向它所属的仓库
 	startsColorGroup bool
+	afterWorktree    bool
 }
 
 // sidebarRows 摊平仓库列表：每个仓库后面跟它的工作树子行。
@@ -851,14 +861,17 @@ func (a *app) sidebarRows(items []string) []sidebarRow {
 
 func buildSidebarRows(items []string, topLevel map[string]bool, worktrees map[string][]repoWorktree) []sidebarRow {
 	rows := make([]sidebarRow, 0, len(items))
+	prevWorktree := false
 	for i, p := range items {
 		if !topLevel[p] {
 			continue
 		}
-		rows = append(rows, sidebarRow{repo: i, path: p, parentRepo: p})
+		rows = append(rows, sidebarRow{repo: i, path: p, parentRepo: p, afterWorktree: prevWorktree})
+		prevWorktree = false
 		for _, wt := range worktrees[p] {
 			wt := wt
 			rows = append(rows, sidebarRow{repo: i, path: wt.path, parentRepo: p, worktree: &wt})
+			prevWorktree = true
 		}
 	}
 	return rows
@@ -923,10 +936,11 @@ func repoIndexAt(rows []sidebarRow, at, count int) int {
 	return count
 }
 
-// sidebarWorktreeRow 画一个工作树子行：比它所属的仓库低一层，主文案是分支，
-// 后面是锁定 / 可清理两个图标，点开这个目录。
+// sidebarWorktreeRow 画一个工作树子行：比它所属的仓库低一层，左侧带归属竖线与分支图标，
+// 后面是改动标记与锁定 / 可清理图标，点开这个目录。
 func (a *app) sidebarWorktreeRow(p string, wt repoWorktree, padL float32, isActive bool, menuOpts repoContextMenuOptions) {
 	c := ui.Current()
+	th := c.Theme()
 	var dirty bool
 	if wt.prunable == "" {
 		_, dirty, _, _ = a.repoStatus(p)
@@ -940,12 +954,38 @@ func (a *app) sidebarWorktreeRow(p string, wt repoWorktree, padL float32, isActi
 	} else if isTempWorktreePath(p) {
 		tip = p + "\n" + tr("临时目录")
 	}
+	railCol := style.RGBA(15, 23, 42, 0.16)
+	if th.Dark {
+		railCol = style.RGBA(255, 255, 255, 0.16)
+	}
+	if tag, ok := a.repoColor(menuOpts.parentRepo); ok {
+		if isActive {
+			railCol = tag.color.Alpha(0.65)
+		} else {
+			railCol = tag.color.Alpha(0.38)
+		}
+	} else if isActive {
+		railCol = rowAccent(th).Alpha(0.55)
+	}
+	railX := max(float32(6), padL-12)
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-	row := ui.Row().Style(style.Width(style.Fill), style.MinHeight(28), style.Padding(5, 9, 5, padL), style.Gap(6), style.Radius(8), style.Align(style.Center)).Style(colorMotion())
+	row := ui.Row().Style(style.Width(style.Fill), style.MinHeight(28), style.Padding(5, 9, 5, padL), style.Gap(5), style.Radius(8), style.Align(style.Center)).Style(colorMotion())
 	styleSidebarCardRow(row, isActive)
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		p.Fill(ui.Rect{X: r.X + railX, Y: r.Y + 4, W: 1.5, H: max(0, r.H-8)}, railCol, 0.75)
+	})
 	a.repoContextMenu(row, menuOpts)
 	row.Children(func() {
-		th := c.Theme()
+		iconCol := style.Palette.TextMuted.Alpha(0.8)
+		if wt.prunable != "" {
+			iconCol = style.Palette.TextMuted.Alpha(0.6)
+		} else if isActive {
+			iconCol = style.Palette.Text.Alpha(0.85)
+		}
+		ui.Icon(iconGitBranch).Style(style.Width(12), style.Height(12), style.TextColor(iconCol), style.NoShrink(true))
 		label := ui.Text(worktreeRowLabel(wt)).Style(style.FontSize(12), style.SingleLine(true), style.MinWidth(0), style.Grow(1)).Tooltip(tip)
 		if wt.prunable != "" {
 			// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
@@ -953,6 +993,8 @@ func (a *app) sidebarWorktreeRow(p string, wt repoWorktree, padL float32, isActi
 		} else if isActive {
 			// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
 			label.Style(style.FontWeight(600))
+		} else {
+			label.Style(style.TextColor(style.Palette.Text.Alpha(0.75)))
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if status := sidebarBranchStatus(dirty, 0, 0); status != "" {
@@ -1071,8 +1113,7 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 
 		menuItem := func(label string, action func()) {
 			item := m.Item().Label(label).Style(style.Width(style.Fill), style.Padding(5, 10), style.Radius(6),
-				style.Align(style.Center), style.Cursor(style.CursorPointer), colorMotion(),
-				style.Hover(style.Background(highlightBg), style.TextColor(style.Hex("#FFFFFF"))),
+				style.Align(style.Center), style.Cursor(style.CursorPointer),
 				style.Focused(style.Background(highlightBg), style.TextColor(style.Hex("#FFFFFF"))),
 			).OnClick(action)
 			item.Children(func() { ui.Text(label).Style(style.FontSize(13), style.SingleLine(true)) })

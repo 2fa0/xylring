@@ -80,3 +80,64 @@ func TestWorktreeRowDirtyMarkSurvivesLongBranchName(t *testing.T) {
 		t.Fatalf("dirty mark spills out of sidebar: right=%v split=%v", right, a.repoSplit)
 	}
 }
+
+// 同一仓库同时存在 worktree 和子项目时，buildSidebarRows 标记紧跟在 worktree
+// 之后的子项目，并且侧边栏渲染后两者与改动标记都保持在侧栏宽度内。
+func TestSidebarDistinguishesWorktreeAndSubproject(t *testing.T) {
+	root := "/tmp/projects/demo-app"
+	wtPath := "/tmp/projects/demo-app-wt"
+	subPath := "/tmp/projects/demo-app/sub-service"
+	items := []string{root, subPath}
+	topLevel := map[string]bool{root: true, subPath: true}
+	worktrees := map[string][]repoWorktree{
+		root: {{path: wtPath, branch: "feat/remote-control", head: worktreeHash}},
+	}
+	rows := buildSidebarRows(items, topLevel, worktrees)
+	if len(rows) != 3 {
+		t.Fatalf("rows len = %d, want 3", len(rows))
+	}
+	if rows[0].afterWorktree {
+		t.Fatalf("root row should not have afterWorktree")
+	}
+	if rows[1].worktree == nil || rows[1].afterWorktree {
+		t.Fatalf("worktree row unexpected flags: %+v", rows[1])
+	}
+	if rows[2].worktree != nil || !rows[2].afterWorktree {
+		t.Fatalf("subproject row after worktree should set afterWorktree: %+v", rows[2])
+	}
+
+	tab := newTab(1, root)
+	tab.loaded, tab.branch = true, "main"
+	tab.worktrees = worktrees[root]
+	a := &app{
+		tabs:      []*repoTab{tab},
+		found:     items,
+		foundFrom: "/tmp/projects",
+		repoSplit: 220,
+		repoColors: map[string]string{
+			root: "purple",
+		},
+		repoSummaries: map[string]repoSummary{
+			wtPath:  {branch: "feat/remote-control", dirty: true, checked: time.Now()},
+			subPath: {branch: "main", dirty: true, checked: time.Now()},
+		},
+	}
+
+	tt := ui.NewTester(a.view, 900, 600)
+	tt.Frame()
+
+	wtLabel, ok := tt.Find("feat/remote-control")
+	if !ok {
+		t.Fatalf("missing worktree label, texts: %q", tt.Texts())
+	}
+	subLabel, ok := tt.Find("sub-service")
+	if !ok {
+		t.Fatalf("missing subproject label, texts: %q", tt.Texts())
+	}
+	if subLabel.Y <= wtLabel.Y {
+		t.Fatalf("subproject should render below worktree: wt=%+v sub=%+v", wtLabel, subLabel)
+	}
+	if wtLabel.X+wtLabel.W > a.repoSplit || subLabel.X+subLabel.W > a.repoSplit {
+		t.Fatalf("labels spill out of sidebar: wt=%+v sub=%+v split=%v", wtLabel, subLabel, a.repoSplit)
+	}
+}

@@ -227,6 +227,9 @@ func (a *app) operationModal() {
 	}
 	hub := d.hub == "Stash" || d.hub == "远程" || d.action == "Stash" || d.action == "远程"
 	needConfirm := operationRequiresConfirm(d.action)
+	// The confirmation is a signal: the dialog is built once, so a plain bool
+	// would leave the run button disabled whatever the checkbox says.
+	confirmed := draftSignal(&d.confirmed)
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	a.keyedModal("repo-operation", &a.showOperation, title, 660, d.busy, func() {
 		ui.Text(d.repo).Style(style.FontSize(11), style.SingleLine(true)).Tooltip(d.repo)
@@ -376,8 +379,7 @@ func (a *app) operationModal() {
 			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.confirmed in a *ui.Signal and pass it
 			ui.Checkbox(draftSignal(&d.confirmed), tr("确认删除、弹出或覆盖类操作")).Key("op-confirm").Disabled(d.busy)
 		} else if needConfirm {
-			// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep d.confirmed in a *ui.Signal and pass it
-			ui.Checkbox(draftSignal(&d.confirmed), tr("确认对上述仓库和目标执行操作")).Key("op-confirm").Disabled(d.busy)
+			ui.Checkbox(confirmed, tr("确认对上述仓库和目标执行操作")).Key("op-confirm").Disabled(d.busy)
 		}
 	}, func() {
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -402,7 +404,7 @@ func (a *app) operationModal() {
 			} else {
 				runBtn = ui.PrimaryButton(tr(label)).Key("op-run")
 			}
-			runBtn.Disabled(d.busy || !d.ready || (needConfirm && !d.confirmed)).OnClick(func() {
+			runBtn.Disabled(func() bool { return d.busy || !d.ready || (needConfirm && !confirmed.Get()) }).OnClick(func() {
 				a.runOperation()
 			})
 		}

@@ -139,6 +139,44 @@ type boardState struct {
 	wallPending        []boardWallPending
 	refreshAt          time.Time
 	refreshPending     bool
+	drawerWidth        float32
+	drawerWidthSig     *ui.Signal[float32]
+}
+
+const boardDrawerMinWidth float32 = 420
+
+func clampBoardDrawerWidth(desired, winW float32) float32 {
+	if winW <= 0 {
+		if desired > 0 {
+			return max(desired, boardDrawerMinWidth)
+		}
+		return 600
+	}
+	maxW := min(winW*0.85, max(winW-24, 320))
+	minW := min(boardDrawerMinWidth, maxW)
+	if desired <= 0 {
+		desired = winW * 0.5
+	}
+	return min(max(desired, minW), maxW)
+}
+
+func (a *app) boardDrawerWidthSignal() *ui.Signal[float32] {
+	if a.board.drawerWidthSig == nil {
+		a.board.drawerWidthSig = ui.NewSignal(a.board.drawerWidth)
+	} else if a.board.drawerWidthSig.Peek() != a.board.drawerWidth {
+		a.board.drawerWidthSig.Set(a.board.drawerWidth)
+	}
+	return a.board.drawerWidthSig
+}
+
+func (a *app) setBoardDrawerWidth(w float32) {
+	if w < 0 {
+		w = 0
+	}
+	a.board.drawerWidth = w
+	if a.board.drawerWidthSig != nil {
+		a.board.drawerWidthSig.Set(w)
+	}
 }
 
 func (a *app) boardModalOpen() bool {

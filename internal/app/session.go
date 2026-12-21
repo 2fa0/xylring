@@ -45,6 +45,7 @@ type savedSession struct {
 	Found            []string `json:"found,omitempty"`
 	FoundFrom        string   `json:"found_from,omitempty"`
 	BoardSort        string   `json:"board_sort,omitempty"`
+	BoardDrawerWidth float32  `json:"board_drawer_width,omitempty"`
 }
 
 // restoredRepoUsable decides whether a saved repository stays in the session.
@@ -126,6 +127,7 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 		Found:            found,
 		FoundFrom:        foundFrom,
 		BoardSort:        string(a.board.sortMode),
+		BoardDrawerWidth: a.board.drawerWidth,
 	}
 	for _, p := range a.recentProvenance {
 		s.RecentProvenance = append(s.RecentProvenance, savedProvenance{Agent: p.Agent, Model: p.Model})
@@ -176,6 +178,7 @@ func (a *app) sessionStateChanged(prefs appPreferences) bool {
 	if last == nil || last.Preferences == nil || *last.Preferences != prefs ||
 		last.ThemeMode != a.themeMode || last.Active != a.sessionActive() ||
 		last.RingSkipNotice != a.ringSkipNotice || last.BoardSort != string(a.board.sortMode) ||
+		last.BoardDrawerWidth != a.board.drawerWidth ||
 		last.FoundFrom != foundFrom || !slices.Equal(last.Found, found) ||
 		!slices.Equal(last.RepoOrder, a.repoOrder) ||
 		!maps.Equal(last.RepoAutoFetch, a.repoAutoFetch) || !maps.Equal(last.RepoColors, a.repoColors) ||
@@ -281,6 +284,9 @@ func (a *app) applySharedSessionState(s savedSession) {
 	}
 	if a.board.sortMode == "" && s.BoardSort != "" {
 		a.board.sortMode = parseBoardSortMode(s.BoardSort)
+	}
+	if a.board.drawerWidth == 0 && s.BoardDrawerWidth > 0 {
+		a.setBoardDrawerWidth(s.BoardDrawerWidth)
 	}
 }
 

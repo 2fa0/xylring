@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -95,6 +96,32 @@ func TestSidebarRepoContextMenu(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("missing menu item %q in %v", want, tt.Texts())
 		}
+	}
+
+	// 跨行移动时，新行应立即接管高亮，上一行也应在同一帧恢复。
+	tt.Advance(time.Second)
+	terminal, _ := tt.Find("在终端中打开")
+	copyPath, _ := tt.Find("复制路径")
+	tt.MoveTo(terminal.Center())
+	tt.Advance(time.Second)
+	// 取文字左侧内边距，避开字形。
+	x := int(terminal.X) + 5
+	terminalY := int(terminal.Center().Y)
+	copyY := int(copyPath.Center().Y)
+	before := tt.Image()
+	highlight := before.RGBAAt(x, terminalY)
+	normal := before.RGBAAt(x, copyY)
+	if highlight == normal {
+		t.Fatal("悬停菜单项没有高亮")
+	}
+	tt.MoveTo(copyPath.Center())
+	after := tt.Image()
+	if after.RGBAAt(x, terminalY) != normal || after.RGBAAt(x, copyY) != highlight {
+		t.Fatalf("菜单高亮未在同一帧切换：%v / %v，预期 %v / %v", after.RGBAAt(x, terminalY), after.RGBAAt(x, copyY), normal, highlight)
+	}
+	tt.Key(0, ui.KeyEnd)
+	if !tt.Focused("关闭仓库") || tt.Image().RGBAAt(x, copyY) != normal {
+		t.Fatal("键盘切换焦点后鼠标所在项仍然高亮")
 	}
 
 	// 2. Test 复制路径
