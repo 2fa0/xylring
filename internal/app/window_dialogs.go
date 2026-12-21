@@ -14,6 +14,7 @@ type dialogView struct {
 }
 
 type windowDialogs struct {
+	annual                                           dialogView
 	write, fetch, push, discard, worktree, operation dialogView
 	ring, folder, docker, recovery, quit             dialogView
 	settings                                         settingsView
@@ -37,6 +38,7 @@ type boardDialogView struct {
 func (a *app) dialogsSnapshot() windowDialogs {
 	b := &a.board
 	d := windowDialogs{
+		annual:    dialogView{open: a.annual.open, generation: a.annual.gen},
 		write:     dialogView{open: a.showWrite, busy: a.write.busy, preparing: a.write.preparing, generation: a.write.gen, count: len(a.write.remotes), choice: a.write.annotated, detail: a.write.kind, error: a.write.err},
 		fetch:     dialogView{open: a.showFetch, busy: a.fetch.busy, preparing: a.fetch.preparing, generation: a.fetch.gen, count: len(a.fetch.remotes), error: a.fetch.err},
 		push:      dialogView{open: a.showPush, detail: a.push.path},
@@ -72,6 +74,7 @@ func (a *app) mountDialogs() {
 		state func(windowDialogs) dialogView
 		draw  func()
 	}{
+		{func(d windowDialogs) dialogView { return d.annual }, a.annualModal},
 		{func(d windowDialogs) dialogView { return d.write }, a.commitWriteModal},
 		{func(d windowDialogs) dialogView { return d.fetch }, a.fetchModal},
 		{func(d windowDialogs) dialogView { return d.push }, a.pushModal},

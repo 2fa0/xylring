@@ -47,7 +47,7 @@ func (d *commitDetails) text() string {
 	if parents == "" {
 		parents = tr("无（初始提交）")
 	}
-	ring := ""
+	ring := tr("年轮印记：") + tr("来源未知") + "\n"
 	if p := d.prov; p.Agent != "" {
 		ring = tr("年轮印记：") + p.Description() + "\n"
 	}

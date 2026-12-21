@@ -363,6 +363,7 @@ func (a *app) repoList() {
 	// TODO(mygo 1.0): .Background(repoSidebarBackground(t)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.MinHeight(0), style.Background(repoSidebarBackground(t)), style.Padding(6, 8, 8, 8)).Children(func() {
 		a.sidebarBoardRow()
+		a.annualButton()
 		// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border.Alpha(0.55)), style.Margin(2, 2, 8, 2), style.NoShrink(true))
 		a.sidebarRepoSection()

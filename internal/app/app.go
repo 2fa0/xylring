@@ -172,6 +172,7 @@ type app struct {
 	wtProbedAt         map[string]time.Time
 	showPush           bool
 	push               pushDialog
+	annual             annualView
 	showBoard          bool
 	board              boardState
 	quitGuard          closeGuardState
@@ -667,7 +668,7 @@ func (a *app) handleShortcuts() {
 		ui.Shortcut(0, key, func() {
 			tab := a.shortcutRepo()
 			if tab == nil || tab.contentTab != 0 || a.showCompare || a.showWrite ||
-				a.showFetch || a.showOperation || a.showDiscard || a.showWorktreeRemove ||
+				a.annual.open || a.showFetch || a.showOperation || a.showDiscard || a.showWorktreeRemove ||
 				a.showPush || tab.ring.open || c.FocusTakesText() || !a.hasInspectDiff(tab) {
 				return
 			}
@@ -1324,6 +1325,7 @@ func Run(assets Assets) {
 			a.commitBoardDrafts()
 			a.flushSessionOnClose()
 			a.closed = true
+			a.annual.close()
 			a.stopModelSync()
 			if a.scanCancel != nil {
 				a.scanCancel()

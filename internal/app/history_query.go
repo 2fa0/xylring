@@ -71,10 +71,10 @@ func (q historyQuery) searchArgs() []string {
 	}
 	switch q.kind {
 	case "Agent":
-		return []string{"--extended-regexp", "--regexp-ignore-case", "--grep=^(AI-Agent|Co-authored-by|Assisted-by):.*" + regexp.QuoteMeta(q.term)}
+		return []string{"--extended-regexp", "--regexp-ignore-case", "--grep=^(AI-Agent|AI-Generated-By|Co-authored-by|Assisted-by):.*" + regexp.QuoteMeta(q.term)}
 	case "模型":
 		// A display alias may not occur in the raw message; retain all candidate keys.
-		return []string{"--extended-regexp", "--regexp-ignore-case", "--grep=^(AI-Agent|AI-Model|Co-authored-by|Assisted-by):"}
+		return []string{"--extended-regexp", "--regexp-ignore-case", "--grep=^(AI-Agent|AI-Model|AI-Generated-By|Co-authored-by|Assisted-by):"}
 	case "作者":
 		return []string{"--regexp-ignore-case", "--fixed-strings", "--author=" + q.term}
 	case "文件路径":

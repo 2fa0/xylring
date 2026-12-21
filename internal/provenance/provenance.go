@@ -114,8 +114,45 @@ func (t *Table) Bytes() int64 {
 	return n
 }
 
+type Source uint8
+
+const (
+	Unknown Source = iota
+	Human
+	Recorded
+	Detected
+)
+
+func (p Provenance) Source() Source {
+	switch {
+	case p.Agent == "":
+		return Unknown
+	case strings.EqualFold(p.Agent, "human"):
+		return Human
+	case p.Attribution == "native" || p.Attribution == "inferred":
+		return Detected
+	default:
+		return Recorded
+	}
+}
+
+// NormalizeAgent only folds known aliases for display and grouping.
+func NormalizeAgent(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "codex", "openai codex", "codex cli":
+		return "Codex"
+	case "claude code", "claude-code":
+		return "Claude Code"
+	case "gemini cli", "gemini-cli":
+		return "Gemini CLI"
+	case "github copilot", "copilot":
+		return "GitHub Copilot"
+	}
+	return strings.TrimSpace(raw)
+}
+
 // Parse extracts Provenance from git commit trailers.
-// Only signatures backed by checked-in real commit samples are recognized.
+// Only explicit fields and exact product markers are recognized.
 // In particular a human coauthor's display name is never an identity signal.
 func Parse(trailers string) Provenance {
 	var p, native Provenance
@@ -132,11 +169,20 @@ func Parse(trailers string) Provenance {
 			p.Model = value
 		case "ai-attribution":
 			p.Attribution = value
+		case "ai-generated-by":
+			agent := NormalizeAgent(value)
+			switch agent {
+			case "Codex", "Claude Code", "Gemini CLI", "GitHub Copilot":
+				native = Provenance{Agent: agent, Attribution: "inferred"}
+			}
 		case "assisted-by":
 			if value == "Cindy (https://cindy.app)" {
 				native = Provenance{Agent: "Cindy", Attribution: "native"}
 			}
 		}
+	}
+	if strings.EqualFold(p.Agent, "human") && (p.Model != "" || p.Attribution != "" || native.Agent != "") {
+		return Provenance{}
 	}
 	if p.Agent != "" {
 		return p

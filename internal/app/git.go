@@ -28,7 +28,7 @@ const (
 	pageMore         = 100
 	maxDiffBytes     = 4 << 20
 	commitFormat     = "%x1e%H%x1f%P%x1f%an%x1f%at%x1f%s"
-	provenanceFormat = "%(trailers:key=AI-Agent,key=AI-Model,key=AI-Attribution,key=Co-authored-by,key=Assisted-by,unfold,separator=%x1d)"
+	provenanceFormat = "%(trailers:key=AI-Agent,key=AI-Model,key=AI-Attribution,key=Co-authored-by,key=Assisted-by,key=AI-Generated-By,unfold,separator=%x1d)"
 )
 
 var zeroHash [20]byte
