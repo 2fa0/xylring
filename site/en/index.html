@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Xylring — Lightweight native Git cockpit for AI-assisted coding</title>
+  <meta name="description" content="Built natively with Go and MyGo, with no bundled browser engine. Track AI commit volume, agent and model provenance, cross-repo boards, and lingering worktrees in one window." />
+  <meta name="theme-color" content="#faf7f2" />
+  <meta property="og:title" content="Xylring — Lightweight native Git cockpit for AI-assisted coding" />
+  <meta property="og:description" content="See commit volume, AI agent/model attribution, cross-repo boards, and lingering worktrees without opening a heavy IDE." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="../assets/graph-en.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Xylring" />
+  <meta name="twitter:description" content="Lightweight native Git cockpit for AI-assisted coding (macOS &amp; Windows, Apache 2.0)." />
+  <meta name="twitter:image" content="../assets/graph-en.jpg" />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="apple-touch-icon" href="../assets/logo.png" />
+  <link rel="stylesheet" href="../styles.css" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("xylring-theme");
+        if (t === "light" || t === "dark") {
+          document.documentElement.setAttribute("data-theme", t);
+        }
+      } catch (e) {}
+      document.documentElement.classList.add("hero-enter");
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav" role="banner">
+    <div class="wrap nav__inner">
+      <a class="brand" href="#top" aria-label="Xylring home">
+        <img class="brand__logo" src="../assets/logo.png" alt="Xylring ring icon" width="30" height="30" />
+        <span>Xylring</span>
+      </a>
+
+      <nav class="nav__links" aria-label="Primary navigation">
+        <a class="nav__link" href="#features">Features</a>
+        <a class="nav__link" href="#workflow">Board &amp; CLI</a>
+        <a class="nav__link" href="#provenance">Provenance</a>
+        <a class="nav__link" href="#roadmap">Roadmap</a>
+      </nav>
+
+      <div class="nav__actions">
+        <a class="nav__lang" href="../" hreflang="zh-CN" lang="zh-CN" aria-label="切换到简体中文">中文</a>
+        <button class="nav__icon theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
+          <svg class="icon-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+          </svg>
+          <svg class="icon-sun" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+        </button>
+        <a class="nav__icon" href="https://github.com/2fa0/xylring" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+          </svg>
+        </a>
+        <a class="btn btn--secondary btn--sm" href="#download">Download Xylring</a>
+        <button class="nav__toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="Open menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="nav__drawer" id="mobile-drawer" data-nav-drawer>
+    <a class="drawer-link" href="#features">Features</a>
+    <a class="drawer-link" href="#workflow">Board &amp; CLI</a>
+    <a class="drawer-link" href="#provenance">Provenance</a>
+    <a class="drawer-link" href="#roadmap">Roadmap</a>
+    <a class="drawer-link" href="../" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+    <div class="btn-row">
+      <a class="btn btn--primary btn--lg" href="#download">Download Xylring</a>
+      <a class="btn btn--secondary btn--lg" href="https://github.com/2fa0/xylring" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+    </div>
+  </div>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero ground-main" id="top">
+      <div class="wrap">
+        <div class="hero__head">
+          <div class="hero__title-col">
+            <h1 class="h1" data-enter-item="1">Lightweight native Git cockpit for AI coding</h1>
+          </div>
+          <div class="hero__meta-col">
+            <p class="lead" data-enter-item="2">Built with Go and MyGo—no bundled browser engine. Track commit volume, AI agent and model attribution, cross-repo boards, and lingering worktrees without keeping an IDE open.</p>
+            <div class="btn-row" data-enter-item="3">
+              <a class="btn btn--primary" href="#download">
+                Download Xylring
+                <svg class="arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 8h10M9 4l4 4-4 4" />
+                </svg>
+              </a>
+              <a class="btn btn--secondary" href="https://github.com/2fa0/xylring" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero__stage">
+          <img src="../assets/graph-en.jpg" data-light-src="../assets/graph-en.jpg" data-dark-src="../assets/graph-dark.jpg" alt="Xylring latest desktop interface showing Bezier commit graph, provenance column, and right-side inspector on the example orbit repository" width="1520" height="860" fetchpriority="high" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Features & Interactive View Switcher -->
+    <section class="section ground-surface" id="features">
+      <div class="wrap">
+        <div class="section__head">
+          <div class="section__head-left">
+            <h2 class="h2">Native views built for parallel agents</h2>
+            <p class="lead">Check history, diff hunks, and repository status without running a heavy editor in the background.</p>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Interface views" data-tabs>
+            <button class="tab" type="button" role="tab" id="tab-diff" aria-controls="panel-diff" aria-selected="true">Diff review</button>
+            <button class="tab" type="button" role="tab" id="tab-ring" aria-controls="panel-ring" aria-selected="false" tabindex="-1">My coding rings</button>
+            <button class="tab" type="button" role="tab" id="tab-board" aria-controls="panel-board" aria-selected="false" tabindex="-1">Cross-repo board</button>
+            <button class="tab" type="button" role="tab" id="tab-dark" aria-controls="panel-dark" aria-selected="false" tabindex="-1">Dark mode</button>
+          </div>
+        </div>
+
+        <div class="showcase-panel" role="tabpanel" id="panel-diff" aria-labelledby="tab-diff">
+          <img class="showcase-panel__img" src="../assets/diff-en.jpg" alt="Xylring side-by-side diff review on example file src/theme.ts with right-side inspector" width="1520" height="860" loading="lazy" />
+        </div>
+
+        <div class="showcase-panel" role="tabpanel" id="panel-ring" aria-labelledby="tab-ring" hidden>
+          <img class="showcase-panel__img" src="../assets/rings-en.jpg" alt="Xylring My coding rings dialog showing 12 monthly rings, bar chart, and agent/model breakdown on example data" width="1520" height="860" loading="lazy" />
+        </div>
+
+        <div class="showcase-panel" role="tabpanel" id="panel-board" aria-labelledby="tab-board" hidden>
+          <img class="showcase-panel__img" src="../assets/board-en.jpg" alt="Xylring cross-project board showing To Do, In Progress, In Review, On Hold, and Done columns on example repos" width="1520" height="860" loading="lazy" />
+        </div>
+
+        <div class="showcase-panel" role="tabpanel" id="panel-dark" aria-labelledby="tab-dark" hidden>
+          <img class="showcase-panel__img" src="../assets/graph-dark.jpg" alt="Xylring dark mode commit graph and right-side inspector on the example orbit repository" width="1520" height="860" loading="lazy" />
+        </div>
+
+        <div class="grid grid--stretch">
+          <div class="span-4">
+            <article class="card">
+              <h3 class="card__title">Nodes scaled by change volume</h3>
+              <p class="card__body">The more files and lines a commit touches, the larger its dot on the Bezier graph—making big refactors easy to tell apart from quick fixes.</p>
+            </article>
+          </div>
+          <div class="span-4">
+            <article class="card">
+              <h3 class="card__title">Precise diff &amp; image review</h3>
+              <p class="card__body">Stage, unstage, or discard by hunk and selected line. Includes read-only syntax-highlighted snapshots, inline Blame, two/three-dot comparisons, and side-by-side image diffs.</p>
+            </article>
+          </div>
+          <div class="span-4">
+            <article class="card">
+              <h3 class="card__title">Worktree awareness</h3>
+              <p class="card__body">Running agents leave temporary worktrees behind. Xylring surfaces lingering <code>git worktree</code> counts and overlapping edits right in the workspace.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cross-Repo Board, Docker & CLI -->
+    <section class="section ground-main" id="workflow">
+      <div class="wrap">
+        <div class="section__head">
+          <div class="section__head-left">
+            <h2 class="h2">Cross-repo board, containers &amp; CLI</h2>
+            <p class="lead">The desktop app and terminal read and write the same local files, so both you and your agents stay in sync.</p>
+          </div>
+        </div>
+
+        <div class="grid">
+          <div class="span-6">
+            <div class="feature-list">
+              <div class="feature-item">
+                <h3 class="h3">Cross-project AI board</h3>
+                <p>Track work across repositories with To do, In progress, Review, On hold, and Done states. Link commits from multiple repos, record timeline notes, and share <code>board.json</code> with <code>xylring board</code>.</p>
+              </div>
+              <div class="feature-item">
+                <h3 class="h3">Local Docker container repos</h3>
+                <p>Pick a running Linux container and enter the repository path inside it (such as <code>/workspace/api</code>). Browse history, diff, stage, and commit using the container's own Git, identity, and hooks.</p>
+              </div>
+              <div class="feature-item">
+                <h3 class="h3">Terminal launch &amp; omni-search</h3>
+                <p>Run <code>xylring .</code> to open any repository from your shell. Search history with <code>⌘K</code>, jump to files with <code>⌘P</code>, and filter using <code>code:</code>, <code>author:</code>, <code>path:</code>, <code>agent:</code>, and <code>model:</code>.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="span-6">
+            <div class="cli-card">
+              <div class="cli-card__head">
+                <div class="cli-tabs" role="tablist" aria-label="CLI examples" data-tabs>
+                  <button class="cli-tab" type="button" role="tab" id="cli-tab-open" aria-controls="cli-panel-open" aria-selected="true">Open repo</button>
+                  <button class="cli-tab" type="button" role="tab" id="cli-tab-board" aria-controls="cli-panel-board" aria-selected="false" tabindex="-1">Board sync</button>
+                  <button class="cli-tab" type="button" role="tab" id="cli-tab-ring" aria-controls="cli-panel-ring" aria-selected="false" tabindex="-1">Ring stamp</button>
+                </div>
+                <button class="copy-btn" type="button" data-copy-target="cli-panels">Copy</button>
+              </div>
+              <div id="cli-panels">
+                <pre class="cli-pre" role="tabpanel" id="cli-panel-open" aria-labelledby="cli-tab-open"><code><span class="tok-comment"># Open the current directory, just like code .</span>
+<span class="tok-cmd">xylring</span> .
+
+<span class="tok-comment"># Open multiple repositories at once</span>
+<span class="tok-cmd">xylring</span> ~/projects/service-api ~/projects/web-app
+
+<span class="tok-comment"># Add xylring to your PATH</span>
+<span class="tok-cmd">xylring</span> install-cli</code></pre>
+
+                <pre class="cli-pre" role="tabpanel" id="cli-panel-board" aria-labelledby="cli-tab-board" hidden><code><span class="tok-comment"># List and add cross-repo tasks</span>
+<span class="tok-cmd">xylring</span> board list
+<span class="tok-cmd">xylring</span> board add <span class="tok-str">"Fix login timeout"</span> --priority high --due 2026-11-30
+
+<span class="tok-comment"># Link a commit and append a progress note</span>
+<span class="tok-cmd">xylring</span> board link &lt;ID&gt; &lt;COMMIT_HASH&gt;
+<span class="tok-cmd">xylring</span> board note &lt;ID&gt; <span class="tok-str">"Traced to token refresh logic"</span></code></pre>
+
+                <pre class="cli-pre" role="tabpanel" id="cli-panel-ring" aria-labelledby="cli-tab-ring" hidden><code><span class="tok-comment"># Install explicit prepare-commit-msg hook</span>
+<span class="tok-cmd">xylring</span> ring install
+
+<span class="tok-comment"># Stamp AI commits for the next 30 minutes</span>
+<span class="tok-cmd">xylring</span> stamp --agent <span class="tok-str">"Cindy"</span> --model <span class="tok-str">"exact-model-name"</span>
+
+<span class="tok-comment"># Optional: enable strict commit-msg checks</span>
+<span class="tok-cmd">xylring</span> ring strict install</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Provenance & Privacy (Dark Walnut Band) -->
+    <section class="section ground-inverse" id="provenance">
+      <div class="wrap">
+        <div class="section__head">
+          <div class="section__head-left">
+            <h2 class="h2">Record AI collaboration in Git history</h2>
+            <p class="lead">Standard Git trailers keep agent and model attribution searchable and auditable—without guessing environment variables or uploading data.</p>
+          </div>
+          <a class="link" href="https://github.com/2fa0/xylring/blob/main/docs/provenance.md" target="_blank" rel="noopener noreferrer">
+            Read provenance docs
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 8h10M9 4l4 4-4 4" />
+            </svg>
+          </a>
+        </div>
+
+        <div class="grid">
+          <div class="span-6">
+            <p class="lead">The commit list, outer graph rings, and inspector read <code>AI-Agent</code>, <code>AI-Model</code>, and <code>AI-Attribution</code> trailers. Missing or conflicting declarations stay marked as unknown.</p>
+
+            <div class="inv-rows">
+              <div class="inv-row">
+                <div class="inv-row__label">Standard mode</div>
+                <div class="inv-row__desc">A standalone POSIX <code>sh</code> hook applies an active stamp without guessing processes, IDEs, or models. Uninstalling restores your previous hook.</div>
+              </div>
+              <div class="inv-row">
+                <div class="inv-row__label">Strict mode</div>
+                <div class="inv-row__desc">An optional <code>commit-msg</code> check requires a unique non-empty <code>AI-Agent</code> and <code>AI-Model</code> on every new commit, rejecting blanks and placeholders.</div>
+              </div>
+              <div class="inv-row">
+                <div class="inv-row__label">Local only</div>
+                <div class="inv-row__desc">No telemetry or automatic log uploads. Diagnostic logs remain on your machine (rotated around 1 MiB, retained for 7 days).</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="span-6">
+            <div class="trailer-card">
+              <div class="trailer-card__head">
+                <span>Commit trailer format</span>
+                <button class="copy-btn" type="button" data-copy-target="trailer-sample">Copy template</button>
+              </div>
+              <pre id="trailer-sample"><code>feat: retry timed-out login requests
+
+<span class="tok-key">AI-Agent</span>: <span class="tok-str">&lt;actual agent product&gt;</span>
+<span class="tok-key">AI-Model</span>: <span class="tok-str">&lt;actual model name&gt;</span></code></pre>
+              <div class="trailer-divider">
+                <span>Human-only commit (no model or AI attribution trailer):</span>
+                <code>AI-Agent: human</code>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Install -->
+    <section class="section ground-surface" id="download">
+      <div class="wrap">
+        <div class="section__head">
+          <div class="section__head-left">
+            <h2 class="h2">Download Xylring</h2>
+            <p class="lead">Latest stable <span class="tabular" data-release-version>v0.12.2</span>. A separate MyGo v1.0.0-beta channel is available at <code>v0.13.0-beta.1</code>.</p>
+          </div>
+          <a class="link" href="https://github.com/2fa0/xylring/releases" target="_blank" rel="noopener noreferrer">
+            All releases
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 8h10M9 4l4 4-4 4" />
+            </svg>
+          </a>
+        </div>
+
+        <div class="grid grid--stretch">
+          <div class="span-4">
+            <div class="dl-card" data-platform="mac-arm64">
+              <div class="dl-card__top">
+                <div class="dl-card__row">
+                  <h3 class="h3">macOS · Apple Silicon</h3>
+                  <span class="dl-card__tag" data-rec-badge hidden>Recommended</span>
+                </div>
+                <p class="dl-card__meta">M1 / M2 / M3 / M4 · macOS 13+</p>
+                <p class="dl-card__file" id="dl-mac-arm64-name">xylring-0.12.2-arm64.dmg</p>
+              </div>
+              <div class="dl-card__actions">
+                <a class="btn btn--primary" id="dl-mac-arm64" href="https://github.com/2fa0/xylring/releases/latest">Download arm64.dmg</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="span-4">
+            <div class="dl-card" data-platform="mac-amd64">
+              <div class="dl-card__top">
+                <div class="dl-card__row">
+                  <h3 class="h3">macOS · Intel</h3>
+                  <span class="dl-card__tag" data-rec-badge hidden>Recommended</span>
+                </div>
+                <p class="dl-card__meta">x86_64 · macOS 13+</p>
+                <p class="dl-card__file" id="dl-mac-amd64-name">xylring-0.12.2-amd64.dmg</p>
+              </div>
+              <div class="dl-card__actions">
+                <a class="btn btn--secondary" id="dl-mac-amd64" href="https://github.com/2fa0/xylring/releases/latest">Download amd64.dmg</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="span-4">
+            <div class="dl-card" data-platform="win">
+              <div class="dl-card__top">
+                <div class="dl-card__row">
+                  <h3 class="h3">Windows · x64</h3>
+                  <span class="dl-card__tag" data-rec-badge hidden>Recommended</span>
+                </div>
+                <p class="dl-card__meta">Windows 10 &amp; 11 · No admin rights</p>
+                <p class="dl-card__file" id="dl-win-setup-name">xylring-setup-0.12.2-amd64.exe</p>
+              </div>
+              <div class="dl-card__actions">
+                <a class="btn btn--secondary" id="dl-win-setup" href="https://github.com/2fa0/xylring/releases/latest">Download installer .exe</a>
+                <p class="dl-alt-link">Or grab the <a id="dl-win-zip" href="https://github.com/2fa0/xylring/releases/latest">portable .zip</a></p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="install-notes">
+          <div class="install-note">
+            <div class="install-note__title">First launch on macOS</div>
+            <div class="install-note__body">
+              <span>If an unnotarized build shows a warning, Control-click the app and choose Open, or run:</span>
+              <span class="inline-cmd">
+                <code>xattr -cr /Applications/Xylring.app</code>
+                <button type="button" data-copy-text="xattr -cr /Applications/Xylring.app">Copy</button>
+              </span>
+            </div>
+          </div>
+          <div class="install-note">
+            <div class="install-note__title">Build from source</div>
+            <div class="install-note__body">
+              <span>Requires Go 1.27.3+ and system Git:</span>
+              <span class="inline-cmd">
+                <code>go run ./cmd/xylring-main /path/to/repo</code>
+                <button type="button" data-copy-text="go run ./cmd/xylring-main /path/to/repo">Copy</button>
+              </span>
+            </div>
+          </div>
+          <div class="install-note">
+            <div class="install-note__title">Built-in updates</div>
+            <div class="install-note__body">Versions after 0.8.2 include signed in-app update checks. Stable and 0.13 beta channels update separately.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Roadmap & FAQ -->
+    <section class="section ground-main" id="roadmap">
+      <div class="wrap">
+        <div class="grid">
+          <div class="span-6">
+            <div class="section__head" style="margin-bottom:28px;">
+              <div class="section__head-left">
+                <h2 class="h2">Roadmap</h2>
+              </div>
+            </div>
+
+            <ul class="roadmap-list">
+              <li class="roadmap-item is-done">
+                <span class="roadmap-check" aria-hidden="true">✓</span>
+                <span>Bezier commit graph with volume-scaled nodes</span>
+              </li>
+              <li class="roadmap-item is-done">
+                <span class="roadmap-check" aria-hidden="true">✓</span>
+                <span>AI provenance, My Coding Rings, and strict commit hooks</span>
+              </li>
+              <li class="roadmap-item is-done">
+                <span class="roadmap-check" aria-hidden="true">✓</span>
+                <span>Hunk/line diffs, two/three-dot comparisons, and image diff</span>
+              </li>
+              <li class="roadmap-item is-done">
+                <span class="roadmap-check" aria-hidden="true">✓</span>
+                <span>Cross-repo board synced with <code>xylring board</code></span>
+              </li>
+              <li class="roadmap-item is-done">
+                <span class="roadmap-check" aria-hidden="true">✓</span>
+                <span>Local Docker container repositories (history, diff, stage, commit)</span>
+              </li>
+              <li class="roadmap-item is-done">
+                <span class="roadmap-check" aria-hidden="true">✓</span>
+                <span>Review inbox, worktree overview, conflict resolver &amp; Squash</span>
+              </li>
+              <li class="roadmap-item is-planned">
+                <span class="roadmap-check" aria-hidden="true"></span>
+                <span>Interactive rebase UI (reorder &amp; drop)</span>
+              </li>
+              <li class="roadmap-item is-planned">
+                <span class="roadmap-check" aria-hidden="true"></span>
+                <span>Linux desktop support (X11 / Wayland)</span>
+              </li>
+              <li class="roadmap-item is-planned">
+                <span class="roadmap-check" aria-hidden="true"></span>
+                <span>More built-in themes (Solarized, Nord, Catppuccin)</span>
+              </li>
+              <li class="roadmap-item is-planned">
+                <span class="roadmap-check" aria-hidden="true"></span>
+                <span>Vim-style keyboard navigation</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="span-6">
+            <div class="section__head" style="margin-bottom:28px;">
+              <div class="section__head-left">
+                <h2 class="h2">FAQ</h2>
+              </div>
+            </div>
+
+            <div class="faq-list">
+              <div class="faq-item">
+                <h3 class="faq-q">Does Xylring upload code or logs?</h3>
+                <p class="faq-a">No. Xylring has zero telemetry or automatic log uploads; logs and session state stay on disk. It only contacts your configured Git remote when you run fetch, pull, or push, or when optional auto-fetch is enabled (which you can turn off in Settings).</p>
+              </div>
+              <div class="faq-item">
+                <h3 class="faq-q">Do I need to install the provenance hook?</h3>
+                <p class="faq-a">No. Xylring works out of the box as a native Git client. Unlabeled commits render normally with their origin listed as unknown.</p>
+              </div>
+              <div class="faq-item">
+                <h3 class="faq-q">What works inside Docker containers?</h3>
+                <p class="faq-a">The first release connects to running Linux containers over the local Unix socket for history, search, comparisons, staging, switching existing branches, and regular commits.</p>
+              </div>
+              <div class="faq-item">
+                <h3 class="faq-q">Why Go and MyGo instead of Electron?</h3>
+                <p class="faq-a">Keeping a full browser engine resident just to inspect Git state is heavy. MyGo delivers a native desktop UI that opens fast and stays light.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="closing ground-surface">
+    <div class="wrap">
+      <div class="closing__cta">
+        <div class="closing__cta-text">
+          <h2 class="h2">Open source, native, local first.</h2>
+          <p class="lead">Released under Apache License 2.0 on GitHub.</p>
+        </div>
+        <div class="btn-row">
+          <a class="btn btn--primary btn--lg" href="#download">Download Xylring</a>
+          <a class="btn btn--secondary btn--lg" href="https://github.com/2fa0/xylring" target="_blank" rel="noopener noreferrer">Open GitHub repository</a>
+        </div>
+      </div>
+
+      <div class="closing__dir">
+        <div class="closing__brand">
+          <a class="brand" href="#top">
+            <img class="brand__logo" src="../assets/logo.png" alt="Xylring" width="30" height="30" />
+            <span>Xylring</span>
+          </a>
+          <p>Lightweight native Git cockpit for AI-assisted coding, built with Go and MyGo.</p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Site</h3>
+          <ul>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#workflow">Board &amp; CLI</a></li>
+            <li><a href="#provenance">Provenance</a></li>
+            <li><a href="#download">Download</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Docs</h3>
+          <ul>
+            <li><a href="https://github.com/2fa0/xylring/blob/main/README_en.md" target="_blank" rel="noopener noreferrer">README</a></li>
+            <li><a href="https://github.com/2fa0/xylring/blob/main/docs/provenance.md" target="_blank" rel="noopener noreferrer">Provenance guide</a></li>
+            <li><a href="https://github.com/2fa0/xylring/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a></li>
+            <li><a href="https://github.com/2fa0/xylring/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security policy</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Community</h3>
+          <ul>
+            <li><a href="https://github.com/2fa0/xylring/issues" target="_blank" rel="noopener noreferrer">Issues</a></li>
+            <li><a href="https://github.com/2fa0/xylring/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contributing</a></li>
+            <li><a href="https://github.com/egoist/mygo" target="_blank" rel="noopener noreferrer">Built with MyGo</a></li>
+            <li><a href="../" hreflang="zh-CN" lang="zh-CN">简体中文版</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="closing__legal">
+        <span>© 2026 Xylring · <a href="https://github.com/2fa0/xylring/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache License 2.0</a></span>
+        <span>UI powered by <a href="https://github.com/egoist/mygo" target="_blank" rel="noopener noreferrer">MyGo</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../app.js" defer></script>
+</body>
+</html>
