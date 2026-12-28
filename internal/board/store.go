@@ -1590,7 +1590,16 @@ func BoardUpdateNote(id, noteID, text string, expected ...BoardWriteTarget) (Boa
 }
 
 func BoardDeleteNote(id, noteID string, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
+	bf, task, _, _, err := BoardDeleteNoteCapture(id, noteID, expected...)
+	return bf, task, err
+}
+
+// BoardDeleteNoteCapture deletes a note inside the board lock and returns the
+// actual deleted note snapshot and its index so Undo never restores stale UI copy.
+func BoardDeleteNoteCapture(id, noteID string, expected ...BoardWriteTarget) (BoardFile, BoardTask, BoardNote, int, error) {
 	var out BoardTask
+	var deleted BoardNote
+	deletedIdx := -1
 	bf, err := MutateBoardFile(func(f *BoardFile) error {
 		idx := FindBoardTaskIndex(f.Tasks, id)
 		if idx < 0 {
@@ -1601,7 +1610,36 @@ func BoardDeleteNote(id, noteID string, expected ...BoardWriteTarget) (BoardFile
 		if noteIdx < 0 {
 			return fmt.Errorf("未找到备注: %s", noteID)
 		}
+		deleted = t.Notes[noteIdx]
+		deletedIdx = noteIdx
 		t.Notes = slices.Delete(t.Notes, noteIdx, noteIdx+1)
+		t.UpdatedAt = time.Now().UTC()
+		f.Tasks[idx] = t
+		out = t
+		return nil
+	}, expected...)
+	return bf, out, deleted, deletedIdx, err
+}
+
+func BoardRestoreNote(id string, note BoardNote, index int, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
+	var out BoardTask
+	bf, err := MutateBoardFile(func(f *BoardFile) error {
+		idx := FindBoardTaskIndex(f.Tasks, id)
+		if idx < 0 {
+			return fmt.Errorf("未找到看板任务: %s", id)
+		}
+		t := f.Tasks[idx]
+		if slices.ContainsFunc(t.Notes, func(n BoardNote) bool { return n.ID == note.ID }) {
+			out = t
+			return nil
+		}
+		if index < 0 {
+			index = 0
+		}
+		if index > len(t.Notes) {
+			index = len(t.Notes)
+		}
+		t.Notes = slices.Insert(t.Notes, index, note)
 		t.UpdatedAt = time.Now().UTC()
 		f.Tasks[idx] = t
 		out = t

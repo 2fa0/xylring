@@ -19,6 +19,13 @@ func isRemoteOperationAction(action string) bool {
 	}
 }
 
+func (a *app) openLineHistory(target, path string, line int) {
+	a.openOperation("行历史", target, path)
+	if a.showOperation && a.op.action == "行历史" && line > 0 {
+		a.op.value = fmt.Sprintf("%d", line)
+	}
+}
+
 func (a *app) openOperation(action, target, path string) {
 	if a.write.busy || a.op.busy {
 		return
@@ -160,13 +167,13 @@ func (a *app) openOperation(action, target, path string) {
 }
 func operationNeedsTarget(action string) bool {
 	switch action {
-	case "合并", "变基", "拣选", "撤销提交", "软重置", "混合重置", "硬重置", "恢复历史文件", "Blame", "行历史":
+	case "合并", "变基", "拣选", "撤销提交", "软重置", "混合重置", "硬重置", "恢复历史文件", "行历史":
 		return true
 	}
 	return false
 }
 func operationReadOnly(action string) bool {
-	return action == "Blame" || action == "行历史" || action == "查看 Stash"
+	return action == "行历史" || action == "查看 Stash"
 }
 func operationRequiresConfirm(action string) bool {
 	switch action {
@@ -275,7 +282,7 @@ func (a *app) operationModal() {
 	var hunkErrSig *ui.Signal[string]
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	a.keyedModal("repo-operation", &a.showOperation, title, 660, d.busy, func() {
-		ui.Text(d.repo).Style(style.FontSize(11), style.SingleLine(true)).Tooltip(d.repo)
+		ui.Text(d.repo).Style(style.FontSize(12), style.SingleLine(true)).Tooltip(d.repo)
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if hint := operationHint(title); hint != "" {
 			ui.Text(tr(hint)).Style(style.FontSize(12))
@@ -286,11 +293,11 @@ func (a *app) operationModal() {
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.target != "" {
-			ui.Text(d.target).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			ui.Text(d.target).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.path != "" && d.action != "克隆仓库" && d.action != "初始化仓库" {
-			ui.Text(d.path).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(d.path)
+			ui.Text(d.path).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(d.path)
 		}
 		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		isLineReview := d.action == "审阅并暂存" || d.action == "审阅并取消暂存" || d.action == "审阅并丢弃块"
@@ -380,7 +387,7 @@ func (a *app) operationModal() {
 						lines := parseHunkLines(d.hunks[idx])
 						for _, l := range lines {
 							if !l.isChange() {
-								ui.Text("  "+l.text).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+								ui.Text("  "+l.text).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 								continue
 							}
 							line := l
@@ -405,7 +412,7 @@ func (a *app) operationModal() {
 								prefix = "- "
 								col = style.Palette.Danger
 							}
-							ui.Checkbox(checked, prefix+line.text).Key(fmt.Sprintf("op-line-%d-%d", idx, line.index)).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(col)).Disabled(d.busy)
+							ui.Checkbox(checked, prefix+line.text).Key(fmt.Sprintf("op-line-%d-%d", idx, line.index)).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(col)).Disabled(d.busy)
 						}
 					})
 				})
@@ -451,7 +458,7 @@ func (a *app) operationModal() {
 					d.value = d.remoteURLs[d.remote]
 				})
 				if address := d.remoteURLs[d.remote]; address != "" {
-					ui.Text(address).Style(style.FontSize(11), style.SingleLine(true)).Tooltip(address)
+					ui.Text(address).Style(style.FontSize(12), style.SingleLine(true)).Tooltip(address)
 				}
 			}
 			if d.action == "新增远程" || strings.HasPrefix(d.action, "推送") {
@@ -558,7 +565,7 @@ func (a *app) runOperation() {
 	d.err = ""
 	a.op = d
 	a.write.busy = true
-	// Blame、行历史、查看 Stash 只读仓库：它们也让 a.op.busy 为真，但没有写操作，
+	// 行历史、查看 Stash 只读仓库：它们也让 a.op.busy 为真，但没有写操作，
 	// 退出确认不该提到它们。
 	w := 0
 	if !operationReadOnly(d.action) {
@@ -580,10 +587,17 @@ func (a *app) runOperation() {
 				e = fmt.Errorf("HEAD 或当前分支已变化，请关闭后重新确认")
 			}
 		}
+		var discardedPatch string
+		var discardedIndex string
 		if d.repo != "" && e != nil {
 			err = e
 		} else if state != "" && d.action != "继续操作" && d.action != "中止操作" && d.action != "外部合并工具" && !operationReadOnly(d.action) {
 			err = fmt.Errorf("请先完成或中止 %s", state)
+		} else if d.action == "审阅并丢弃块" {
+			discardedPatch, err = applyWorktreeHunkDiscardWithPatch(ctx, d.repo, d.path, d.patch, d.hunk, d.selectedLines)
+			if err == nil && d.path != "" {
+				discardedIndex = worktreeIndexVersions(ctx, d.repo, []string{d.path})[d.path]
+			}
 		} else {
 			out, err = executeOperation(ctx, d)
 		}
@@ -602,7 +616,19 @@ func (a *app) runOperation() {
 			if err != nil {
 				a.op.err = err.Error()
 			} else {
-				a.pendingToast = fmt.Sprintf("%s完成", d.action)
+				if d.action == "审阅并丢弃块" && len(discardedPatch) > 0 && len(discardedPatch) <= maxDiscardUndoBytes {
+					patchCopy := discardedPatch
+					repoPath := d.repo
+					filePath := d.path
+					expBranch := d.expectedBranch
+					expHead := d.expectedHead
+					expIndex := discardedIndex
+					a.showUndoAsync(tr("已丢弃选中的改动"), "撤销", "git:"+repoPath, int64(len(patchCopy)), func(done func(bool)) {
+						a.runRestorePatchUndo(repoPath, filePath, patchCopy, expBranch, expHead, expIndex, done)
+					})
+				} else {
+					a.pendingToast = fmt.Sprintf("%s完成", d.action)
+				}
 				if d.action == "审阅并暂存" || d.action == "审阅并取消暂存" || d.action == "审阅并丢弃块" {
 					a.showOperation = false
 					a.op.releasePatch()

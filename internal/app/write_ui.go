@@ -58,12 +58,12 @@ func (a *app) commitRowMenu(m *ui.Menu, tab *repoTab, row int) {
 			branchName := ref.name
 			isCurrent := tab != nil && tab.branch == branchName
 			m.Item(tr("检出分支 ") + branchName).Disabled(isCurrent).OnClick(func() {
-				a.runCheckoutBranch(tab, branchName)
+				a.requestCheckoutBranch(tab, branchName)
 			})
 		}
 	}
 	m.Item(tr("检出此提交")).OnClick(func() {
-		a.runCheckoutCommit(tab, commit.hash)
+		a.requestCheckoutCommit(tab, commit.hash)
 	})
 	m.Item(tr("新建分支…")).OnClick(func() {
 		a.openCommitWrite(tab, writeBranch, commit)
@@ -162,7 +162,7 @@ func (a *app) branchBadgeMenu(m *ui.Menu, tab *repoTab, item commit, branchName 
 	c := ui.Current()
 	isCurrent := tab != nil && tab.branch == branchName
 	m.Item(tr("检出分支 ") + branchName).Disabled(isCurrent).OnClick(func() {
-		a.runCheckoutBranch(tab, branchName)
+		a.requestCheckoutBranch(tab, branchName)
 	})
 	m.Item(tr("重命名分支…")).OnClick(func() {
 		a.openRefWrite(tab, writeRenameBranch, item, branchName)
@@ -232,7 +232,7 @@ func (a *app) remoteBadgeMenu(m *ui.Menu, tab *repoTab, item commit, remoteName 
 func (a *app) tagBadgeMenu(m *ui.Menu, tab *repoTab, item commit, tagName string) {
 	c := ui.Current()
 	m.Item(tr("检出此标签提交")).OnClick(func() {
-		a.runCheckoutCommit(tab, item.hash)
+		a.requestCheckoutCommit(tab, item.hash)
 	})
 	m.Item(tr("删除标签…")).OnClick(func() {
 		a.openRefWrite(tab, writeDeleteTag, item, tagName)

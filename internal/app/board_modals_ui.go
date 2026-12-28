@@ -18,7 +18,6 @@ func (a *app) boardModals() {
 	a.linkBoardCommitModal()
 	a.boardSnippetModal()
 	a.boardDeleteTaskModal()
-	a.boardDeleteNoteModal()
 	a.boardImportModal()
 	a.boardBackupRestoreModal()
 	a.boardStorageModal()
@@ -288,17 +287,14 @@ func (a *app) linkCommitRefField() ui.Element {
 			})
 		})
 		border := style.Palette.Border
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		switch {
-		case a.board.linkErr != "":
+		if a.board.linkErr != "" {
 			border = style.Palette.Danger
-		case refEl.Focused():
-			border = style.Palette.Accent
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-			box.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: style.Palette.Accent.Alpha(0.15)}))
 		}
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		box.Style(style.BorderWidth(1), style.BorderColor(border), style.Hover(style.BorderColor(style.Palette.TextMuted.Alpha(0.6))))
+		box.Style(
+			style.BorderWidth(1), style.BorderColor(border),
+			style.Hover(style.BorderColor(style.Palette.TextMuted.Alpha(0.6))),
+			style.FocusWithin(focusRingAttr()),
+		)
 	})
 	return refEl
 }
@@ -346,7 +342,7 @@ func (a *app) linkCommitRecentPicker() {
 			if matchedTab.branch != "" {
 				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 					ui.Icon(iconGitBranch).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-					ui.Text(matchedTab.branch).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+					ui.Text(matchedTab.branch).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				})
 			}
 		})
@@ -395,7 +391,7 @@ func (a *app) linkCommitRecentPicker() {
 							hashFg = style.Palette.Accent
 						}
 						ui.Row().Style(style.Padding(1, 6), style.Radius(4), style.Background(hashBg), style.NoShrink(true)).Children(func() {
-							ht := ui.Text(short).Style(style.Font(currentMonoFont()), style.FontSize(11.5), style.TextColor(hashFg), style.SingleLine(true))
+							ht := ui.Text(short).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(hashFg), style.SingleLine(true))
 							if selected {
 								// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
 								ht.Style(style.FontWeight(600))
@@ -421,7 +417,7 @@ func (a *app) linkCommitRecentPicker() {
 						case alreadyLinked:
 							ui.Icon(iconLink).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 						case cm.when > 0:
-							ui.Text(time.Unix(cm.when, 0).Local().Format("01-02")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+							ui.Text(time.Unix(cm.when, 0).Local().Format("01-02")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 						}
 					})
 				})
@@ -530,65 +526,6 @@ func (a *app) boardDeleteTaskModal() {
 					a.setBanner(err.Error(), "")
 				} else {
 					a.forgetBoardTaskDraft(id)
-				}
-			})
-		})
-	})
-}
-
-// boardDeleteNoteModal asks before removing a note from a task; notes have no
-// undo, so clicking the trash icon opens a confirmation dialog first.
-func (a *app) boardDeleteNoteModal() {
-	open := a.board.deleteNoteTaskID != "" && a.board.deleteNoteID != ""
-	if !open {
-		return
-	}
-	taskID := a.board.deleteNoteTaskID
-	noteID := a.board.deleteNoteID
-	task, ok := boardTaskByID(a.board.file.Tasks, taskID)
-	var note boardNote
-	found := false
-	if ok {
-		for _, n := range task.Notes {
-			if n.ID == noteID {
-				note = n
-				found = true
-				break
-			}
-		}
-	}
-	if !found {
-		a.board.deleteNoteTaskID = ""
-		a.board.deleteNoteID = ""
-		return
-	}
-
-	preview := strings.Join(strings.Fields(note.Text), " ")
-	if runes := []rune(preview); len(runes) > 120 {
-		preview = string(runes[:120]) + "…"
-	}
-	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-	a.keyedModal("board-delete-note-modal", &open, tr("删除备注"), 420, false, func() {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
-			if preview != "" {
-				ui.Text(preview).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text))
-			}
-			ui.Text(tr("备注删除后无法恢复。")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted))
-		})
-	}, func() {
-		ui.Button(tr("取消")).Key("board-delete-note-cancel").OnClick(func() {
-			a.board.deleteNoteTaskID, a.board.deleteNoteID = "", ""
-		})
-		dangerButton("board-delete-note-confirm", tr("确认删除")).OnClick(func() {
-			a.board.deleteNoteTaskID, a.board.deleteNoteID = "", ""
-			a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
-				bf, _, err := boardDeleteNote(taskID, noteID, path)
-				return bf, err
-			}, func(err error) {
-				if err != nil {
-					a.setBanner(err.Error(), "")
-				} else if a.board.editingNoteID == noteID {
-					a.board.editingNoteID, a.board.editingNoteText = "", ""
 				}
 			})
 		})
@@ -989,6 +926,9 @@ func (a *app) applySwitchBoardDir(targetDir string, strategy boardDirSwitchStrat
 		if !keepDraft {
 			a.resetBoardAfterReplace()
 		}
+		if old := a.boardWriteTarget(); old.Path != targetPath {
+			a.invalidateUndoScope(a.boardUndoScope(old))
+		}
 		a.board.loadedPath = targetPath
 		// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
 		a.applyBoardFile(bf)
@@ -1049,17 +989,15 @@ func (a *app) boardImportModal() {
 						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 								ui.Text(repoTitle(m.OldPath)).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
-								if m.Status == "suggested" {
-									chip("suggested", tr("已自动匹配"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
-								} else {
-									chip("missing", tr("未在本机找到"), chipStyle{Text: style.Palette.Warning, Background: style.Palette.Warning.Alpha(0.12), FontSize: 10})
+								if m.Status == "missing" {
+									chip("missing", tr("未在本机找到"), chipStyle{Text: style.Palette.Warning, Background: style.Palette.Warning.Alpha(0.12), FontSize: 12})
 								}
 							})
 							sub := m.OldPath
 							if m.ChosenPath != "" {
 								sub = homePath(m.ChosenPath)
 							}
-							ui.Text(sub).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(sub)
+							ui.Text(sub).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(sub)
 						})
 						ui.Button(tr("选择目录…")).Key(fmt.Sprintf("remap-pick-%d", idx)).Style(style.Padding(3, 8), style.FontSize(12)).Disabled(a.picking).OnClick(func() {
 							a.pickRemapRepoDir(idx)
@@ -1119,7 +1057,7 @@ func (a *app) boardBackupRestoreModal() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 						ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 							ui.Text(backup.CreatedAt.Local().Format("2006-01-02 15:04:05")).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text))
-							chip("reason", boardBackupReasonLabel(backup.Reason), chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 10})
+							chip("reason", boardBackupReasonLabel(backup.Reason), chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 12})
 						})
 						ui.Textf(tr("%d 个任务"), backup.TaskCount).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 					})
@@ -1153,7 +1091,7 @@ func (a *app) boardStorageModal() {
 				ui.Icon(iconFolder).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				ui.Text(homePath(info.ActiveDir)).Style(style.FontSize(12.5), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(info.ActiveDir)
 				if info.IsCustom {
-					chip("custom", tr("自定义"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
+					chip("custom", tr("自定义"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 12})
 				}
 			})
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic

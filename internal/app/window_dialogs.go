@@ -14,9 +14,8 @@ type dialogView struct {
 }
 
 type windowDialogs struct {
-	annual                                           dialogView
 	write, fetch, push, discard, worktree, operation dialogView
-	ring, folder, docker, recovery, quit             dialogView
+	ring, folder, docker, recovery, quit, checkout   dialogView
 	settings                                         settingsView
 	board                                            boardDialogView
 }
@@ -38,7 +37,6 @@ type boardDialogView struct {
 func (a *app) dialogsSnapshot() windowDialogs {
 	b := &a.board
 	d := windowDialogs{
-		annual:    dialogView{open: a.annual.open, generation: a.annual.gen},
 		write:     dialogView{open: a.showWrite, busy: a.write.busy, preparing: a.write.preparing, generation: a.write.gen, count: len(a.write.remotes), choice: a.write.annotated, detail: a.write.kind, error: a.write.err},
 		fetch:     dialogView{open: a.showFetch, busy: a.fetch.busy, preparing: a.fetch.preparing, generation: a.fetch.gen, count: len(a.fetch.remotes), error: a.fetch.err},
 		push:      dialogView{open: a.showPush, detail: a.push.path},
@@ -49,6 +47,7 @@ func (a *app) dialogsSnapshot() windowDialogs {
 		docker:    dialogView{open: a.docker.open, busy: a.docker.busy, generation: a.docker.gen, page: a.docker.selected, error: a.docker.err, count: len(a.docker.suggestions)},
 		recovery:  dialogView{open: a.dockerWrites.recovery.open, busy: a.dockerWrites.recovery.busy, generation: a.dockerWrites.recovery.gen, error: a.dockerWrites.recovery.err},
 		quit:      dialogView{open: a.quitGuard.open, choice: a.quitGuard.idle, detail: a.quitBusy()},
+		checkout:  dialogView{open: a.showCheckoutGuard, page: int(a.checkoutGuard.kind), count: a.checkoutGuard.dirtyCount, detail: a.checkoutGuard.repo + "\x00" + a.checkoutGuard.branch + "\x00" + shortHash(a.checkoutGuard.commitHash) + "\x00" + a.checkoutGuard.operation},
 		settings:  a.settingsSnapshot(),
 		board: boardDialogView{
 			newTask:      dialogView{open: b.showNewModal, busy: b.newSaving, error: b.newErr},
@@ -74,7 +73,6 @@ func (a *app) mountDialogs() {
 		state func(windowDialogs) dialogView
 		draw  func()
 	}{
-		{func(d windowDialogs) dialogView { return d.annual }, a.annualModal},
 		{func(d windowDialogs) dialogView { return d.write }, a.commitWriteModal},
 		{func(d windowDialogs) dialogView { return d.fetch }, a.fetchModal},
 		{func(d windowDialogs) dialogView { return d.push }, a.pushModal},
@@ -86,6 +84,7 @@ func (a *app) mountDialogs() {
 		{func(d windowDialogs) dialogView { return d.docker }, a.dockerRepoModal},
 		{func(d windowDialogs) dialogView { return d.recovery }, a.dockerRecoveryModal},
 		{func(d windowDialogs) dialogView { return d.quit }, a.closeGuardModal},
+		{func(d windowDialogs) dialogView { return d.checkout }, a.checkoutGuardModal},
 	}
 	for _, view := range views {
 		ui.DynamicOn(func() dialogView { return view.state(dialogs.Get()) }, func(d dialogView) {

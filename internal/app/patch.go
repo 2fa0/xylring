@@ -303,29 +303,36 @@ func applyIndexLines(ctx context.Context, dir, path, original string, cached boo
 // applyWorktreeHunkDiscard reverts a single hunk (or selected lines within it)
 // from the worktree only, leaving the index and other hunks untouched.
 func applyWorktreeHunkDiscard(ctx context.Context, dir, path, original string, hunk int, selected map[int]bool) error {
+	_, err := applyWorktreeHunkDiscardWithPatch(ctx, dir, path, original, hunk, selected)
+	return err
+}
+
+func applyWorktreeHunkDiscardWithPatch(ctx context.Context, dir, path, original string, hunk int, selected map[int]bool) (string, error) {
 	current, e := readIndexPatch(ctx, dir, path, false)
 	if e != nil {
-		return e
+		return "", e
 	}
 	if current != original {
-		return discardTargetChangedError("文件或暂存区已变化，请关闭后重新读取")
+		return "", discardTargetChangedError("文件或暂存区已变化，请关闭后重新读取")
 	}
 	hunks, e := splitPatch(original)
 	if e != nil {
-		return e
+		return "", e
 	}
 	if hunk < 0 || hunk >= len(hunks) {
-		return errors.New("请选择改动块")
+		return "", errors.New("请选择改动块")
 	}
 	patch, e := buildLinePatch(hunks[hunk], maps.Clone(selected), true)
 	if e != nil {
-		return e
+		return "", e
 	}
 	args := []string{"apply", "--reverse", "--whitespace=nowarn"}
 	check := append(append([]string{}, args...), "--check", "-")
 	if _, e = runGitExtraInput(ctx, dir, 16<<20, nil, patch, check...); e != nil {
-		return fmt.Errorf("改动块不能丢弃：%w", e)
+		return "", fmt.Errorf("改动块不能丢弃：%w", e)
 	}
-	_, e = runGitExtraInput(ctx, dir, 16<<20, nil, patch, append(args, "-")...)
-	return e
+	if _, e = runGitExtraInput(ctx, dir, 16<<20, nil, patch, append(args, "-")...); e != nil {
+		return "", e
+	}
+	return patch, nil
 }

@@ -92,6 +92,8 @@ var (
 	boardToggleNoteTask      = board.BoardToggleNoteTask
 	markdownTaskItemText     = board.MarkdownTaskItemText
 	boardDeleteNote          = board.BoardDeleteNote
+	boardDeleteNoteCapture   = board.BoardDeleteNoteCapture
+	boardRestoreNote         = board.BoardRestoreNote
 	boardMoveNote            = board.BoardMoveNote
 	boardMatchesFilter       = board.BoardMatchesFilter
 	boardTaskAllRepos        = board.BoardTaskAllRepos

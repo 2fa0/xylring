@@ -38,7 +38,15 @@ func (a *app) boardWriteTarget() boardWriteTarget {
 	return boardWriteTarget{Path: a.board.loadedPath, InstanceID: a.board.file.InstanceID}
 }
 
+func (a *app) boardUndoScope(target boardWriteTarget) string {
+	return "board:" + target.Path + ":" + target.InstanceID
+}
+
 func (a *app) changeBoard(work func(boardWriteTarget) (boardFile, error), done func(error)) {
+	a.changeBoardTarget(a.boardWriteTarget(), work, done)
+}
+
+func (a *app) changeBoardTarget(target boardWriteTarget, work func(boardWriteTarget) (boardFile, error), done func(error)) {
 	finish := func(err error) {
 		if done != nil {
 			done(err)
@@ -50,7 +58,10 @@ func (a *app) changeBoard(work func(boardWriteTarget) (boardFile, error), done f
 		finish(errors.New(tr("看板正在切换或恢复，请稍后再试")))
 		return
 	}
-	target := a.boardWriteTarget()
+	if cur := a.boardWriteTarget(); cur != target {
+		finish(errors.New(tr("看板已切换或恢复，无法撤销")))
+		return
+	}
 	var bf boardFile
 	var err error
 	a.runBoardJob(func() { bf, err = work(target) }, func() {

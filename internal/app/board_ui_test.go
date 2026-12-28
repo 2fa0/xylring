@@ -981,57 +981,42 @@ func TestBoardNoteEditDeleteAndReorder(t *testing.T) {
 		t.Fatalf("expected updated note timestamp %q in UI: %q", editedTimeLabel, tt.Texts())
 	}
 
-	// Delete the first note: clicking the trash icon must ask for confirmation first.
+	// Delete the first note: deletes immediately without a confirmation modal and offers Undo.
 	if err := tt.Click("删除备注"); err != nil {
 		t.Fatalf("click delete note: %v", err)
 	}
 	tt.Frame()
-	if a.board.deleteNoteTaskID != created.ID || a.board.deleteNoteID == "" {
-		t.Fatalf("expected note delete confirmation step, task=%q note=%q", a.board.deleteNoteTaskID, a.board.deleteNoteID)
+	if a.board.deleteNoteTaskID != "" || a.board.deleteNoteID != "" {
+		t.Fatalf("expected direct note delete without confirmation modal, task=%q note=%q", a.board.deleteNoteTaskID, a.board.deleteNoteID)
 	}
 	bf, err = loadBoardFile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bf.Tasks[0].Notes) != 3 {
-		t.Fatalf("note must survive until confirmed, got %+v", bf.Tasks[0].Notes)
+	if len(bf.Tasks[0].Notes) != 2 || bf.Tasks[0].Notes[0].Text != "第二条备注" {
+		t.Fatalf("expected first note deleted immediately, got %+v", bf.Tasks[0].Notes)
 	}
-	cancelBtn, ok1 := tt.AccessByRole(ui.RoleButton, "取消")
-	confirmBtn, ok2 := tt.AccessByRole(ui.RoleButton, "确认删除")
-	if !ok1 || !ok2 {
-		t.Fatalf("missing note delete modal buttons: ok1=%v ok2=%v", ok1, ok2)
+	if !tt.HasText("已删除备注") || !tt.HasText("撤销") {
+		t.Fatalf("expected undo toast after deleting note, got %q", tt.Texts())
 	}
-	if abs := func(v float32) float32 {
-		if v < 0 {
-			return -v
-		}
-		return v
-	}; abs(cancelBtn.Bounds.Y-confirmBtn.Bounds.Y) > 0.5 || abs(cancelBtn.Bounds.H-confirmBtn.Bounds.H) > 0.5 {
-		t.Fatalf("note delete modal buttons misaligned: cancel=%+v confirm=%+v", cancelBtn.Bounds, confirmBtn.Bounds)
-	}
-	saveLobePreview(t, tt, "board-delete-note-confirm")
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
 
-	if err := tt.Click("取消"); err != nil {
-		t.Fatalf("click cancel note delete: %v", err)
+	// Clicking Undo restores the note at its original position.
+	if err := tt.Click("撤销"); err != nil {
+		t.Fatalf("click undo note delete: %v", err)
 	}
 	tt.Frame()
-	if a.board.deleteNoteTaskID != "" || a.board.deleteNoteID != "" {
-		t.Fatalf("cancel should close note delete confirmation: task=%q note=%q", a.board.deleteNoteTaskID, a.board.deleteNoteID)
-	}
 	bf, err = loadBoardFile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(bf.Tasks[0].Notes) != 3 {
-		t.Fatalf("cancel must keep all notes, got %+v", bf.Tasks[0].Notes)
+		t.Fatalf("undo must restore deleted note, got %+v", bf.Tasks[0].Notes)
 	}
 
 	if err := tt.Click("删除备注"); err != nil {
 		t.Fatalf("click delete note again: %v", err)
-	}
-	tt.Frame()
-	if err := tt.Click("确认删除"); err != nil {
-		t.Fatalf("click confirm note delete: %v", err)
 	}
 	tt.Frame()
 	bf, err = loadBoardFile()
@@ -2510,5 +2495,54 @@ func TestBoardDrawerDescriptionMarkdownPreviewToggle(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleTextField, "任务描述"); !ok {
 		t.Fatalf("expected description text field after toggling back to edit")
+	}
+}
+
+func TestBoardDrawerSwitchTaskKeepsShellSteady(t *testing.T) {
+	withTempBoardConfig(t)
+	a := &app{showBoard: true, sidebarHidden: true, dispatch: func(func()) {}}
+	a.ensureBoardLoaded()
+	a.board.file.Tasks = []boardTask{
+		{ID: "TASK-001", Title: "第一个任务", Status: boardTodo},
+		{ID: "TASK-002", Title: "第二个任务", Status: boardTodo},
+	}
+	a.board.dataGen++
+
+	tt := ui.NewTester(a.view, 1280, 760)
+	defer retireTester(tt)
+	tt.Frame()
+
+	// Open Task 1 and let the initial slide-in transition settle.
+	if err := tt.Click("第一个任务"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	settledHandle, ok := tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatal("missing drawer resize handle after opening task 1")
+	}
+
+	// Switching to Task 2 must keep the drawer shell anchored in place every frame.
+	if err := tt.Click("第二个任务"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("TASK-002") {
+		t.Fatalf("expected drawer to switch to TASK-002")
+	}
+	for _, ms := range []int{0, 16, 16, 32, 60, 120} {
+		if ms > 0 {
+			tt.Advance(time.Duration(ms) * time.Millisecond)
+			tt.Frame()
+		}
+		h, ok := tt.Find("调整详情面板宽度")
+		if !ok {
+			t.Fatal("missing drawer resize handle while switching tasks")
+		}
+		if h.X < settledHandle.X-1 || h.X > settledHandle.X+1 {
+			t.Fatalf("board drawer shell shifted when switching task: want≈%.1f got=%.1f (at +%dms)", settledHandle.X, h.X, ms)
+		}
 	}
 }
