@@ -357,6 +357,7 @@ func (a *app) saveFailedBoardDrafts() {
 }
 
 func (a *app) resetBoardAfterReplace() {
+	a.invalidateUndoScope(a.boardUndoScope(a.boardWriteTarget()))
 	a.board.boardInstance++
 	a.board.deleteTaskID = ""
 	a.board.deleteNoteID = ""
@@ -414,6 +415,9 @@ func (a *app) applyBoardFile(bf boardFile) {
 	var hasPrev bool
 	if a.board.selectedID != "" {
 		prevTask, hasPrev = boardTaskByID(a.board.file.Tasks, a.board.selectedID)
+	}
+	if old := a.boardWriteTarget(); old.InstanceID != "" && old.InstanceID != bf.InstanceID {
+		a.invalidateUndoScope(a.boardUndoScope(old))
 	}
 	a.board.file = bf
 	a.board.loadErr = ""
@@ -667,6 +671,9 @@ func (a *app) leaveBoard() {
 }
 
 func (a *app) openBoard() {
+	// Clear annual directly instead of calling leaveAnnual() so we don't flush
+	// an intermediate graph-page state before showBoard turns on.
+	a.annual.open = false
 	a.ensureBoardLoaded()
 	a.showHome = false
 	a.showBoard = true
@@ -732,12 +739,15 @@ func (a *app) pollBoardFile() {
 			a.board.lastMod = mod
 			a.board.lastSize = size
 			a.board.loaded = true
-			a.board.loadedPath = path
 			if pathChanged || loadedInstance != bf.InstanceID {
 				a.resetBoardAfterReplace()
+				a.board.loadedPath = path
 				a.refreshBoardStorageInfo()
-			} else if loaded {
-				a.markExternalBoardUpdates(a.board.file.Tasks, bf.Tasks)
+			} else {
+				a.board.loadedPath = path
+				if loaded {
+					a.markExternalBoardUpdates(a.board.file.Tasks, bf.Tasks)
+				}
 			}
 			// TODO(mygo 1.0): applyBoardFile reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
 			a.applyBoardFile(bf)
@@ -956,50 +966,72 @@ func (a *app) openLinkCommitModal() {
 
 func (a *app) sidebarBoardRow() {
 	a.ensureBoardLoaded()
-	active := a.showBoard
-	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+	isActive := func() bool {
+		if a.windowPage != nil {
+			return a.windowPage.Get().board
+		}
+		return a.showBoard
+	}
+	isInactive := func() bool { return !isActive() }
 	row := ui.ButtonBase().Key("sidebar-board-nav").
 		Label(tr("看板")).
 		Style(style.Width(style.Fill), style.Padding(9, 12), style.Gap(9), style.Radius(8), style.Justify(style.Start), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Margin(0, 0, 6, 0)).
-		Style(colorMotion())
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	row.Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.55)),
-		style.Background(style.LightDark(style.RGBA(255, 255, 255, 0.78), style.RGBA(255, 255, 255, 0.04))),
-		style.Hover(style.Background(style.Palette.SurfaceHover)),
-		style.Pressed(style.Background(style.Palette.SurfacePressed)))
-	if active {
-		row.Style(style.Background(style.Palette.Accent.Alpha(0.14)), style.BorderColor(style.Palette.Accent.Alpha(0.4)))
-	}
+		Style(colorMotion()).
+		Style(
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Border.Alpha(0.55)),
+			style.Background(style.LightDark(style.RGBA(255, 255, 255, 0.78), style.RGBA(255, 255, 255, 0.04))),
+			style.When(isActive,
+				style.Background(style.Palette.Accent.Alpha(0.14)),
+				style.BorderColor(style.Palette.Accent.Alpha(0.4)),
+				style.Hover(style.Background(style.Palette.Accent.Alpha(0.18))),
+				style.Pressed(style.Background(style.Palette.Accent.Alpha(0.22))),
+			),
+			style.When(isInactive,
+				style.Hover(style.Background(style.Palette.SurfaceHover)),
+				style.Pressed(style.Background(style.Palette.SurfacePressed)),
+			),
+		)
 
 	row.Children(func() {
-		fg := style.Palette.TextMuted
-		if active {
-			fg = style.Palette.Accent
-		}
-		ui.Icon(iconKanban).Style(style.Width(16), style.Height(16), style.TextColor(fg), style.NoShrink(true))
-		lbl := ui.Text(tr("看板")).Style(style.FontSize(13.5), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-		if active {
-			// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
-			lbl.Style(style.FontWeight(600)).Style(style.TextColor(style.Palette.Accent))
-		} else {
-			// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
-			lbl.Style(style.FontWeight(500)).Style(style.TextColor(style.Palette.Text))
-		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if count := a.boardActiveCount(); count > 0 {
+		ui.Icon(iconKanban).Style(
+			style.Width(16), style.Height(16), style.NoShrink(true),
+			style.TextColor(style.Palette.TextMuted),
+			style.When(isActive, style.TextColor(style.Palette.Accent)),
+		)
+		ui.Text(tr("看板")).Style(
+			style.FontSize(13.5), style.FontWeight(500), style.TextColor(style.Palette.Text),
+			style.Grow(1), style.MinWidth(0), style.SingleLine(true),
+			style.When(isActive, style.FontWeight(600), style.TextColor(style.Palette.Accent)),
+		)
+		ui.DynamicOn(func() struct {
+			count  int
+			active bool
+		} {
+			if a.board.screen != nil {
+				a.board.screen.Get()
+			}
+			return struct {
+				count  int
+				active bool
+			}{count: a.boardActiveCount(), active: isActive()}
+		}, func(badge struct {
+			count  int
+			active bool
+		}) {
+			if badge.count <= 0 {
+				return
+			}
 			badgeBg := style.Palette.SurfaceHover
 			badgeFg := style.Palette.TextMuted
-			if active {
+			if badge.active {
 				badgeBg = style.Palette.Accent.Alpha(0.18)
 				badgeFg = style.Palette.Accent
 			}
 			ui.Row().Style(style.Padding(1, 7), style.Radius(10), style.Background(badgeBg), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-				ui.Textf("%d", count).Style(style.FontSize(11.5), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(badgeFg), style.SingleLine(true))
+				ui.Textf("%d", badge.count).Style(style.FontSize(12), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(badgeFg), style.SingleLine(true))
 			})
-		}
+		})
 	})
 	row.OnClick(func() {
 		a.openBoard()
@@ -1033,21 +1065,6 @@ type boardTaskDrag struct {
 }
 
 var boardSpring = uiSpring
-
-// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-func boardPageMotion() style.Attr {
-	// Keep the page opaque to avoid a window-sized offscreen render target.
-	return style.Of(
-		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionPane, Ease: ui.EaseOut}, Pose: true}),
-		style.Enter(style.Y(6)),
-	)
-}
-
-// boardPageStill 是看板页因为数据变化重建时用的样式：同样的过渡，但不带进入动画，
-// 换进看板才滑入一次（见 enterChoice）。
-func boardPageStill() style.Attr {
-	return ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionPane, Ease: ui.EaseOut}, Pose: true})
-}
 
 func boardDrawerMotion() style.Attr {
 	return style.Of(
@@ -1194,11 +1211,6 @@ func (a *app) boardScreen() {
 	if t.Dark {
 		canvasBg = style.Hex("#111215")
 	}
-	statusTint := style.Palette.Accent
-	tintAlpha := float32(0.035)
-	if t.Dark {
-		tintAlpha = 0.05
-	}
 	dotCol := style.RGBA(15, 23, 42, 0.045)
 	if t.Dark {
 		dotCol = style.RGBA(255, 255, 255, 0.032)
@@ -1212,23 +1224,13 @@ func (a *app) boardScreen() {
 				if r.W <= 0 || r.H <= 0 {
 					return
 				}
-				p.FillRadialGradient(r, ui.RadialGradient{
-					Center: ui.Point{X: 0.35, Y: 0.0},
-					Radius: max(r.W*0.55, 360),
-					Oklab:  true,
-					Stops: []ui.GradientStop{
-						{Color: statusTint.Alpha(tintAlpha), At: 0},
-						{Color: style.Transparent, At: 1},
-					},
-				}, 0)
 				const pitch = float32(24)
 				for y := r.Y + 12; y < r.Y+r.H; y += pitch {
 					for x := r.X + 12; x < r.X+r.W; x += pitch {
 						p.Fill(ui.Rect{X: x, Y: y, W: 1.5, H: 1.5}, dotCol, 0.75)
 					}
 				}
-			}).
-			Style(workspaceMainMotion()).Children(func() {
+			}).Children(func() {
 			a.globalAlertBanner(nil)
 			if a.board.loadErr != "" {
 				// TODO(mygo 1.0): .Background(style.Palette.Danger.Alpha(0.12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -1285,18 +1287,7 @@ func (a *app) boardScreen() {
 			})
 		})
 	}
-	if !a.showRepoSidebar() {
-		body()
-		return
-	}
-	if a.repoSplit <= 0 {
-		a.repoSplit = defaultSidebarWidth
-	}
-	// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep a.repoSplit in a *ui.Signal and pass it
-	ui.Split(draftSignal(&a.repoSplit), func() {
-		a.repoList()
-	}, body).Key("board-repo-split").
-		Style(style.Grow(1), style.MinHeight(0))
+	body()
 }
 
 func (a *app) boardSearchField(rightW float32) {
@@ -1334,16 +1325,11 @@ func (a *app) boardSearchField(rightW float32) {
 			kbdHint("board-search-shortcut", shortcut)
 		}
 	})
-	border := style.Palette.Border
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	root.Style(style.Hover(style.BorderColor(style.Palette.TextMuted)))
-	if input.Focused() {
-		border = style.Palette.Accent
-		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		root.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: style.Palette.Accent.Alpha(0.15)}))
-	}
-	// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-	root.Style(style.BorderWidth(1), style.BorderColor(border))
+	root.Style(
+		style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+		style.Hover(style.BorderColor(style.Palette.TextMuted)),
+		style.FocusWithin(focusRingAttr()),
+	)
 }
 
 func (a *app) boardChromeToolbar(padR, rightPadL, rightW float32) {
@@ -1351,115 +1337,115 @@ func (a *app) boardChromeToolbar(padR, rightPadL, rightW float32) {
 	t := c.Theme()
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
 	ui.Row().Key("board-chrome-toolbar").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, padR, 0, rightPadL), style.Gap(8), style.Align(style.Center)).
-		Style(a.enterIn("board-chrome-toolbar")).Children(func() {
-		filterLabel := tr("全部项目")
-		if a.board.repoFilter != "" {
-			filterLabel = repoTitle(a.board.repoFilter)
-		}
-		filterBtn := ui.ButtonBase().Key("board-repo-filter").Style(style.Height(30), style.Padding(0, 9), style.Gap(6), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer), style.MinWidth(0), style.MaxWidth(190), style.Shrink(1)).Label(filterLabel).Style(colorMotion())
-		// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		filterBtn.Style(style.When(func() bool { return a.board.repoFilter != "" }, style.Background(style.Palette.Accent.Alpha(0.12))), style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
-		filterBtn.Children(func() {
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		Children(func() {
+			filterLabel := tr("全部项目")
 			if a.board.repoFilter != "" {
-				boardRepoDot(a.board.repoFilter, 7)
-			} else {
-				ui.Icon(iconFolderGit).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				filterLabel = repoTitle(a.board.repoFilter)
 			}
-			lbl := ui.Text(filterLabel).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.MinWidth(0))
-			if a.board.repoFilter != "" {
-				// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
-				// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-				lbl.Style(style.TextColor(style.Palette.Accent)).Style(style.FontWeight(600))
-			} else {
-				// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-				lbl.Style(style.TextColor(style.Palette.Text))
-			}
-			ui.Icon(iconChevronDown).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-		})
-		filterBtn.Menu(func(m *ui.Menu) {
-			// TODO(mygo 1.0): this handler changes a.board.repoFilter, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-			m.Item(tr("全部项目")).Checked(a.board.repoFilter == "").OnClick(func() {
-				a.board.repoFilter = ""
-				a.updateWindowPage()
+			filterBtn := ui.ButtonBase().Key("board-repo-filter").Style(style.Height(30), style.Padding(0, 9), style.Gap(6), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer), style.MinWidth(0), style.MaxWidth(190), style.Shrink(1)).Label(filterLabel).Style(colorMotion())
+			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+			filterBtn.Style(style.When(func() bool { return a.board.repoFilter != "" }, style.Background(style.Palette.Accent.Alpha(0.12))), style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
+			filterBtn.Children(func() {
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				if a.board.repoFilter != "" {
+					boardRepoDot(a.board.repoFilter, 7)
+				} else {
+					ui.Icon(iconFolderGit).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				}
+				lbl := ui.Text(filterLabel).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.MinWidth(0))
+				if a.board.repoFilter != "" {
+					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+					// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+					lbl.Style(style.TextColor(style.Palette.Accent)).Style(style.FontWeight(600))
+				} else {
+					// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
+					lbl.Style(style.TextColor(style.Palette.Text))
+				}
+				ui.Icon(iconChevronDown).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 			})
-			repos := a.boardKnownRepos()
-			if len(repos) > 0 {
-				m.Separator()
-			}
-			for _, rp := range repos {
-				repoPath := rp
-				m.Item(repoTitle(repoPath)).Checked(a.board.repoFilter == repoPath).OnClick(func() {
-					a.board.repoFilter = repoPath
+			filterBtn.Menu(func(m *ui.Menu) {
+				// TODO(mygo 1.0): this handler changes a.board.repoFilter, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				m.Item(tr("全部项目")).Checked(a.board.repoFilter == "").OnClick(func() {
+					a.board.repoFilter = ""
 					a.updateWindowPage()
 				})
+				repos := a.boardKnownRepos()
+				if len(repos) > 0 {
+					m.Separator()
+				}
+				for _, rp := range repos {
+					repoPath := rp
+					m.Item(repoTitle(repoPath)).Checked(a.board.repoFilter == repoPath).OnClick(func() {
+						a.board.repoFilter = repoPath
+						a.updateWindowPage()
+					})
+				}
+			})
+
+			a.boardSearchField(rightW)
+
+			ui.Box().Style(style.Grow(1), style.MinWidth(4))
+
+			archTip := tr("显示已归档")
+			if a.board.showArchived {
+				archTip = tr("隐藏已归档")
 			}
-		})
-
-		a.boardSearchField(rightW)
-
-		ui.Box().Style(style.Grow(1), style.MinWidth(4))
-
-		archTip := tr("显示已归档")
-		if a.board.showArchived {
-			archTip = tr("隐藏已归档")
-		}
-		archBtn := ui.ButtonBase().Key("board-toggle-archived").Label(tr("显示已归档")).Tooltip(archTip)
-		styleActionIcon(archBtn, iconArchive, 30, 15, style.Palette.TextMuted, a.board.showArchived)
-		// TODO(mygo 1.0): this handler changes a.board.showArchived, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-		archBtn.OnClick(func() {
-			a.board.showArchived = !a.board.showArchived
-		})
-
-		rulesBtn := ui.ButtonBase().Key("board-agent-snippet").Style(style.Height(30), style.Padding(0, 9), style.Gap(5), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Label(tr("Agent 规则")).Tooltip(tr("Agent 看板协作规则")).Style(colorMotion())
-		// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		rulesBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
-		rulesBtn.Children(func() {
-			ui.Icon(iconBot).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-			if rightW >= 640 {
-				ui.Text(tr("Agent 规则")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-			}
-		})
-		// TODO(mygo 1.0): this handler changes a.board.showSnippet, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-		rulesBtn.OnClick(func() {
-			a.board.showSnippet = true
-		})
-
-		moreBtn := ui.ButtonBase().Key("board-more-menu").Label(tr("更多操作")).Tooltip(tr("更多操作"))
-		styleActionIcon(moreBtn, iconMore, 30, 15, style.Palette.TextMuted, false)
-		moreBtn.Menu(func(m *ui.Menu) {
-			m.Item(tr("导出备份…")).Disabled(a.picking).OnClick(func() {
-				a.startBoardExport()
+			archBtn := ui.ButtonBase().Key("board-toggle-archived").Label(tr("显示已归档")).Tooltip(archTip)
+			styleActionIcon(archBtn, iconArchive, 30, 15, style.Palette.TextMuted, a.board.showArchived)
+			// TODO(mygo 1.0): this handler changes a.board.showArchived, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			archBtn.OnClick(func() {
+				a.board.showArchived = !a.board.showArchived
 			})
-			m.Item(tr("导入备份…")).Disabled(a.picking).OnClick(func() {
-				a.startBoardImport()
-			})
-			m.Item(tr("从自动备份恢复…")).OnClick(func() {
-				a.openBoardBackupsModal()
-			})
-			m.Separator()
-			m.Item(tr("数据目录…")).OnClick(func() {
-				a.openBoardStorageModal()
-			})
-			m.Item(tr("打开数据目录")).OnClick(func() {
-				a.openBoardFolder()
-			})
-		})
 
-		newBtn := ui.PrimaryButton("").Key("board-new-task").Label(tr("新建任务")).
-			Style(style.Height(30), style.Padding(0, 12), style.Radius(t.Radius), style.NoShrink(true))
-		newBtn.Children(func() {
-			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
-				ui.Icon(iconPlus).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.AccentText), style.NoShrink(true))
-				ui.Text(tr("新建任务")).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.AccentText), style.SingleLine(true))
+			rulesBtn := ui.ButtonBase().Key("board-agent-snippet").Style(style.Height(30), style.Padding(0, 9), style.Gap(5), style.Radius(t.Radius), style.Align(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Label(tr("Agent 规则")).Tooltip(tr("Agent 看板协作规则")).Style(colorMotion())
+			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
+			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+			rulesBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
+			rulesBtn.Children(func() {
+				ui.Icon(iconBot).Style(style.Width(15), style.Height(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				if rightW >= 640 {
+					ui.Text(tr("Agent 规则")).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				}
+			})
+			// TODO(mygo 1.0): this handler changes a.board.showSnippet, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			rulesBtn.OnClick(func() {
+				a.board.showSnippet = true
+			})
+
+			moreBtn := ui.ButtonBase().Key("board-more-menu").Label(tr("更多操作")).Tooltip(tr("更多操作"))
+			styleActionIcon(moreBtn, iconMore, 30, 15, style.Palette.TextMuted, false)
+			moreBtn.Menu(func(m *ui.Menu) {
+				m.Item(tr("导出备份…")).Disabled(a.picking).OnClick(func() {
+					a.startBoardExport()
+				})
+				m.Item(tr("导入备份…")).Disabled(a.picking).OnClick(func() {
+					a.startBoardImport()
+				})
+				m.Item(tr("从自动备份恢复…")).OnClick(func() {
+					a.openBoardBackupsModal()
+				})
+				m.Separator()
+				m.Item(tr("数据目录…")).OnClick(func() {
+					a.openBoardStorageModal()
+				})
+				m.Item(tr("打开数据目录")).OnClick(func() {
+					a.openBoardFolder()
+				})
+			})
+
+			newBtn := ui.PrimaryButton("").Key("board-new-task").Label(tr("新建任务")).
+				Style(style.Height(30), style.Padding(0, 12), style.Radius(t.Radius), style.NoShrink(true))
+			newBtn.Children(func() {
+				ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+					ui.Icon(iconPlus).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.AccentText), style.NoShrink(true))
+					ui.Text(tr("新建任务")).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.AccentText), style.SingleLine(true))
+				})
+			})
+			newBtn.OnClick(func() {
+				a.openNewBoardTaskModal(boardTodo)
 			})
 		})
-		newBtn.OnClick(func() {
-			a.openNewBoardTaskModal(boardTodo)
-		})
-	})
 }
 
 func (a *app) boardControlBar() {
@@ -1495,7 +1481,11 @@ func (a *app) boardControlBar() {
 			}
 		})
 		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		capBox.Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.65)), style.When(func() bool { return quickEl.Focused() }, style.BorderWidth(1), style.BorderColor(style.Palette.Accent), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: style.Palette.Accent.Alpha(0.14)})), style.When(func() bool { return !(quickEl.Focused()) }, style.Hover(style.BorderWidth(1), style.BorderColor(style.Palette.TextMuted.Alpha(0.5)))))
+		capBox.Style(
+			style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.65)),
+			style.Hover(style.BorderColor(style.Palette.TextMuted.Alpha(0.5))),
+			style.FocusWithin(focusRingAttr()),
+		)
 		quickEl.OnShortcut(0, ui.KeyEnter, func() {
 			a.submitQuickBoardTask()
 		})

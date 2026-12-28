@@ -186,8 +186,7 @@ func (a *app) ringStatusControl(t *repoTab, key string) {
 	borderCol := style.Palette.Border
 	if warmGlow {
 		borderCol = wood.Alpha(0.35)
-		// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
-		row.Style(ui.GradientFill(ui.LinearGradient{From: wood.Alpha(0.10), To: style.Transparent, Angle: 110, Oklab: true}))
+		row.Style(style.Background(wood.Alpha(0.08)))
 	}
 	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
@@ -207,12 +206,8 @@ func (a *app) ringStatusControl(t *repoTab, key string) {
 		ui.Icon(iconTreeRings).Style(style.Width(16), style.Height(16), style.TextColor(wood), style.NoShrink(true))
 		ui.Text(tr("年轮")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
 		// TODO(mygo 1.0): .Background(dot) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		dotBox := ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.NoShrink(true))
-		if warmGlow {
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-			dotBox.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 4, Spread: 1, Color: dot.Alpha(0.35)}))
-		}
-		ui.Text(trMessage(short)).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.NoShrink(true))
+		ui.Text(trMessage(short)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 		ui.Icon(iconRingSettings).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 	})
 	// TODO(mygo 1.0): this handler changes t.ring.open, t.ring.err, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
@@ -324,7 +319,7 @@ func renderRuleDiff(diff string, th *ui.Theme) {
 		}
 		spans = append(spans, ui.Span{Text: line, Style: style.TextColor(color)})
 	}
-	ui.Spans(spans).Style(style.Font(currentMonoFont()), style.FontSize(11), style.LineHeight(1.45))
+	ui.Spans(spans).Style(style.Font(currentMonoFont()), style.FontSize(12), style.LineHeight(1.45))
 }
 
 func findRuleStatus(statuses []ruleFileStatus, target string) ruleFileStatus {
@@ -423,7 +418,7 @@ func (a *app) ringModal() {
 							ui.Text(tr("生效印章")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text))
 							chipSoft("ring-stamp-desc", t.ring.stamp.p.Description(), woodColor(th), false)
 						})
-						ui.Text(ttlText).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted))
+						ui.Text(ttlText).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 					})
 					if !container {
 						ui.Button(tr("清除印章")).Key("ring-clear-stamp").Disabled(t.ring.busy).Style(style.NoShrink(true)).OnClick(func() {

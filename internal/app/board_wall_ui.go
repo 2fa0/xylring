@@ -804,8 +804,7 @@ func (a *app) boardSwimlane(laneIdx int, lane *boardLaneLayout, stacked, filteri
 		if len(lane.cards) == 0 {
 			if !filtering {
 				ui.Row().Key("board-lane-empty-"+string(st)).Style(style.Width(style.Fill), style.Padding(24, 10), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.65)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(tr("暂无任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted.Alpha(0.65)), style.SingleLine(true))
+					ui.Text(tr("暂无任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				})
 			}
 			return
@@ -874,9 +873,8 @@ func (a *app) boardSwimlane(laneIdx int, lane *boardLaneLayout, stacked, filteri
 			Border.Alpha(0.35)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 			boardStatusDot(st, 8)
 			ui.Text(tr(boardStatusLabel(st))).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
-			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Textf("%d", len(lane.cards)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.
-				TextMuted.Alpha(0.85)), style.SingleLine(true))
+				TextMuted), style.SingleLine(true))
 			ui.Box().Style(style.Grow(1))
 			addBtn := ui.ButtonBase().Key("board-lane-add-"+string(st)).
 				Label(tr("新建任务")).Tooltip(tr("新建任务")).
@@ -959,9 +957,8 @@ func (a *app) boardHoldSection(holdTasks []boardTask, expanded, scrollable, side
 				ui.Icon(chev).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				boardStatusDot(boardHold, 7)
 				ui.Text(tr("挂起")).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-				// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Textf("%d", len(holdTasks)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.
-					TextMuted.Alpha(0.8)), style.SingleLine(true))
+					TextMuted), style.SingleLine(true))
 			})
 			// TODO(mygo 1.0): this handler changes a.board.holdExpanded, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			toggleBtn.OnClick(func() {
@@ -974,8 +971,7 @@ func (a *app) boardHoldSection(holdTasks []boardTask, expanded, scrollable, side
 			return
 		}
 		if len(holdTasks) == 0 {
-			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(tr("暂无挂起任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted.Alpha(0.8)), style.Padding(4, 10))
+			ui.Text(tr("暂无挂起任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.Padding(4, 10))
 			return
 		}
 		renderList := func() {
@@ -1048,9 +1044,8 @@ func (a *app) boardDoneSection(doneTasks []boardTask, expanded, scrollable, side
 				ui.Icon(chev).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				boardStatusDot(boardDone, 7)
 				ui.Text(tr("已完成")).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-				// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Textf("%d", len(doneTasks)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.
-					TextMuted.Alpha(0.8)), style.SingleLine(true))
+					TextMuted), style.SingleLine(true))
 			})
 			// TODO(mygo 1.0): this handler changes a.board.doneExpanded, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			toggleBtn.OnClick(func() {
@@ -1098,8 +1093,7 @@ func (a *app) boardDoneSection(doneTasks []boardTask, expanded, scrollable, side
 			return
 		}
 		if len(doneTasks) == 0 {
-			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(tr("暂无已完成任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted.Alpha(0.8)), style.Padding(4, 10))
+			ui.Text(tr("暂无已完成任务")).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.Padding(4, 10))
 			return
 		}
 		renderList := func() {
@@ -1145,8 +1139,7 @@ func (a *app) boardShelfRow(task boardTask, isDone bool) {
 		if a.board.repoFilter == "" && len(repos) > 0 {
 			boardRepoDot(repos[0], 6)
 		}
-		// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(task.ID).Style(style.Font(currentMonoFont()), style.FontSize(11.5), style.TextColor(style.Palette.TextMuted.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
+		ui.Text(task.ID).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 		titleCol := style.Palette.TextMuted
 		if !isDone {
 			titleCol = style.Palette.Text.Alpha(0.88)
@@ -1156,8 +1149,7 @@ func (a *app) boardShelfRow(task boardTask, isDone bool) {
 			boardPriorityPill(prefix+"prio-"+task.ID, task.Priority, 11)
 		}
 		if task.Archived {
-			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(tr("已归档")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted.Alpha(0.75)), style.SingleLine(true), style.NoShrink(true))
+			ui.Text(tr("已归档")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 		}
 		restoreBtn := ui.ButtonBase().Key(prefix+"restore-"+task.ID).
 			Label(tr("移回待办")).Tooltip(tr("移回待办")).
@@ -1347,7 +1339,6 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 	t := c.Theme()
 	selected := a.board.selectedID == task.ID
 	isFocus := task.Pinned && task.Status != boardDone && task.Status != boardHold
-	stCol := boardStatusColor(task.Status)
 
 	recentPulse := false
 	if ts, ok := a.board.recentUpdated[task.ID]; ok && time.Since(ts) < 12*time.Second {
@@ -1392,44 +1383,15 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 	switch {
 	case isFocus:
 		if t.Dark {
-			card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#23211D"), To: style.Hex("#1B1916"), Angle: 180}))
-			card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 245, 232, 0.08), Inset: true}))
+			card.Style(style.Background(style.Hex("#211F1B")))
 		} else {
-			card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#FFFCF6"), To: style.Hex("#FAF5EB"), Angle: 180}))
-			card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.95), Inset: true}))
+			card.Style(style.Background(style.Hex("#FFFCF6")))
 		}
 	case t.Dark:
-		// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
-		card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#1D2028"), To: style.Hex("#171920"), Angle: 180}))
-		// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.06), Inset: true}))
+		card.Style(style.Background(style.Hex("#1A1D24")))
 	default:
-		// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
-		card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#FFFFFF"), To: style.Hex("#FCFBF9"), Angle: 180}))
-		// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.95), Inset: true}))
+		card.Style(style.Background(style.Hex("#FFFFFF")))
 	}
-
-	card.Draw(func(p *ui.Painter, r ui.Rect) {
-		if r.W <= 0 || r.H <= 0 {
-			return
-		}
-		if task.Status == boardReview || task.Status == boardDoing {
-			glowAlpha := float32(0.065)
-			if t.Dark {
-				glowAlpha = 0.10
-			}
-			p.FillRadialGradient(r, ui.RadialGradient{
-				Center: ui.Point{X: 0.15, Y: 0.0},
-				Radius: 180,
-				Oklab:  true,
-				Stops: []ui.GradientStop{
-					{Color: stCol.Alpha(glowAlpha), At: 0},
-					{Color: style.Transparent, At: 1},
-				},
-			}, radius)
-		}
-	})
 
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	hovered, dragging := ui.NewSignal(false), ui.NewSignal(false)
@@ -1552,10 +1514,10 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 						if len(repos) > 1 {
 							repoText += fmt.Sprintf(" +%d", len(repos)-1)
 						}
-						ui.Text(repoText).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(mutedText), style.SingleLine(true), style.MinWidth(0))
+						ui.Text(repoText).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(mutedText), style.SingleLine(true), style.MinWidth(0))
 					}
 					// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(task.ID).Style(style.Font(currentMonoFont()), style.FontSize(11.5), style.TextColor(mutedText.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
+					ui.Text(task.ID).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(mutedText.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
 					if hero {
 						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						if chosen, branch := a.boardCardBranch(repos); branch != "" {
@@ -1571,7 +1533,7 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 								Children(func() {
 									boardRepoDot(chosen, 6)
 									ui.Icon(iconGitBranch).Style(style.Width(10.5), style.Height(10.5), style.TextColor(mutedText), style.NoShrink(true))
-									ui.Text(label).Style(style.FontSize(11), style.TextColor(mutedText), style.SingleLine(true))
+									ui.Text(label).Style(style.FontSize(12), style.TextColor(mutedText), style.SingleLine(true))
 								})
 						}
 					}
@@ -1651,7 +1613,7 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 							// TODO(mygo 1.0): .TextColor(dueFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Icon(iconCalendar).Style(style.Width(11), style.Height(11), style.TextColor(dueFg), style.NoShrink(true))
 							// TODO(mygo 1.0): .TextColor(dueFg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							lbl := ui.Text(dueText).Style(style.FontSize(11.5), style.TextColor(dueFg), style.FontFeatures("tnum"), style.SingleLine(true))
+							lbl := ui.Text(dueText).Style(style.FontSize(12), style.TextColor(dueFg), style.FontFeatures("tnum"), style.SingleLine(true))
 							if dueState == boardDueOverdue || dueState == boardDueToday {
 								// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
 								lbl.Style(style.FontWeight(600))
@@ -1662,7 +1624,7 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 						})
 					}
 					if task.Archived {
-						ui.Text(tr("已归档")).Style(style.FontSize(11.5), style.TextColor(mutedText), style.SingleLine(true))
+						ui.Text(tr("已归档")).Style(style.FontSize(12), style.TextColor(mutedText), style.SingleLine(true))
 					}
 				})
 			}
@@ -1690,7 +1652,7 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 							ui.Box().Key("board-card-chk-fill-"+task.ID).Style(style.Height(3), style.Width(style.Percent(pct)), style.Radius(1.5), style.Background(barCol), ui.Animate(&ui.Transition{Animation: boardSpring, Width: true, Colors: true}))
 						})
 						// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.85)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Textf("%d/%d", doneCount, len(checklist)).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(mutedText.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
+						ui.Textf("%d/%d", doneCount, len(checklist)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(mutedText.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
 					})
 					limit := min(len(checklist), 5)
 					for i := range limit {
@@ -1721,7 +1683,7 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 					}
 					if len(checklist) > 5 {
 						// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Textf("+%d", len(checklist)-5).Style(style.FontSize(11.5), style.TextColor(mutedText.Alpha(0.8)), style.Padding(1, 5), style.SingleLine(true))
+						ui.Textf("+%d", len(checklist)-5).Style(style.FontSize(12), style.TextColor(mutedText.Alpha(0.8)), style.Padding(1, 5), style.SingleLine(true))
 					}
 				})
 			} else if desc := strings.TrimSpace(task.Description); desc != "" {
@@ -1758,17 +1720,17 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 						)
 						cBtn.Children(func() {
 							ui.Icon(iconGitCommit).Style(style.Width(12), style.Height(12), style.TextColor(mutedText), style.NoShrink(true))
-							ui.Text(short).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(mutedText), style.SingleLine(true), style.NoShrink(true))
+							ui.Text(short).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(mutedText), style.SingleLine(true), style.NoShrink(true))
 							if link.Subject != "" {
 								// TODO(mygo 1.0): .TextColor(primaryText.Alpha(0.9)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Text(link.Subject).Style(style.FontSize(11.5), style.TextColor(primaryText.Alpha(0.9)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+								ui.Text(link.Subject).Style(style.FontSize(12), style.TextColor(primaryText.Alpha(0.9)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 							} else {
 								ui.Box().Style(style.Grow(1))
 							}
 							if link.Agent != "" {
 								// TODO(mygo 1.0): .Background(accentOnCard.Alpha(0.14)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Row().Style(style.Padding(1, 5), style.Radius(4), style.Background(accentOnCard.Alpha(0.14)), style.NoShrink(true)).Children(func() {
-									ui.Text(link.Agent).Style(style.FontSize(10.5), style.FontWeight(500), style.TextColor(accentOnCard), style.SingleLine(true))
+									ui.Text(link.Agent).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(accentOnCard), style.SingleLine(true))
 								})
 							}
 						})
@@ -1793,13 +1755,13 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 					ui.Row().Style(style.Width(style.Fill), style.Gap(5), style.Align(style.Center)).Children(func() {
 						if !isHuman {
 							ui.Icon(iconBot).Style(style.Width(11.5), style.Height(11.5), style.TextColor(accentOnCard), style.NoShrink(true))
-							ui.Text(who).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(accentOnCard), style.SingleLine(true))
+							ui.Text(who).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(accentOnCard), style.SingleLine(true))
 						} else {
-							ui.Text(who).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(mutedText), style.SingleLine(true))
+							ui.Text(who).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(mutedText), style.SingleLine(true))
 						}
 						if ts := latest.DisplayTime(); !ts.IsZero() {
 							// TODO(mygo 1.0): .TextColor(mutedText.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text("· "+formatBoardRelativeTime(ts)).Style(style.FontSize(11), style.TextColor(mutedText.Alpha(0.8)), style.SingleLine(true), style.NoShrink(true)).Tooltip(ts.Local().Format("2006-01-02 15:04:05"))
+							ui.Text("· "+formatBoardRelativeTime(ts)).Style(style.FontSize(12), style.TextColor(mutedText.Alpha(0.8)), style.SingleLine(true), style.NoShrink(true)).Tooltip(ts.Local().Format("2006-01-02 15:04:05"))
 
 						}
 						if recentPulse {

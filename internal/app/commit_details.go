@@ -165,7 +165,7 @@ func (a *app) commitDetailsInline(t *repoTab) {
 				case t.details != nil:
 					t.details.updateViewLanguage()
 					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Text(tr("完整提交信息")).Style(s.FontWeight(s.Bold), s.FontSize(12), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Text(tr("完整提交信息")).Style(s.FontWeight(600), s.FontSize(12), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 						copyIconButton("copy-commit-info", "复制完整信息", t.details.text())
 						closeBtn := ui.ButtonBase().Key(fmt.Sprintf("close-commit-details-%d", t.id)).Style(s.Padding(2), s.Radius(theme.Radius), s.Cursor(s.CursorPointer), s.NoShrink(true)).Tooltip(tr("收起信息")).Style(colorMotion())
 						closeBtn.Children(func() {

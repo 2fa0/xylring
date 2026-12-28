@@ -118,7 +118,7 @@ func (a *app) conflictResolveModal() {
 				s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
 				ui.Text(func() string { return tr("解决冲突") + " · " + p.filePath.Get() }).
-					Style(s.FontSize(14), s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+					Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				closeIconButton("conflict-resolve-close", tr("关闭对话框")).Disabled(p.saving).OnClick(func() {
 					if !p.saving.Peek() {
 						p.open.Set(false)
@@ -145,7 +145,7 @@ func (a *app) conflictResolveModal() {
 							s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 						).Children(func() {
 							ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-								ui.Text(fmt.Sprintf("#%d", blk.Index+1)).Style(s.FontSize(12), s.FontWeight(s.Bold), s.Grow(1))
+								ui.Text(fmt.Sprintf("#%d", blk.Index+1)).Style(s.FontSize(12), s.FontWeight(600), s.Grow(1))
 								ui.Button(choiceLabel(conflictOurs, oursLbl)).Key(fmt.Sprintf("cf-ours-%d", blk.Index)).Disabled(p.saving).OnClick(func() {
 									updateBlock(blk.Index, func(cb *conflictBlock) { cb.Choice = conflictOurs })
 								})
@@ -164,8 +164,8 @@ func (a *app) conflictResolveModal() {
 									})
 								})
 							})
-							ui.Text(blk.OursText).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.Accent))
-							ui.Text(blk.TheirsText).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.Warning))
+							ui.Text(blk.OursText).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.Accent))
+							ui.Text(blk.TheirsText).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.Warning))
 							if blk.Choice == conflictManual {
 								manualSig := ui.NewSignal(blk.ManualText)
 								ui.Watch(manualSig.Get, func(val, prev string) {
@@ -174,7 +174,7 @@ func (a *app) conflictResolveModal() {
 									}
 									updateBlock(blk.Index, func(cb *conflictBlock) { cb.ManualText = val })
 								})
-								ui.TextArea(manualSig).Key(fmt.Sprintf("cf-manual-text-%d", blk.Index)).Style(s.Font(currentMonoFont()), s.FontSize(11), s.Height(90), s.Width(s.Fill)).Disabled(p.saving)
+								ui.TextArea(manualSig).Key(fmt.Sprintf("cf-manual-text-%d", blk.Index)).Style(s.Font(currentMonoFont()), s.FontSize(12), s.Height(90), s.Width(s.Fill)).Disabled(p.saving)
 							}
 						})
 					}

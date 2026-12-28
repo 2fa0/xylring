@@ -540,7 +540,7 @@ func (a *app) boardSettings() {
 				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 					settingsName("数据目录")
 					if info.IsCustom {
-						chip("custom", tr("自定义"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
+						chip("custom", tr("自定义"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 12})
 					}
 				})
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -807,10 +807,10 @@ func (a *app) gitSettingRow(s *gitSettingsScope, i int, local bool) {
 		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			settingsName(def.label)
 			if f.changed() {
-				chip("changed", tr("已修改"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
+				chip("changed", tr("已修改"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 12})
 			} else if !f.enabled && previewOrigin != "" && previewScope != pageScope {
 				if scopeLabel := settingsScopeLabel(previewScope); scopeLabel != "" {
-					chip("scope", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 10}).Tooltip(previewOrigin)
+					chip("scope", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 12}).Tooltip(previewOrigin)
 				}
 			}
 		})
@@ -818,7 +818,7 @@ func (a *app) gitSettingRow(s *gitSettingsScope, i int, local bool) {
 		if overriddenByHigher {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				if scopeLabel := settingsScopeLabel(f.scope); scopeLabel != "" {
-					chip("scope-effective", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 10}).Tooltip(f.origin)
+					chip("scope-effective", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 12}).Tooltip(f.origin)
 				}
 				ui.Text(f.effective).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			})
@@ -894,14 +894,14 @@ func (a *app) gitChoiceSettingRow(s *gitSettingsScope, i int, local bool) {
 		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			settingsName(def.label)
 			if f.changed() {
-				chip("changed", tr("已修改"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 10})
+				chip("changed", tr("已修改"), chipStyle{Text: style.Palette.Accent, Background: style.Palette.Accent.Alpha(0.12), FontSize: 12})
 			}
 		})
 		if value != "" {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				if previewScope != pageScope {
 					if scopeLabel := settingsScopeLabel(previewScope); scopeLabel != "" {
-						chip("scope", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 10}).Tooltip(previewOrigin)
+						chip("scope", scopeLabel, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.4), FontSize: 12}).Tooltip(previewOrigin)
 					}
 				}
 				ui.Text(value).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))

@@ -13,25 +13,6 @@ import (
 
 func (a *app) boardDetailDrawer() {
 	c := ui.Current()
-	t := c.Theme()
-	// The drawer mounts before the board screen: read the file first so the
-	// selected task is there to show.
-	if !a.board.loaded {
-		a.ensureBoardLoaded()
-	}
-	idx := findBoardTaskIndex(a.board.file.Tasks, a.board.selectedID)
-	if idx < 0 {
-		a.board.selectedID = ""
-		return
-	}
-	task := a.board.file.Tasks[idx]
-	if a.board.editTaskID != task.ID {
-		a.syncBoardDrafts(task)
-		a.verifyBoardTaskCommits(task)
-	}
-
-	stCol := boardStatusColor(task.Status)
-	bandCol := stCol
 	h, _, _, _, _, _, _ := a.chromeMetrics()
 	drawerWidthSig := a.boardDrawerWidthSignal()
 	drawer := ui.Column().Key("board-detail-drawer").
@@ -41,16 +22,12 @@ func (a *app) boardDetailDrawer() {
 			}),
 			s.ZIndex(20), s.Radius(16), s.Background(s.Palette.Background),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.8)), s.Overflow(s.Clip)).
-		Style(boardDrawerMotion())
-	if t.Dark {
-		drawer.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: s.RGBA(255, 255, 255, 0.10), Inset: true})).
-			Style(s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: s.RGBA(0, 0, 0, 0.32)})).
-			Style(s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 42, Spread: -6, Color: s.RGBA(0, 0, 0, 0.50)}))
-	} else {
-		drawer.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: s.RGBA(255, 255, 255, 0.90), Inset: true})).
-			Style(s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: s.RGBA(15, 23, 42, 0.08)})).
-			Style(s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 42, Spread: -6, Color: s.RGBA(15, 23, 42, 0.16)}))
-	}
+		Style(boardDrawerMotion()).
+		Style(s.Shadow(
+			s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: s.LightDark(s.RGBA(255, 255, 255, 0.90), s.RGBA(255, 255, 255, 0.10)), Inset: true},
+			s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: s.LightDark(s.RGBA(15, 23, 42, 0.08), s.RGBA(0, 0, 0, 0.32))},
+			s.BoxShadow{X: 0, Y: 18, Blur: 42, Spread: -6, Color: s.LightDark(s.RGBA(15, 23, 42, 0.16), s.RGBA(0, 0, 0, 0.50))},
+		))
 	drawer.Children(func() {
 		// Left-edge resize handle (drag to resize, double-click to reset to default width)
 		var resizeFrom, resizeStartW float32
@@ -108,10 +85,40 @@ func (a *app) boardDetailDrawer() {
 					}),
 				).IgnoreInput(true)
 			})
-		// Top ambient drawer header
-		// TODO(mygo 1.0): .LinearGradient(ui.LinearGradient{From: bandCol.Alpha(0.09), To: s.Transparent, Angle: 180, Oklab: true}) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, ui.GradientFill(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .BorderColor(s.Palette.Border.Alpha(0.65)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Key("board-drawer-header").Style(s.Width(s.Fill), s.Padding(11, 18), s.Gap(6), s.Align(s.Center), ui.GradientFill(ui.LinearGradient{From: bandCol.Alpha(0.09), To: s.Transparent, Angle: 180, Oklab: true}), s.BorderColor(s.Palette.
+		ui.DynamicOn(a.windowDrawer.Get, func(d windowDrawer) {
+			a.enterRegion("drawer", func() {
+				a.boardDetailDrawerContent(d)
+			})
+		})
+	})
+}
+
+func (a *app) boardDetailDrawerContent(d windowDrawer) {
+	if d.id == "" {
+		return
+	}
+	c := ui.Current()
+	t := c.Theme()
+	// The drawer mounts before the board screen: read the file first so the
+	// selected task is there to show.
+	if !a.board.loaded {
+		a.ensureBoardLoaded()
+	}
+	idx := findBoardTaskIndex(a.board.file.Tasks, a.board.selectedID)
+	if idx < 0 {
+		a.board.selectedID = ""
+		return
+	}
+	task := a.board.file.Tasks[idx]
+	if a.board.editTaskID != task.ID {
+		a.syncBoardDrafts(task)
+		a.verifyBoardTaskCommits(task)
+	}
+
+	stCol := boardStatusColor(task.Status)
+	bandCol := stCol
+	ui.Column().Key("board-drawer-body").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+		ui.Row().Key("board-drawer-header").Style(s.Width(s.Fill), s.Padding(11, 18), s.Gap(6), s.Align(s.Center), s.Background(bandCol.Alpha(0.06)), s.BorderColor(s.Palette.
 			Border.Alpha(0.65)), s.NoShrink(true), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Row().Key("board-drawer-id").Style(s.Padding(3, 8), s.Radius(5), s.Background(s.Palette.Surface), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Text(task.ID).Style(s.Font(currentMonoFont()), s.FontSize(14), s.FontWeight(600), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
@@ -199,13 +206,13 @@ func (a *app) boardDetailDrawer() {
 					Placeholder(tr("输入任务标题")).OnSubmit(func() { a.commitBoardDrafts() }).Key("board-drawer-title").
 					Label(tr("标题")).
 					Ref(&a.board.titleInput).
-					Style(s.FontSize(20), s.FontWeight(700), s.Padding(5, 7), s.Radius(6), s.Width(s.Fill)).FocusRing(false).
+					Style(s.FontSize(20), s.FontWeight(600), s.Padding(5, 7), s.Radius(6), s.Width(s.Fill)).FocusRing(false).
 					Style(colorMotion())
 				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 				titleEl.Style(
+					s.BorderWidth(1), s.BorderColor(s.Transparent),
 					s.Hover(s.Background(s.Palette.Surface.Alpha(0.65))),
-					s.Focused(s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Accent),
-						s.Shadow(s.BoxShadow{Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})),
+					s.Focused(s.Background(s.Palette.Background), focusRingAttr()),
 				).OnFocusLeave(func() { a.commitBoardDrafts() })
 
 				// Compact metadata rows
@@ -394,7 +401,7 @@ func (a *app) boardDetailDrawer() {
 									ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(3), s.Radius(1.5), s.Background(s.Palette.Border.Alpha(0.5)), s.Overflow(s.Clip)).Children(func() {
 										ui.Box().Key("board-drawer-chk-fill").Style(s.Height(3), s.Width(s.Percent(pct)), s.Radius(1.5), s.Background(barCol), ui.Animate(&ui.Transition{Animation: boardSpring, Width: true, Colors: true}))
 									})
-									ui.Textf("%d/%d", doneCount, len(drawerChecklist)).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.
+									ui.Textf("%d/%d", doneCount, len(drawerChecklist)).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(s.Palette.
 										TextMuted), s.SingleLine(true), s.NoShrink(true))
 								})
 								for _, item := range drawerChecklist {
@@ -427,8 +434,7 @@ func (a *app) boardDetailDrawer() {
 						descEl.Style(
 							s.Background(s.Palette.Surface.Alpha(0.45)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.6)),
 							s.Hover(s.Background(s.Palette.Surface.Alpha(0.65)), s.BorderColor(s.Palette.Border)),
-							s.Focused(s.Background(s.Palette.Background), s.BorderColor(s.Palette.Accent),
-								s.Shadow(s.BoxShadow{Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})),
+							s.Focused(s.Background(s.Palette.Background), focusRingAttr()),
 						).OnFocusLeave(func() { a.commitBoardDrafts() })
 					})
 				})
@@ -503,9 +509,12 @@ func (a *app) boardDetailDrawer() {
 					}
 					composer := ui.Column().Key("board-drawer-note-box").Style(s.Width(s.Fill), s.Padding(9, 11), s.Gap(6), s.Radius(8)).Style(colorMotion()).
 						OnShortcut(commandModifier(), ui.KeyEnter, submitNote)
-					composerFocused := a.board.noteInput.Focused()
-					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-					composer.Style(s.Background(s.Palette.Surface.Alpha(0.45)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.6)), s.When(func() bool { return composerFocused }, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Shadow(s.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})), s.When(func() bool { return !(composerFocused) }, s.Hover(s.Background(s.Palette.Surface.Alpha(0.65)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))))
+					composer.Style(
+						s.Background(s.Palette.Surface.Alpha(0.45)),
+						s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.6)),
+						s.Hover(s.Background(s.Palette.Surface.Alpha(0.65)), s.BorderColor(s.Palette.Border)),
+						s.FocusWithin(s.Background(s.Palette.Background), focusRingAttr()),
+					)
 					notePreview := ui.NewSignal(false)
 					composer.Children(func() {
 						ui.DynamicOn(notePreview.Get, func(preview bool) {
@@ -616,7 +625,11 @@ func (a *app) boardNoteCard(task boardTask, idx int, n boardNote) {
 
 		switch {
 		case editing:
-			card.Style(s.Background(s.Palette.Background)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Accent)).Style(s.Shadow(s.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})).
+			card.Style(
+				s.Background(s.Palette.Background),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Accent),
+				s.FocusWithin(focusRingAttr()),
+			).
 				OnShortcut(commandModifier(), ui.KeyEnter, saveEdit).
 				OnShortcut(0, ui.KeyEscape, cancelEdit)
 		default:
@@ -666,9 +679,41 @@ func (a *app) boardNoteCard(task boardTask, idx int, n boardNote) {
 						a.board.editNoteInput.Focus()
 					})
 					delBtn := ui.ButtonBase().Key("board-note-del-" + n.ID).Label(tr("删除备注")).Tooltip(tr("删除备注"))
+					noteID := n.ID
+					taskID := task.ID
 					styleActionIcon(delBtn, iconTrash2, 22, 13, s.Palette.TextMuted, false).OnClick(func() {
-						a.board.deleteNoteTaskID = task.ID
-						a.board.deleteNoteID = n.ID
+						origin := a.boardWriteTarget()
+						var deletedNote boardNote
+						deletedIdx := -1
+						a.changeBoardTarget(origin, func(path boardWriteTarget) (boardFile, error) {
+							bf, _, n, i, err := boardDeleteNoteCapture(taskID, noteID, path)
+							if err == nil {
+								deletedNote = n
+								deletedIdx = i
+							}
+							return bf, err
+						}, func(err error) {
+							if err != nil {
+								a.setBanner(err.Error(), "")
+								return
+							}
+							if a.board.editingNoteID == noteID {
+								a.board.editingNoteID, a.board.editingNoteText = "", ""
+							}
+							a.showUndoAsync(tr("已删除备注"), "撤销", a.boardUndoScope(origin), 0, func(done func(bool)) {
+								a.changeBoardTarget(origin, func(path boardWriteTarget) (boardFile, error) {
+									bf, _, err := boardRestoreNote(taskID, deletedNote, deletedIdx, path)
+									return bf, err
+								}, func(rerr error) {
+									if rerr != nil {
+										a.setBanner(rerr.Error(), "")
+										done(a.boardWriteTarget() != origin)
+										return
+									}
+									done(true)
+								})
+							})
+						})
 					})
 				}
 			})

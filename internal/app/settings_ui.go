@@ -86,7 +86,7 @@ func (a *app) settingsDialog(title string, width, tall float32, busy bool, page 
 		panel.Children(func() {
 			ui.Row().Key("header").Style(s.Padding(12, 16), s.Gap(12), s.Align(s.Center), s.NoShrink(true), s.BorderColor(s.Palette.
 				Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
-				ui.Text(tr(title)).Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
+				ui.Text(tr(title)).Style(s.FontSize(14), s.FontWeight(600), s.Grow(1), s.MinWidth(0))
 				closeIconButton("dialog-close", tr("关闭对话框")).Disabled(busy).OnClick(func() {
 					a.closeSettings(false)
 				})

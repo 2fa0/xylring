@@ -14,6 +14,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// ColorMotion / FocusRingAttr live in uikit so input containers share one
+// accessible double-ring focus indicator (1.5px surface gap + outer Accent ring).
+func FocusRingAttr() style.Attr {
+	return style.Of(
+		style.BorderColor(style.Palette.Accent),
+		style.Shadow(
+			style.BoxShadow{Spread: 1.5, Color: style.Palette.Background},
+			style.BoxShadow{Spread: 3, Color: style.Palette.Accent.Alpha(0.75)},
+		),
+	)
+}
+
 // StyleActionIcon keeps MyGo's button semantics and shares the app's visual treatment.
 func StyleActionIcon(b ui.Element, icon *ui.SVG, box, glyph float32, foreground style.Color, active bool) ui.Element {
 	if active {
@@ -139,7 +151,7 @@ func Modal(key string, visible *ui.Signal[bool], title string, width, tall float
 				style.Padding(12, 16), style.Gap(12), style.Align(style.Center), style.NoShrink(true),
 				style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
-				ui.Text(i18n.Tr(title)).Style(style.FontSize(14), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+				ui.Text(i18n.Tr(title)).Style(style.FontSize(14), style.FontWeight(600), style.Grow(1), style.MinWidth(0))
 				CloseIconButton("dialog-close", i18n.Tr("关闭对话框")).Disabled(busy).OnClick(func() {
 					visible.Set(false)
 				})
@@ -280,7 +292,7 @@ func CopyTextButton(key, name, content string) ui.Element {
 func KbdHint(key, keys string) ui.Element {
 	e := ui.Row().Key(key).Style(style.Padding(2, 5), style.Radius(4), style.NoShrink(true), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border))
 	e.Children(func() {
-		ui.Text(keys).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		ui.Text(keys).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 	})
 	return e
 }
@@ -311,6 +323,6 @@ func PathBreadcrumb(key, path string) ui.Element {
 	if dir != "" {
 		spans = append(spans, ui.Span{Text: dir, Style: style.TextColor(style.Palette.TextMuted)})
 	}
-	spans = append(spans, ui.Span{Text: name, Style: style.Of(style.TextColor(style.Palette.Text), style.FontWeight(700))})
+	spans = append(spans, ui.Span{Text: name, Style: style.Of(style.TextColor(style.Palette.Text), style.FontWeight(600))})
 	return ui.Spans(spans).Key(key).Tooltip(path).Style(style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 }

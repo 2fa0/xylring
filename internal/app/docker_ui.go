@@ -165,7 +165,7 @@ func (a *app) dockerRepoModal() {
 		if d.context.Name != "" {
 			ui.Row().Key("docker-context").Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconContainer).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-				ui.Text(dockerContextLabel(d.context)).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
+				ui.Text(dockerContextLabel(d.context)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
 			})
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -173,6 +173,12 @@ func (a *app) dockerRepoModal() {
 			emptyHint("docker-no-containers", emptyHintProps{
 				Icon:  iconContainer,
 				Title: tr("没有运行中的容器"),
+				Action: func() {
+					ui.Button(tr("刷新")).Key("docker-refresh-empty").OnClick(func() {
+						a.docker.open = false
+						a.openDockerRepoDialog()
+					})
+				},
 			})
 		} else {
 			ui.Text(tr("运行中的容器")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
@@ -189,7 +195,7 @@ func (a *app) dockerRepoModal() {
 						ui.Icon(iconContainer).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 						// 一行只放主文案和一个类型标记：镜像说明这是哪类容器。
 						ui.Text(container.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true), s.MinWidth(0), s.Grow(1))
-						ui.Text(container.Image).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MaxWidth(s.Percent(45)), s.NoShrink(true))
+						ui.Text(container.Image).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MaxWidth(s.Percent(45)), s.NoShrink(true))
 						if selected {
 							ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Accent), s.NoShrink(true))
 						}

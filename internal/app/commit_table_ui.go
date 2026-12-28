@@ -12,19 +12,31 @@ import (
 )
 
 func (a *app) graphScreen() {
-	c := ui.Current()
 	tab := a.activeTab()
 	hasDiff := a.hasInspectDiff(tab)
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	winW := c.Size().Peek().Width
+	onGraph := tab == nil || tab.contentTab == 0
+	exitingDiff := onGraph && tab != nil && a.lastGraphTabID == tab.id && a.lastGraphWasDiff && !hasDiff
+	if onGraph {
+		if exitingDiff {
+			a.exitingDiffTabID = tab.id
+		} else {
+			a.exitingDiffTabID = 0
+		}
+	}
 
 	main := func() {
 		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-		ui.Column().Key("workspace-main").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(workspaceMainMotion()).Children(func() {
+		ws := ui.Column().Key("workspace-main").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+		if !exitingDiff {
+			ws.Style(workspaceMainMotion())
+		}
+		ws.Children(func() {
 			if tab != nil {
 				a.fileTabBar(tab)
 				a.globalAlertBanner(tab)
 				if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
+					a.lastGraphTabID = tab.id
+					a.lastGraphWasDiff = true
 					fileTab := tab.fileTabs[tab.contentTab-1]
 					ui.Column().Key(fmt.Sprintf("file-pane-%d", fileTab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(a.enterIn(fmt.Sprintf("file-pane-%d", fileTab.id))).Children(func() {
 						a.fileTabPane(tab, fileTab)
@@ -35,32 +47,42 @@ func (a *app) graphScreen() {
 					a.dockerWriteGuardBanner(tab)
 					a.operationBanner(tab)
 				}
+				if tab.sourceMode {
+					a.lastGraphTabID = tab.id
+					a.lastGraphWasDiff = false
+					ui.Column().Key(fmt.Sprintf("source-pane-%d", tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+						a.sourceScreen(tab)
+					})
+					return
+				}
 				if hasDiff {
 					if tab.comparison != nil {
 						a.comparisonBanner(tab)
 					}
+					a.lastGraphTabID = tab.id
+					a.lastGraphWasDiff = true
 					a.inspectBottomPane(tab)
 					a.maybeInspectOrCompare(tab)
 					return
 				}
 			}
-			ui.Column().Key("history-pane").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(historyPaneMotion()).Children(func() {
+			if tab != nil {
+				a.lastGraphTabID = tab.id
+				a.lastGraphWasDiff = false
+			} else {
+				a.lastGraphTabID = 0
+				a.lastGraphWasDiff = false
+			}
+			pane := ui.Column().Key("history-pane").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+			if !exitingDiff {
+				pane.Style(historyPaneMotion())
+			}
+			pane.Children(func() {
 				a.graphMain(false)
 			})
 		})
 	}
-	if !a.repoSidebarVisible(winW, tab) {
-		main()
-		return
-	}
-	if a.repoSplit <= 0 {
-		a.repoSplit = defaultSidebarWidth
-	}
-	// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep a.repoSplit in a *ui.Signal and pass it
-	ui.Split(draftSignal(&a.repoSplit), func() {
-		a.repoList()
-	}, main).Key("repo-split").
-		Style(s.Grow(1), s.MinHeight(0))
+	main()
 }
 
 func (a *app) graphMain(includeBottom bool) {
@@ -73,7 +95,7 @@ func (a *app) graphMain(includeBottom bool) {
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if tab.unavailable {
 		ui.Column().Key("repo-unavailable").Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(12)).Children(func() {
-			ui.Text(tr("仓库不可用")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
+			ui.Text(tr("仓库不可用")).Style(s.FontWeight(600), s.TextColor(s.Palette.Danger))
 			ui.Text(trMessage(tab.err)).Style(s.FontSize(13), s.Width(s.Fill), s.MaxWidth(560))
 			ui.Button(tr("重新检查")).Key("repo-retry").Disabled(tab.loading).OnClick(func() {
 				a.reload(tab)
@@ -135,7 +157,7 @@ func (a *app) commitPane(tab *repoTab, includeBottom bool) {
 	}
 	columns := a.commitColumns(tab)
 	mainW := a.workspaceMainWidth()
-	tableMainW := mainW - a.rightInspectorWidth(tab, mainW)
+	tableMainW := mainW
 	syncCommitTableFlex(tab, tableMainW, columns)
 	subjectColW := a.subjectColumnWidth(columns)
 	hasRefsCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
@@ -144,12 +166,21 @@ func (a *app) commitPane(tab *repoTab, includeBottom bool) {
 	hasProvCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
 		return col.ID == "provenance"
 	})
+	hasRight := a.hasRightInspector(tab)
+	var rightWidthSig *ui.Signal[float32]
+	if hasRight {
+		rightWidthSig = ui.NewSignal(a.inspectFilesPaneWidth(tab, mainW))
+	}
 	graph := func() {
 		if a.win != nil {
 			a.loadVisibleHistoryStats(tab)
 		}
 		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-		ui.Column().Key("commit-graph-host").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(commitGraphMotion(tab.id)).Children(func() {
+		col := ui.Column().Key("commit-graph-host").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+		if a.exitingDiffTabID != tab.id {
+			col.Style(commitGraphMotion(tab.id))
+		}
+		col.Children(func() {
 			if tab.rows() == 0 && !tab.loading {
 				a.commitListEmpty(tab).Style(s.Grow(1))
 				return
@@ -162,35 +193,130 @@ func (a *app) commitPane(tab *repoTab, includeBottom bool) {
 					ui.Themed(listTheme()).Key("commit-selection-theme").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 						a.mountCommitTable(tab, columns, subjectColW, hasRefsCol, hasProvCol)
 					})
-					a.commitScrollTopButton(tab)
+					a.commitScrollTopButton(tab, rightWidthSig)
 				})
 				a.commitTableFooter(tab)
 			})
 		})
 	}
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if a.hasRightInspector(tab) {
-		rightW := a.rightInspectorWidth(tab, mainW)
-		leftW := float32(600)
-		if mainW > 0 {
-			leftW = max(float32(280), mainW-rightW)
-		}
-		left := ui.NewSignal(leftW)
-		// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep leftW in a *ui.Signal and pass it
-		// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
-		ui.Split(left, graph, func() {
-			a.inspectFilesPane(tab)
-		}).Reset(max(float32(280), mainW-defaultInspectorWidth)).
-			Key(fmt.Sprintf("inspect-right-split-%d", tab.id)).Style(s.Grow(1), s.MinHeight(0))
-		ui.Watch(left.Get, func(value, previous float32) {
-			if mainW > 0 && value != previous && value != leftW {
-				maxRight := max(float32(240), mainW-280)
-				tab.inspectSplit = max(float32(240), min(mainW-value, maxRight))
-			}
+	if hasRight {
+		ui.Column().Key(fmt.Sprintf("commit-pane-host-%d", tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+			graph()
+			a.floatingRightInspector(tab, mainW, rightWidthSig)
 		})
 	} else {
 		graph()
 	}
+}
+
+func (a *app) clampFloatingInspectorWidth(tab *repoTab, desired, winW, fallbackMainW float32) float32 {
+	avail := winW
+	if avail > 0 && a.repoSidebarVisible(avail, tab) {
+		split := a.repoSplit
+		if split <= 0 {
+			split = defaultSidebarWidth
+		}
+		avail -= split
+	}
+	if avail <= 0 {
+		avail = fallbackMainW
+	}
+	if avail > 0 {
+		maxW := max(float32(240), avail-280)
+		return max(float32(240), min(desired, maxW))
+	}
+	return max(float32(240), desired)
+}
+
+func (a *app) floatingRightInspector(tab *repoTab, mainW float32, widthSig *ui.Signal[float32]) {
+	c := ui.Current()
+	t := c.Theme()
+	drawer := ui.Column().Key(fmt.Sprintf("inspect-right-drawer-%d", tab.id)).
+		Style(
+			s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0),
+			s.Width(func() s.Length {
+				return s.Px(a.clampFloatingInspectorWidth(tab, widthSig.Get(), c.Size().Get().Width, mainW))
+			}),
+			s.ZIndex(15), s.Background(s.Palette.Background), s.Overflow(s.Clip),
+		)
+	if a.exitingDiffTabID != tab.id {
+		drawer.Style(floatingInspectorMotion())
+	}
+	if t.Dark {
+		drawer.Style(
+			s.Shadow(
+				s.BoxShadow{X: -1, Y: 0, Blur: 4, Spread: 0, Color: s.RGBA(0, 0, 0, 0.30)},
+				s.BoxShadow{X: -10, Y: 0, Blur: 28, Spread: -6, Color: s.RGBA(0, 0, 0, 0.50)},
+			),
+		)
+	} else {
+		drawer.Style(
+			s.Shadow(
+				s.BoxShadow{X: -1, Y: 0, Blur: 4, Spread: 0, Color: s.RGBA(15, 23, 42, 0.06)},
+				s.BoxShadow{X: -10, Y: 0, Blur: 28, Spread: -6, Color: s.RGBA(15, 23, 42, 0.14)},
+			),
+		)
+	}
+	drawer.Children(func() {
+		var resizeFrom, resizeStartW float32
+		resizing := ui.NewSignal(false)
+		resizeHover := ui.NewSignal(false)
+		ui.Box().Key(fmt.Sprintf("inspect-right-resize-handle-%d", tab.id)).
+			Label(tr("调整详情面板宽度")).
+			Tooltip(tr("拖拽调整宽度（双击恢复默认）")).
+			Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(8),
+				s.ZIndex(20), s.Cursor(s.CursorResizeEW),
+				s.Align(s.Center), s.Justify(s.Center),
+			).
+			OnHover(resizeHover.Set).
+			OnPointer(func(ev ui.PointerEvent) {
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button != 0 {
+						return
+					}
+					if ev.Clicks >= 2 {
+						resizing.Set(false)
+						tab.inspectSplit = 0
+						next := a.clampFloatingInspectorWidth(tab, defaultInspectorWidth, c.Size().Peek().Width, mainW)
+						widthSig.Set(next)
+						return
+					}
+					resizeFrom = ev.Window.X
+					resizeStartW = a.clampFloatingInspectorWidth(tab, widthSig.Peek(), c.Size().Peek().Width, mainW)
+					resizing.Set(true)
+				case ui.PointerMove:
+					if !resizing.Peek() {
+						return
+					}
+					next := a.clampFloatingInspectorWidth(tab, resizeStartW+resizeFrom-ev.Window.X, c.Size().Peek().Width, mainW)
+					tab.inspectSplit = next
+					widthSig.Set(next)
+				case ui.PointerRelease, ui.PointerCancel:
+					if !resizing.Peek() {
+						return
+					}
+					resizing.Set(false)
+				}
+			}).
+			Children(func() {
+				ui.Box().Style(
+					s.Width(3), s.Height(36), s.Radius(1.5),
+					s.Background(func() s.Color {
+						if resizing.Get() {
+							return s.Palette.Accent
+						}
+						if resizeHover.Get() {
+							return s.Palette.TextMuted.Alpha(0.55)
+						}
+						return s.Transparent
+					}),
+				).IgnoreInput(true)
+			})
+		a.inspectFilesPane(tab)
+	})
 }
 
 // commitListEmpty says why the graph has no rows, and how to widen a filter
@@ -245,7 +371,9 @@ func (a *app) searchFilterBanner(tab *repoTab) {
 
 const commitScrollTopThreshold = 8
 
-func (a *app) commitScrollTopButton(tab *repoTab) {
+func (a *app) commitScrollTopButton(tab *repoTab, rightWidthSig *ui.Signal[float32]) {
+	c := ui.Current()
+	fallbackMainW := a.workspaceMainWidth()
 	ui.Show(func() bool {
 		if tab.list.scroll == nil {
 			return false
@@ -258,7 +386,14 @@ func (a *app) commitScrollTopButton(tab *repoTab) {
 		bg := s.LightDark(s.Palette.Background, s.Palette.Surface)
 		b := ui.ButtonBase().Key(fmt.Sprintf("commit-scroll-top-%d", tab.id)).
 			Label(tr("回到顶部")).Tooltip(tr("回到顶部")).
-			Style(s.Position(s.Absolute), s.Right(18), s.Bottom(14), s.ZIndex(5),
+			Style(s.Position(s.Absolute),
+				s.Right(func() s.Length {
+					if rightWidthSig == nil {
+						return s.Px(18)
+					}
+					return s.Px(18 + a.clampFloatingInspectorWidth(tab, rightWidthSig.Get(), c.Size().Get().Width, fallbackMainW))
+				}),
+				s.Bottom(14), s.ZIndex(5),
 				s.Width(30), s.Height(30), s.Radius(15), s.Align(s.Center), s.Justify(s.Center),
 				s.NoShrink(true), s.Cursor(s.CursorPointer), a.enterIn(fmt.Sprintf("commit-scroll-top-%d", tab.id)),
 				s.Background(bg), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
@@ -439,8 +574,7 @@ func (a *app) workspaceMainWidth() float32 {
 }
 
 func (a *app) commitTableWidth(tab *repoTab) float32 {
-	mainW := a.workspaceMainWidth()
-	return mainW - a.rightInspectorWidth(tab, mainW)
+	return a.workspaceMainWidth()
 }
 
 func commitColumnsMask(columns []ui.TableColumn) uint8 {
@@ -592,7 +726,7 @@ func (a *app) renderProvenancePill(tab *repoTab, item *commit, selected bool, ma
 	}
 	pill.Children(func() {
 		// TODO(mygo 1.0): .TextColor(tagCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(label).Style(s.SingleLine(true), s.FontSize(11), s.FontWeight(500), s.TextColor(tagCol))
+		ui.Text(label).Style(s.SingleLine(true), s.FontSize(12), s.FontWeight(500), s.TextColor(tagCol))
 	})
 }
 
@@ -730,7 +864,7 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 						Text:       col,
 						Background: col.Alpha(0.12),
 						Border:     col.Alpha(0.32),
-						FontSize:   11.5,
+						FontSize:   12,
 					})
 				}
 				ui.Box().Style(s.Grow(1), s.MinWidth(0))
@@ -932,7 +1066,7 @@ func (a *app) renderCommitRefBadges(tab *repoTab, item *commit, color, muted s.C
 			})
 			if len(b.remotes) > 0 && (!hasMore && (!inline || subjectColW >= 360)) {
 				pill.Children(func() {
-					ui.Text("· "+strings.Join(b.remotes, ",")).Style(s.FontSize(11), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.TextColor(muted))
+					ui.Text("· "+strings.Join(b.remotes, ",")).Style(s.FontSize(12), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.TextColor(muted))
 				})
 			}
 		case refRemote:

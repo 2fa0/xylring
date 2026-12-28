@@ -35,6 +35,13 @@ func diffPaneMotion() style.Attr {
 	)
 }
 
+func floatingInspectorMotion() style.Attr {
+	return style.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionPane, Ease: ui.EaseOut}, Pose: true, Opacity: true}),
+		style.Enter(style.X(16), style.Opacity(0)),
+	)
+}
+
 func historyPaneMotion() style.Attr {
 	// 保持不透明，避免对整页提交图谱创建全窗离屏渲染目标。
 	return style.Of(
@@ -139,10 +146,12 @@ func (a *app) inspectFilesPane(t *repoTab) {
 	}
 	inDiff := a.hasInspectDiff(t)
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-	col := ui.Column().Key(fmt.Sprintf("inspect-files-pane-%d", t.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Style(inspectFilesMotion(inDiff))
+	col := ui.Column().Key(fmt.Sprintf("inspect-files-pane-%d", t.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Background(style.Palette.Background), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1))
+	if inDiff {
+		col.Style(inspectFilesMotion(true))
+	}
 	col.Children(func() {
-		// TODO(mygo 1.0): .LinearGradient(ui.LinearGradient{From: tint.Alpha(alpha), To: style.Transparent, Angle: 180, Oklab: true}) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, ui.GradientFill(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Column().Key("inspect-files-header-band").Style(style.Width(style.Fill), style.NoShrink(true), ui.GradientFill(ui.LinearGradient{From: tint.Alpha(alpha), To: style.Transparent, Angle: 180, Oklab: true})).
+		ui.Column().Key("inspect-files-header-band").Style(style.Width(style.Fill), style.NoShrink(true), style.Background(tint.Alpha(alpha*0.7))).
 			Children(func() {
 				a.fileListHeader(t)
 				if !t.worktree {
@@ -251,7 +260,7 @@ func (a *app) noteInputBar(t *repoTab) {
 		Border), style.BorderWidth(1, 0, 0, 0)).Style(a.enterIn("diff-note-bar")).
 		OnShortcut(commandModifier(), ui.KeyEnter, save).OnShortcut(0, ui.KeyEscape, cancel)
 	bar.Children(func() {
-		ui.Textf("L%d", n.Line).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.Textf("L%d", n.Line).Style(style.Font(currentMonoFont()), style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep n.Text in a *ui.Signal and pass it
 		input = ui.TextInput(draftSignal(&n.Text)).Placeholder(tr("写一条笔记")).Key("diff-note-input").Label(tr("笔记")).Style(style.Grow(1), style.MinWidth(80)).AutoFocus()
 		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
@@ -311,7 +320,7 @@ func (a *app) commitSummaryCard(t *repoTab) {
 						return tr("收起信息")
 					}
 					return tr("完整信息")
-				}).Style(style.FontSize(11), style.SingleLine(true))
+				}).Style(style.FontSize(12), style.SingleLine(true))
 			})
 			btn.OnClick(func() {
 				a.toggleDetails(t)
@@ -335,7 +344,7 @@ func (a *app) commitSummaryCard(t *repoTab) {
 						// TODO(mygo 1.0): .TextColor(stCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Icon(iconKanban).Style(style.Width(11), style.Height(11), style.TextColor(stCol), style.NoShrink(true))
 						// TODO(mygo 1.0): .TextColor(stCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(taskCopy.ID).Style(style.Font(currentMonoFont()), style.FontSize(11), style.FontWeight(600), style.TextColor(stCol), style.SingleLine(true))
+						ui.Text(taskCopy.ID).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(600), style.TextColor(stCol), style.SingleLine(true))
 					})
 					tBtn.OnClick(func() {
 						a.openBoard()
@@ -378,7 +387,7 @@ func (a *app) mergeParentBar(t *repoTab) {
 		pillActiveBg = style.Hex("#232630")
 	}
 	ui.Row().Key(fmt.Sprintf("merge-parent-bar-%d", t.id)).Style(style.Width(style.Fill), style.Padding(2, 8, 6, 8), style.Gap(6), style.Align(style.Center), style.Wrap(true), style.NoShrink(true)).Children(func() {
-		ui.Text(tr("对比")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.Text(tr("对比")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		// TODO(mygo 1.0): ui.SegmentedBase takes a signal in 1.0, not a pointer: keep selected in a *ui.Signal and pass it
 		parent := ui.NewSignal(selected)
 		seg := ui.SegmentedBase(parent)
@@ -433,7 +442,7 @@ func (a *app) mergeParentBar(t *repoTab) {
 						fg = style.Palette.Text
 						weight = 600
 					}
-					ui.Text(label).Style(style.Font(currentMonoFont()), style.FontSize(11.5), style.FontFeatures("tnum"), style.FontWeight(style.Weight(weight)), style.TextColor(fg), style.SingleLine(true), style.ZIndex(1))
+					ui.Text(label).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontFeatures("tnum"), style.FontWeight(style.Weight(weight)), style.TextColor(fg), style.SingleLine(true), style.ZIndex(1))
 				})
 			}
 		})
@@ -441,8 +450,8 @@ func (a *app) mergeParentBar(t *repoTab) {
 		seg.Group.OnChange(func() {
 			a.switchInspectParent(t, item, parent.Peek())
 		})
-		ui.Text("→").Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-		ui.Text(shortHash(item.hash)).Style(style.Font(currentMonoFont()), style.FontSize(11.5), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+		ui.Text("→").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.Text(shortHash(item.hash)).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 	})
 }
 
@@ -485,7 +494,7 @@ func (a *app) fileListHeader(t *repoTab) {
 						// TODO(mygo 1.0): .WidthPercent(pct) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().Key("file-review-progress-fill").Style(style.Height(3), style.Width(style.Percent(pct)), style.Radius(1.5), style.Background(barCol), ui.Animate(&ui.Transition{Animation: uiSpring, Width: true, Colors: true}))
 					})
-					ui.Textf(tr("%d/%d 已读"), viewed, total).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					ui.Textf(tr("%d/%d 已读"), viewed, total).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				})
 			}
 		})
@@ -533,8 +542,7 @@ func (a *app) fileFilterBar(t *repoTab) {
 					style.Align(style.Center), style.Radius(14), style.Background(style.Palette.Background),
 					style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.75)),
 					style.Hover(style.BorderColor(style.Palette.TextMuted)),
-					style.FocusWithin(style.BorderColor(style.Palette.Accent),
-						style.Shadow(style.BoxShadow{Spread: 2, Color: style.Palette.Accent.Alpha(0.14)})),
+					style.FocusWithin(focusRingAttr()),
 					colorMotion(),
 				).Children(func() {
 				ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
@@ -549,7 +557,7 @@ func (a *app) fileFilterBar(t *repoTab) {
 							_ = t.fileListRevision.Get()
 						}
 						return fmt.Sprintf("%d/%d", len(t.filteredFileIndices()), len(t.compareFiles))
-					}).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					}).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 					closeIconButton(fmt.Sprintf("clear-file-filter-%d", t.id), tr("清除过滤")).OnClick(func() {
 						t.setFileFilter("")
 						input.Focus()
@@ -591,15 +599,15 @@ func (a *app) fileDiffHeader(t *repoTab) {
 				fileStatusMark(f)
 				// 列表藏起来时（放大阅读）这里补一句这是哪一侧，不然两行看着一样。
 				if f.side != sideNone && t.diffMaximized {
-					ui.Text(fileSideTitle(f.side)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					ui.Text(fileSideTitle(f.side)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				}
-				ui.Text(base).Style(style.FontWeight(style.Bold), style.FontSize(12), style.SingleLine(true), style.NoShrink(true))
+				ui.Text(base).Style(style.FontWeight(600), style.FontSize(12), style.SingleLine(true), style.NoShrink(true))
 				if dir != "" && dir != "." {
-					ui.Text(dir).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+					ui.Text(dir).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 				}
 			})
 		} else if t.worktree {
-			ui.Text(tr("选择文件")).Style(style.FontWeight(style.Bold), style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+			ui.Text(tr("选择文件")).Style(style.FontWeight(600), style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 		}
 		ui.Box().Style(style.Grow(1))
 		if t.imageDiff != nil {
@@ -681,7 +689,7 @@ func (a *app) prepareDiffNotes(t *repoTab, d *editor.DiffState) {
 // renderDiffNote 在行下画出笔记正文。
 func renderDiffNote(n diffNote) {
 	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 8), style.Align(style.Center)).Children(func() {
-		ui.Text(n.Text).Style(style.FontSize(11), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(n.Text)
+		ui.Text(n.Text).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(n.Text)
 	})
 }
 
@@ -796,7 +804,7 @@ func (a *app) diffIgnoreWhitespaceToggle(t *repoTab) {
 		ui.ButtonBase().Key("diff-ignore-whitespace").Style(style.Height(24), style.Padding(0, 9), style.Radius(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(tr("忽略空白")).
 			Tooltip(tr("忽略空白差异需要本机 Git")).
 			Disabled(true).Children(func() {
-			ui.Text(tr("忽略空白")).Style(style.FontSize(11), style.SingleLine(true))
+			ui.Text(tr("忽略空白")).Style(style.FontSize(12), style.SingleLine(true))
 		})
 		return
 	}
@@ -806,7 +814,7 @@ func (a *app) diffIgnoreWhitespaceToggle(t *repoTab) {
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	btn.Style(style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.8)), style.When(func() bool { return a.diffIgnoreWhitespace }, style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4))), style.When(func() bool { return !(a.diffIgnoreWhitespace) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))), style.When(func() bool { return !(a.diffIgnoreWhitespace) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
 	btn.Children(func() {
-		ui.Text(tr("忽略空白")).Style(style.FontSize(11), style.SingleLine(true))
+		ui.Text(tr("忽略空白")).Style(style.FontSize(12), style.SingleLine(true))
 	})
 	// TODO(mygo 1.0): this handler changes a.diffIgnoreWhitespace, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	btn.OnClick(func() {
@@ -824,7 +832,7 @@ func (a *app) diffWrapToggle() {
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	btn.Style(style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.8)), style.When(func() bool { return a.diffWrap }, style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4))), style.When(func() bool { return !(a.diffWrap) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))), style.When(func() bool { return !(a.diffWrap) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
 	btn.Children(func() {
-		ui.Text(tr("折行")).Style(style.FontSize(11), style.SingleLine(true))
+		ui.Text(tr("折行")).Style(style.FontSize(12), style.SingleLine(true))
 	})
 	// TODO(mygo 1.0): this handler changes a.diffWrap, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	btn.OnClick(func() {
@@ -868,14 +876,14 @@ func (a *app) comparisonBanner(tab *repoTab) {
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
 	ui.Row().Key("comparison-banner").Style(style.Width(style.Fill), style.Padding(6, 12), style.Gap(10), style.Align(style.Center), style.NoShrink(true), style.Background(style.Palette.Accent.Alpha(0.08)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.2))).Style(a.enterIn("comparison-banner")).Children(func() {
 		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).Children(func() {
-			ui.Text(tr("对比模式")).Style(style.FontWeight(style.Bold), style.FontSize(12), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+			ui.Text(tr("对比模式")).Style(style.FontWeight(600), style.FontSize(12), style.TextColor(style.Palette.Accent), style.NoShrink(true))
 			ui.Text("·").Style(style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-			ui.Text(fromText).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-			ui.Text("⇄").Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(style.Palette.Accent), style.NoShrink(true))
-			ui.Text(toText).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+			ui.Text(fromText).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+			ui.Text("⇄").Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+			ui.Text(toText).Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if cmp.threeDot {
-				ui.Text(tr("(三点)")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				ui.Text(tr("(三点)")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 			}
 		})
 
@@ -894,7 +902,7 @@ func (a *app) fileListTitle(t *repoTab) {
 	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch {
 	case t.worktree:
-		ui.Text(tr("未提交改动")).Style(style.FontWeight(style.Bold), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+		ui.Text(tr("未提交改动")).Style(style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 	case t.comparison != nil:
 		from, to := t.comparison.fromLabel, t.comparison.toLabel
 		if from == "" {
@@ -920,7 +928,7 @@ func (a *app) fileListTitle(t *repoTab) {
 				text = tr("（无说明）")
 			}
 		}
-		title := ui.Text(text).Style(style.FontWeight(style.Bold), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(text)
+		title := ui.Text(text).Style(style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(text)
 		if row >= 0 {
 			title.ContextMenu(func(m *ui.Menu) {
 				a.commitRowMenu(m, t, row)

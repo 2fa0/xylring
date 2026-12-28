@@ -32,8 +32,7 @@ func omniSearchField(tab *repoTab, submit func()) ui.Element {
 	root := ui.Row().Key("search-field").Style(s.Grow(1), s.MinWidth(0), s.Height(30), s.Padding(0, 6), s.Gap(4),
 		s.Align(s.Center), s.Radius(15), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Hover(s.BorderColor(s.Palette.TextMuted)),
-		s.FocusWithin(s.BorderColor(s.Palette.Accent),
-			s.Shadow(s.BoxShadow{Spread: 2, Color: s.Palette.Accent.Alpha(0.15)})),
+		s.FocusWithin(focusRingAttr()),
 		colorMotion(),
 	)
 	var input ui.Element

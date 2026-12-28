@@ -140,7 +140,7 @@ func (a *app) squashModal() {
 			ui.Row().Style(s.Padding(12, 16), s.Gap(8), s.Align(s.Center),
 				s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
-				ui.Text(tr("合并连续提交")).Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
+				ui.Text(tr("合并连续提交")).Style(s.FontSize(14), s.FontWeight(600), s.Grow(1), s.MinWidth(0))
 				closeIconButton("squash-close", tr("关闭对话框")).Disabled(p.busy).OnClick(func() {
 					if !p.busy.Peek() {
 						p.open.Set(false)
@@ -170,7 +170,7 @@ func (a *app) squashModal() {
 							base = base[:8]
 						}
 						return fmt.Sprintf("%s (%s..%s)", branch, base, head)
-					}).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					}).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				})
 				ui.Show(func() bool { return p.checkState.Get() == "ready" && p.published.Get() }, func() {
 					ui.Text(tr("所选范围包含已推送到远端的提交，合并后需要强制推送。")).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
@@ -178,7 +178,7 @@ func (a *app) squashModal() {
 				})
 				ui.TextArea(p.message).Placeholder(tr("合并后的提交说明")).Key("squash-message").Style(s.Height(110)).Disabled(p.busy)
 				ui.Show(func() bool { return p.backup.Get() != "" }, func() {
-					ui.Text(func() string { return tr("备份引用: ") + p.backup.Get() }).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+					ui.Text(func() string { return tr("备份引用: ") + p.backup.Get() }).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				})
 				ui.Show(func() bool { return p.errText.Get() != "" }, func() {
 					ui.Text(func() string { return trMessage(p.errText.Get()) }).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))

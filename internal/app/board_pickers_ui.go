@@ -319,7 +319,7 @@ func boardDueDatePicker(key, current string, doneOrArchived bool, open *bool, pi
 func boardDueStatusChip(text string, col style.Color) {
 	// TODO(mygo 1.0): .Background(col.Alpha(0.14)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Padding(1, 5), style.Radius(4), style.Background(col.Alpha(0.14)), style.NoShrink(true)).Children(func() {
-		ui.Text(text).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(col), style.SingleLine(true))
+		ui.Text(text).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(col), style.SingleLine(true))
 	})
 }
 
@@ -548,9 +548,8 @@ func boardCalendarDayGrid(key, locale string, firstWeekday time.Weekday, view, p
 	ui.Row().Style(style.Width(style.Fill)).Children(func() {
 		for i := range 7 {
 			name := weekdays[(int(firstWeekday)+i)%7]
-			// TODO(mygo 1.0): .TextColor(style.Palette.TextMuted.Alpha(0.78)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(name).Style(style.Width(36), style.Height(24), style.TextAlign(style.Center), style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.
-				TextMuted.Alpha(0.78)), style.LineHeight(24.0/11.5), style.SingleLine(true))
+			ui.Text(name).Style(style.Width(36), style.Height(24), style.TextAlign(style.Center), style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.
+				TextMuted), style.LineHeight(24.0/12.0), style.SingleLine(true))
 		}
 	})
 
@@ -591,7 +590,7 @@ func boardCalendarDayGrid(key, locale string, firstWeekday time.Weekday, view, p
 						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 						cell.Style(style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
 					default:
-						fg = style.Palette.TextMuted.Alpha(0.38)
+						fg = style.Palette.TextMuted
 						// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 						cell.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))), style.Pressed(style.Background(style.Palette.SurfacePressed.Alpha(0.6))))
@@ -630,7 +629,7 @@ func boardCalendarSubGrid(key string, count int, cellAt func(i int) (label strin
 					fg := style.Palette.Text
 					weight := 400
 					if !inScope {
-						fg = style.Palette.TextMuted.Alpha(0.45)
+						fg = style.Palette.TextMuted
 					}
 					// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })

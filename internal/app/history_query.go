@@ -662,11 +662,11 @@ func (a *app) omniSuggestionsPopover(t *repoTab, anchor ui.Element) {
 										return itemCopy.title
 									}()).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.TextColor(style.Palette.Text))
 									if itemCopy.subtitle != "" {
-										ui.Text(tr(itemCopy.subtitle)).Style(style.FontSize(11), style.SingleLine(true), style.TextColor(style.Palette.TextMuted))
+										ui.Text(tr(itemCopy.subtitle)).Style(style.FontSize(12), style.SingleLine(true), style.TextColor(style.Palette.TextMuted))
 									}
 								})
 								// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.4)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Text(tr(itemCopy.kind)).Style(style.FontSize(10), style.FontFeatures("tnum"), style.Background(style.Palette.
+								ui.Text(tr(itemCopy.kind)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.Background(style.Palette.
 									Border.Alpha(0.4)), style.Padding(1, 7), style.Radius(9), style.TextColor(style.Palette.
 									TextMuted), style.NoShrink(true))
 							})

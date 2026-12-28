@@ -75,7 +75,7 @@ func (a *app) commandPaletteModal() {
 						row.Children(func() {
 							ui.Text(tr(cmd.label)).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 							if cmd.group != "" {
-								ui.Text(tr(cmd.group)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+								ui.Text(tr(cmd.group)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 							}
 							if sc := formatShortcutDisplay(cmd.shortcut); sc != "" {
 								kbdHint("cmd-kbd-"+cmd.id, sc)
@@ -104,7 +104,7 @@ func (a *app) shortcutsSheetModal() {
 			ui.Row().Style(s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
 				s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
-				ui.Text(tr("快捷键速查")).Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
+				ui.Text(tr("快捷键速查")).Style(s.FontSize(14), s.FontWeight(600), s.Grow(1), s.MinWidth(0))
 				closeIconButton("shortcuts-sheet-close", tr("关闭对话框")).OnClick(func() {
 					p.sheetOpen.Set(false)
 				})

@@ -12,7 +12,8 @@ const (
 	MotionPane  = 180 * time.Millisecond
 )
 
-var UISpring = ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.12}}
+// 统一使用无回弹的 EaseOut 过渡，避免面板、抽屉与切换胶囊出现多余抖动。
+var UISpring = ui.Animation{Duration: MotionPane, Ease: ui.EaseOut}
 
 func ColorMotion() style.Attr {
 	return ui.Animate(&ui.Transition{

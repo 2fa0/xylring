@@ -29,10 +29,6 @@ func (a *app) emptyState() {
 		canvasBg = style.Hex("#111215")
 	}
 	wood := woodColor(t)
-	glowAlpha := float32(0.08)
-	if t.Dark {
-		glowAlpha = 0.11
-	}
 	dotCol := style.RGBA(15, 23, 42, 0.045)
 	if t.Dark {
 		dotCol = style.RGBA(255, 255, 255, 0.032)
@@ -41,15 +37,6 @@ func (a *app) emptyState() {
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
-		p.FillRadialGradient(r, ui.RadialGradient{
-			Center: ui.Point{X: 0.5, Y: 0.14},
-			Radius: max(r.W*0.45, 320),
-			Oklab:  true,
-			Stops: []ui.GradientStop{
-				{Color: wood.Alpha(glowAlpha), At: 0},
-				{Color: style.Transparent, At: 1},
-			},
-		}, 0)
 		const pitch = float32(24)
 		for y := r.Y + 12; y < r.Y+r.H; y += pitch {
 			for x := r.X + 12; x < r.X+r.W; x += pitch {
@@ -65,7 +52,7 @@ func (a *app) emptyState() {
 					ui.Box().Style(style.Width(28), style.Height(28), style.Radius(8), style.Background(wood.Alpha(0.12)), style.BorderWidth(1), style.BorderColor(wood.Alpha(0.28)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 						ui.Icon(iconTreeRings).Style(style.Width(18), style.Height(18), style.TextColor(wood))
 					})
-					ui.Text("Xylring").Style(style.FontSize(26), style.FontWeight(style.Bold), style.LetterSpacing(-0.5))
+					ui.Text("Xylring").Style(style.FontSize(26), style.FontWeight(600), style.LetterSpacing(-0.5))
 				})
 				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 					ui.PrimaryButton("").Key("import-empty").Label(tr("导入仓库")).Children(func() {
@@ -160,12 +147,12 @@ func (a *app) recentRepoRow(i int, path string) {
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	hovered, focused := ui.NewSignal(false), ui.NewSignal(false)
 	row.OnHover(hovered.Set).OnFocus(focused.Set)
-	gradient := ui.LinearGradient{From: style.Hex("#FFFFFF"), To: style.Hex("#FCFBF9"), Angle: 180}
+	cardBg := style.Hex("#FFFFFF")
 	if t.Dark {
-		gradient = ui.LinearGradient{From: style.Hex("#1D2028"), To: style.Hex("#171920"), Angle: 180}
+		cardBg = style.Hex("#1A1D24")
 	}
 	row.Style(
-		ui.GradientFill(gradient),
+		style.Background(cardBg),
 		style.BorderWidth(1), style.BorderColor(style.LightDark(style.RGBA(15, 23, 42, 0.08), style.RGBA(255, 255, 255, 0.08))),
 		style.Shadow(style.BoxShadow{Y: 3, Blur: 10, Color: style.LightDark(style.RGBA(15, 23, 42, 0.08), style.RGBA(0, 0, 0, 0.24))}),
 		style.Hover(style.Y(-1.5), style.BorderColor(style.Palette.Accent.Alpha(0.45))),
@@ -203,7 +190,7 @@ func (a *app) recentRepoRow(i int, path string) {
 			// TODO(mygo 1.0): .Background(style.Palette.Accent.Alpha(0.10)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Padding(2, 7), style.Gap(4), style.Radius(10), style.Background(style.Palette.Accent.Alpha(0.10)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Icon(iconKanban).Style(style.Width(11), style.Height(11), style.TextColor(style.Palette.Accent), style.NoShrink(true))
-				ui.Textf("%d", taskCount).Style(style.FontSize(11), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(style.Palette.
+				ui.Textf("%d", taskCount).Style(style.FontSize(12), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(style.Palette.
 					Accent), style.SingleLine(true))
 			})
 		}
@@ -256,10 +243,18 @@ func matchRecentRepo(path, query string) bool {
 	return true
 }
 
+func (a *app) isCodeReadingMode(tab *repoTab) bool {
+	if a.showBoard || a.annual.open || a.showHome || tab == nil {
+		return false
+	}
+	return tab.contentTab > 0 || a.hasInspectDiff(tab)
+}
+
 func (a *app) toggleSidebar() {
+	defer a.updateWindowPage()
 	tab := a.activeTab()
-	if !a.showBoard && !a.showHome && tab != nil && tab.contentTab == 0 && a.hasInspectDiff(tab) {
-		if tab.diffMaximized {
+	if a.isCodeReadingMode(tab) {
+		if tab.contentTab == 0 && tab.diffMaximized {
 			tab.diffMaximized = false
 			a.sidebarHidden = false
 			tab.diffSidebarPinned = true
@@ -280,8 +275,8 @@ func (a *app) repoSidebarVisible(winW float32, tab *repoTab) bool {
 	if !a.showRepoSidebar() {
 		return false
 	}
-	if !a.showBoard && tab != nil && tab.contentTab == 0 && a.hasInspectDiff(tab) {
-		if tab.diffMaximized || !tab.diffSidebarPinned {
+	if a.isCodeReadingMode(tab) {
+		if (tab.contentTab == 0 && tab.diffMaximized) || !tab.diffSidebarPinned {
 			return false
 		}
 	}
@@ -313,13 +308,6 @@ func (a *app) inspectFilesPaneWidth(tab *repoTab, mainW float32) float32 {
 		w = max(float32(240), min(w, maxW))
 	}
 	return w
-}
-
-func (a *app) rightInspectorWidth(tab *repoTab, mainW float32) float32 {
-	if !a.hasRightInspector(tab) {
-		return 0
-	}
-	return a.inspectFilesPaneWidth(tab, mainW)
 }
 
 func (a *app) showRepoSidebar() bool {
@@ -357,28 +345,77 @@ func repoSidebarBackground(t *ui.Theme) style.Color {
 	return style.Hex("#F7F6F3")
 }
 
+type sidebarBodyKey struct {
+	onRepoPage bool
+	activePath string
+	found      int
+	tabs       int
+	colors     uint64
+	summary    uint64
+	orderRev   uint64
+	orderSig   string
+	colorFlt   string
+	grouped    bool
+	bannerPath string
+	unavail    bool
+	boardGen   int
+	view       workspaceView
+}
+
+func (a *app) currentSidebarBodyKey() sidebarBodyKey {
+	p := a.windowPage.Get()
+	onRepoPage := !p.board && !p.annual && !p.home
+	k := sidebarBodyKey{
+		onRepoPage: onRepoPage,
+		found:      len(a.found),
+		tabs:       len(a.tabs),
+		colors:     a.repoColorsRevision(),
+		summary:    a.repoSummaryRevision(),
+		orderRev:   a.repoOrderRevision(),
+		orderSig:   strings.Join(a.repoOrder, "\x00"),
+		colorFlt:   a.repoColorFilter,
+		grouped:    a.repoGroupByColor,
+		bannerPath: a.bannerPath,
+	}
+	if a.board.screen != nil {
+		k.boardGen = a.board.screen.Get().generation
+	}
+	if onRepoPage && p.tab != nil {
+		k.activePath = p.tab.path
+		k.unavail = p.tab.unavailable
+		k.view = a.workspaceView.Get()
+	}
+	return k
+}
+
 func (a *app) repoList() {
 	c := ui.Current()
 	t := c.Theme()
 	// TODO(mygo 1.0): .Background(repoSidebarBackground(t)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.MinHeight(0), style.Background(repoSidebarBackground(t)), style.Padding(6, 8, 8, 8)).Children(func() {
-		a.sidebarBoardRow()
-		a.annualButton()
-		// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border.Alpha(0.55)), style.Margin(2, 2, 8, 2), style.NoShrink(true))
-		a.sidebarRepoSection()
-		if !a.showBoard {
-			if tab := a.activeTab(); tab != nil && !tab.unavailable {
-				a.ringStatusControl(tab, "sidebar-ring-settings")
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.MinHeight(0), style.Background(repoSidebarBackground(t)), style.Padding(6, 0, 8, 0)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(0, 8), style.NoShrink(true)).Children(func() {
+			a.sidebarBoardRow()
+			a.annualButton()
+			// TODO(mygo 1.0): .Background(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border.Alpha(0.55)), style.Margin(2, 2, 8, 2), style.NoShrink(true))
+		})
+		ui.DynamicOn(a.currentSidebarBodyKey, func(k sidebarBodyKey) {
+			a.sidebarRepoSection()
+			if k.onRepoPage {
+				if tab := a.activeTab(); tab != nil && !tab.unavailable {
+					ui.Box().Style(style.Width(style.Fill), style.Padding(0, 8), style.NoShrink(true)).Children(func() {
+						a.ringStatusControl(tab, "sidebar-ring-settings")
+					})
+				}
 			}
-		}
+		})
 	})
 }
 
 func (a *app) sidebarRepoSection() {
 	c := ui.Current()
 	active := ""
-	if !a.showBoard {
+	if !a.showBoard && !a.annual.open {
 		if tab := a.activeTab(); tab != nil {
 			active = tab.path
 		}
@@ -393,7 +430,6 @@ func (a *app) sidebarRepoSection() {
 		visibleItems := plan.visibleItems
 		rows := plan.rows
 		grouped := plan.grouped
-		selected := ui.NewSignal(active)
 		if a.repoListState.scroll == nil {
 			a.repoListState.scroll = ui.NewScrollState()
 		}
@@ -405,9 +441,24 @@ func (a *app) sidebarRepoSection() {
 		}
 		a.repoListState.Reorder = reorder
 		requestClose := a.closeRepoTree
-		ui.Themed(sidebarListTheme()).Key("sidebar-repo-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+		selected := ui.NewSignal(active)
+		openSidebarRow := func(row sidebarRow, idx int) {
+			a.repoSel = idx
+			selected.Set(row.path)
+			if wt := row.worktree; wt != nil {
+				if wt.prunable != "" {
+					a.openWorktreeRemoveModal(row.parentRepo, *wt)
+				} else {
+					a.openWorktreeRepo(row.parentRepo, *wt)
+				}
+			} else {
+				a.openRoot(visibleItems[row.repo])
+			}
+		}
+		ui.Themed(sidebarListTheme()).Key("sidebar-repo-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
 			list := ui.List(rows, func(r sidebarRow) string { return r.path }, func(record sidebarRow, item ui.ListRow) {
 				p := record.path
+				rowIdx := item.Index()
 				tabIdx := a.tabIndex(p)
 				level := repoNestLevel(visibleItems, visibleItems[record.repo])
 				if record.worktree != nil {
@@ -416,12 +467,16 @@ func (a *app) sidebarRepoSection() {
 				padL := float32(9) + float32(level)*c.Theme().Space(4)
 				if record.worktree != nil {
 					parentRepo := record.parentRepo
-					a.sidebarWorktreeRow(p, *record.worktree, padL, p == active, repoContextMenuOptions{
-						path:       p,
-						parentRepo: parentRepo,
-						worktree:   record.worktree,
-						closeRepo:  requestClose,
-					})
+					ui.Box().Style(style.Width(style.Fill), style.Padding(1, 0), style.Background(style.Palette.Background)).
+						OnClick(func() { openSidebarRow(record, rowIdx) }).
+						Children(func() {
+							a.sidebarWorktreeRow(p, *record.worktree, padL, p == active, repoContextMenuOptions{
+								path:       p,
+								parentRepo: parentRepo,
+								worktree:   record.worktree,
+								closeRepo:  requestClose,
+							})
+						})
 					return
 				}
 				isActive := p == active
@@ -448,106 +503,109 @@ func (a *app) sidebarRepoSection() {
 				}
 				// TODO(mygo 1.0): .Padding(padL) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-				row := ui.Row().Style(style.Width(style.Fill), style.MinHeight(36), style.Padding(7, 9, 7, padL), style.Gap(6), style.Radius(8), style.Align(style.Center)).Style(colorMotion())
-				styleSidebarCardRow(row, isActive)
-				a.repoContextMenu(row, repoContextMenuOptions{
-					path:       p,
-					parentRepo: p,
-					allowColor: level == 0,
-					closeRepo:  requestClose,
-				})
-				row.Children(func() {
-					th := c.Theme()
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if level == 0 {
-						if tag, ok := a.repoColor(p); ok {
-							// TODO(mygo 1.0): .Background(tag.color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							dot := ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(tag.color), style.NoShrink(true))
-							if isActive {
-								// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-								dot.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: tag.color.Alpha(0.24)}))
-							}
-						}
-					} else if !isDockerRepoPath(p) {
-						iconCol := style.Palette.TextMuted
-						if isActive {
-							iconCol = style.Palette.Text.Alpha(0.85)
-						}
-						ui.Icon(iconFolderGit).Style(style.Width(13), style.Height(13), style.TextColor(iconCol), style.NoShrink(true))
-					}
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if isDockerRepoPath(p) {
-						// 类型标记只出现一次：名字已经说明是哪个容器。
-						ui.Icon(iconContainer).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true)).Tooltip(tr("容器仓库"))
-					}
-					nameLbl := ui.Text(label).Style(style.FontSize(13), style.SingleLine(true), style.MinWidth(0), style.Grow(1)).Tooltip(repoLocationTooltip(p))
-					if isActive {
-						// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
-						nameLbl.Style(style.FontWeight(600))
-					}
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if branchName != "" || branchStatus != "" {
-						// 分支名可以被截断，状态标记不参与收缩：侧栏再窄也留得下状态。
-						ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true), style.MaxWidth(130)).Tooltip(tip).Children(func() {
-							ui.Icon(iconGitBranch).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted))
-							if branchName != "" {
-								ui.Text(branchName).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
-							}
-							if branchStatus != "" {
-								statusCol := style.Palette.TextMuted
-								switch {
-								case dirty:
-									if th.Dark {
-										statusCol = style.Palette.Warning
-									} else {
-										statusCol = style.Hex("#B45309")
-									}
-								case ahead > 0 || behind > 0:
-									statusCol = rowAccent(th)
-								}
-								statusLbl := ui.Text(branchStatus).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(statusCol), style.SingleLine(true), style.NoShrink(true))
-								if dirty || ahead > 0 || behind > 0 {
-									// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
-									statusLbl.Style(style.FontWeight(500))
-								}
-							}
+				ui.Box().Style(style.Width(style.Fill), style.Padding(1, 0), style.Background(style.Palette.Background)).
+					OnClick(func() { openSidebarRow(record, rowIdx) }).
+					Children(func() {
+						row := ui.Row().Style(style.Width(style.Fill), style.MinHeight(36), style.Padding(7, 9, 7, padL), style.Gap(6), style.Radius(8), style.Align(style.Center)).Style(colorMotion())
+						styleSidebarCardRow(row, isActive)
+						a.repoContextMenu(row, repoContextMenuOptions{
+							path:       p,
+							parentRepo: p,
+							allowColor: level == 0,
+							closeRepo:  requestClose,
 						})
-					}
-					hovered := ui.NewSignal(false)
-					focused := ui.NewSignal(false)
-					item.Element().OnHover(hovered.Set)
-					closeIconButton("close-repo:"+p, tr("关闭 ")+label).
-						Style(ui.LiveOpacity(func() float32 {
-							if item.Selected() || hovered.Get() || focused.Get() {
-								return 1
+						row.Children(func() {
+							th := c.Theme()
+							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+							if level == 0 {
+								if tag, ok := a.repoColor(p); ok {
+									// TODO(mygo 1.0): .Background(tag.color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+									dot := ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(tag.color), style.NoShrink(true))
+									if isActive {
+										// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
+										dot.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: tag.color.Alpha(0.24)}))
+									}
+								}
+							} else if !isDockerRepoPath(p) {
+								iconCol := style.Palette.TextMuted
+								if isActive {
+									iconCol = style.Palette.Text.Alpha(0.85)
+								}
+								ui.Icon(iconFolderGit).Style(style.Width(13), style.Height(13), style.TextColor(iconCol), style.NoShrink(true))
 							}
-							return 0.18
-						})).
-						OnFocus(focused.Set).OnClick(func() { requestClose(p) })
+							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+							if isDockerRepoPath(p) {
+								// 类型标记只出现一次：名字已经说明是哪个容器。
+								ui.Icon(iconContainer).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true)).Tooltip(tr("容器仓库"))
+							}
+							nameLbl := ui.Text(label).Style(style.FontSize(13), style.SingleLine(true), style.MinWidth(0), style.Grow(1)).Tooltip(repoLocationTooltip(p))
+							if isActive {
+								// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+								nameLbl.Style(style.FontWeight(600))
+							}
+							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+							if branchName != "" || branchStatus != "" {
+								// 分支名可以被截断，状态标记不参与收缩：侧栏再窄也留得下状态。
+								ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true), style.MaxWidth(130)).Tooltip(tip).Children(func() {
+									ui.Icon(iconGitBranch).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.TextMuted))
+									if branchName != "" {
+										ui.Text(branchName).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
+									}
+									if branchStatus != "" {
+										statusCol := style.Palette.TextMuted
+										switch {
+										case dirty:
+											if th.Dark {
+												statusCol = style.Palette.Warning
+											} else {
+												statusCol = style.Hex("#B45309")
+											}
+										case ahead > 0 || behind > 0:
+											statusCol = rowAccent(th)
+										}
+										statusLbl := ui.Text(branchStatus).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(statusCol), style.SingleLine(true), style.NoShrink(true))
+										if dirty || ahead > 0 || behind > 0 {
+											// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
+											statusLbl.Style(style.FontWeight(500))
+										}
+									}
+								})
+							}
+							hovered := ui.NewSignal(false)
+							focused := ui.NewSignal(false)
+							item.Element().OnHover(hovered.Set)
+							closeIconButton("close-repo:"+p, tr("关闭 ")+label).
+								Style(ui.LiveOpacity(func() float32 {
+									if isActive || hovered.Get() || focused.Get() {
+										return 1
+									}
+									return 0.18
+								})).
+								OnFocus(focused.Set).OnClick(func() { requestClose(p) })
 
-				})
+						})
+					})
 			}).Select(selected).
-				SelectionColor(style.LightDark(style.Hex("#FFFFFF"), style.Hex("#21242D"))).
+				SelectionColor(style.Transparent).
 				SelectionTextColor(style.Palette.Text).
 				Reorder(reorder)
 			a.repoListState.view = list
-			list.Key("repositories").Style(style.Grow(1), style.MinHeight(0), style.Gap(2)).
+			list.Key("repositories").Style(style.Grow(1), style.MinHeight(0), style.Gap(0), style.Padding(0, 8)).
 				TrackScroll(a.repoListState.scroll).
 				OnChange(func() {
+					want := selected.Peek()
+					curActive := ""
+					if tab := a.activeTab(); tab != nil && !a.showBoard && !a.annual.open {
+						curActive = tab.path
+					}
 					for i, row := range rows {
-						if row.path != selected.Peek() {
+						if row.path != want {
 							continue
 						}
-						a.repoSel = i
-						if wt := row.worktree; wt != nil {
-							if wt.prunable != "" {
-								a.openWorktreeRemoveModal(row.parentRepo, *wt)
-							} else {
-								a.openWorktreeRepo(row.parentRepo, *wt)
-							}
-						} else {
-							a.openRoot(visibleItems[row.repo])
+						if row.path == curActive && a.repoSel == i {
+							return
 						}
+						openSidebarRow(row, i)
 						return
 					}
 				})
@@ -556,7 +614,7 @@ func (a *app) sidebarRepoSection() {
 }
 
 func (a *app) sidebarColorFilterBar(usedColors []repoColorTag, hasUntagged bool) {
-	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 4, 6, 4), style.Gap(4), style.Align(style.Start), style.NoShrink(true)).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 12, 6, 12), style.Gap(4), style.Align(style.Start), style.NoShrink(true)).Children(func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(3), style.Wrap(true), style.Align(style.Center)).Children(func() {
 			allActive := a.repoColorFilter == ""
 			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
@@ -578,7 +636,7 @@ func (a *app) sidebarColorFilterBar(usedColors []repoColorTag, hasUntagged bool)
 				if allActive {
 					col = style.Palette.Text
 				}
-				lbl := ui.Text(tr("全部")).Style(style.FontSize(11), style.TextColor(col), style.SingleLine(true))
+				lbl := ui.Text(tr("全部")).Style(style.FontSize(12), style.TextColor(col), style.SingleLine(true))
 				if allActive {
 					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
 					lbl.Style(style.FontWeight(500))
@@ -668,7 +726,7 @@ func (a *app) sidebarColorFilterBar(usedColors []repoColorTag, hasUntagged bool)
 				groupBtn.Style(style.Background(style.Palette.Accent.Alpha(0.12)))
 			}
 			groupBtn.Children(func() {
-				lbl := ui.Text(tr("分组")).Style(style.FontSize(11), style.TextColor(groupCol), style.SingleLine(true))
+				lbl := ui.Text(tr("分组")).Style(style.FontSize(12), style.TextColor(groupCol), style.SingleLine(true))
 				if a.repoGroupByColor {
 					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
 					lbl.Style(style.FontWeight(500))
@@ -1034,6 +1092,14 @@ func sidebarListTheme() *ui.Theme {
 	theme.SurfaceHover = style.Transparent
 	theme.AccentText = theme.Text
 	theme.Radius = 8
+	// 细长轻透的滚动条落在列表右侧 8px 留白里，避免压住圆角卡片边缘。
+	theme.ScrollbarStyle = ui.ScrollbarStyle{
+		TrackWidth: 8,
+		ThumbWidth: 3,
+		MinLength:  28,
+		Hover:      theme.ScrollbarStyle.Hover,
+		Active:     theme.ScrollbarStyle.Active,
+	}
 	return &theme
 }
 
@@ -1087,7 +1153,7 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
 		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
 		panel.Style(style.MinWidth(196)).Style(style.Padding(5)).Style(style.Gap(1)).Style(style.Radius(10))
-		highlightBg := style.Hex("#007AFF")
+		highlightBg := style.Hex("#0062CC")
 		dotHoverBg := style.RGBA(15, 23, 42, 0.08)
 		dotEdge := style.RGBA(0, 0, 0, 0.16)
 		if t.Dark {
@@ -1098,7 +1164,7 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, 0.12))).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)})).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.28)}))
-			highlightBg = style.Hex("#0A84FF")
+			highlightBg = style.Hex("#0066CC")
 			dotHoverBg = style.RGBA(255, 255, 255, 0.10)
 			dotEdge = style.RGBA(255, 255, 255, 0.18)
 		} else {

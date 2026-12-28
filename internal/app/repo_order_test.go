@@ -212,6 +212,86 @@ func TestRepoSidebarDragReorderUI(t *testing.T) {
 	}
 }
 
+func TestRepoSidebarPointerDragReorderAndClick(t *testing.T) {
+	alpha := newTab(1, "/home/alice/projects/demo-group/alpha")
+	alpha.loaded = true
+	beta := newTab(2, "/home/alice/projects/demo-group/beta")
+	beta.loaded = true
+	gamma := newTab(3, "/home/alice/projects/demo-group/gamma")
+	gamma.loaded = true
+	a := &app{
+		tabs:      []*repoTab{alpha, beta, gamma},
+		active:    0,
+		found:     []string{alpha.path, beta.path, gamma.path},
+		foundFrom: "/home/alice/projects/demo-group",
+		repoSplit: 260,
+		dispatch:  func(fn func()) {},
+	}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.Frame()
+
+	rowBox := func(name string) ui.Rect {
+		t.Helper()
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleListItem && node.Bounds.X < a.repoSplit {
+				if len(node.Name) >= len(name) && node.Name[:len(name)] == name {
+					return node.Bounds
+				}
+			}
+		}
+		t.Fatalf("sidebar row %q not found", name)
+		return ui.Rect{}
+	}
+
+	// 1. Drag active repo (alpha) down past beta updates both repoOrder and rendered row order.
+	boxA, boxB := rowBox("alpha"), rowBox("beta")
+	tt.Drag(boxA.Center(), ui.Point{X: boxB.Center().X, Y: boxB.Y + boxB.H - 2})
+	tt.Frame()
+	want1 := []string{beta.path, alpha.path, gamma.path}
+	if !slices.Equal(a.repoOrder, want1) {
+		t.Fatalf("after dragging alpha down, repoOrder=%v, want %v", a.repoOrder, want1)
+	}
+	if rowBox("alpha").Y <= rowBox("beta").Y {
+		t.Fatalf("UI row order did not update after dragging alpha down: alpha.Y=%.1f beta.Y=%.1f", rowBox("alpha").Y, rowBox("beta").Y)
+	}
+
+	// 2. Drag inactive repo (gamma) up above beta reorders without switching the active tab.
+	boxB, boxG := rowBox("beta"), rowBox("gamma")
+	tt.Drag(boxG.Center(), ui.Point{X: boxB.Center().X, Y: boxB.Y + 2})
+	tt.Frame()
+	if a.activeTab() != alpha {
+		t.Fatalf("dragging inactive repo switched active tab to %v", a.activeTab())
+	}
+	want2 := []string{gamma.path, beta.path, alpha.path}
+	if !slices.Equal(a.repoOrder, want2) {
+		t.Fatalf("after dragging gamma up, repoOrder=%v, want %v", a.repoOrder, want2)
+	}
+	if !(rowBox("gamma").Y < rowBox("beta").Y && rowBox("beta").Y < rowBox("alpha").Y) {
+		t.Fatalf("UI row order mismatch after dragging gamma up: gamma.Y=%.1f beta.Y=%.1f alpha.Y=%.1f",
+			rowBox("gamma").Y, rowBox("beta").Y, rowBox("alpha").Y)
+	}
+
+	// 3. Plain click on inactive repo still switches the active tab.
+	tt.ClickAt(rowBox("beta").Center())
+	tt.Frame()
+	if a.activeTab() != beta {
+		t.Fatalf("clicking beta did not switch active tab: got %v", a.activeTab())
+	}
+
+	// 4. Clicking close button on an inactive row closes it without switching active tab.
+	if err := tt.Click("关闭 gamma"); err != nil {
+		t.Fatalf("Click(关闭 gamma) failed: %v", err)
+	}
+	tt.Frame()
+	if a.activeTab() != beta {
+		t.Fatalf("closing inactive repo switched active tab to %v", a.activeTab())
+	}
+	if a.tabIndex(gamma.path) >= 0 {
+		t.Fatalf("expected gamma tab closed")
+	}
+}
+
 func TestOrderRepoItemsSingleNestedGroupParentBeforeChild(t *testing.T) {
 	a := &app{}
 	items := []string{"/tmp/work/parent/child", "/tmp/work/parent"}

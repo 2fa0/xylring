@@ -490,6 +490,10 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	if !ok || provW >= 220 {
 		t.Fatalf("拖动后年轮列宽未生效: widths=%v", tab.list.columnLayout().Widths)
 	}
+	resizedHashHdr, ok := tt.Find("哈希")
+	if !ok {
+		t.Fatal("拖动后未找到哈希列头")
+	}
 
 	if err := tt.Click("关闭详情"); err != nil {
 		t.Fatal(err)
@@ -498,9 +502,7 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
-	if _, frozen := tab.list.columnLayout().Widths["subject"]; frozen {
-		t.Fatalf("关闭右侧详情栏后 subject 仍被定宽锁死: widths=%v", tab.list.columnLayout().Widths)
-	}
+	// 右侧详情栏改为浮动覆盖后，开关详情栏不再改变主表宽度，用户列宽和位置均保持不变。
 	if got := tab.list.columnLayout().Widths["provenance"]; got != provW {
 		t.Fatalf("用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
 	}
@@ -508,43 +510,246 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	if !ok {
 		t.Fatal("关闭详情后未找到哈希列头")
 	}
-	if closedHashHdr.X < initialHashHdr.X-2 || closedHashHdr.X > initialHashHdr.X+2 {
-		t.Fatalf("关闭右侧详情栏后表格右侧仍留白: closedHashHdr.X=%v want≈%v", closedHashHdr.X, initialHashHdr.X)
+	if closedHashHdr.X < resizedHashHdr.X-2 || closedHashHdr.X > resizedHashHdr.X+2 {
+		t.Fatalf("关闭右侧详情栏后表格列位置发生变化: closedHashHdr.X=%v want≈%v", closedHashHdr.X, resizedHashHdr.X)
+	}
+	if initialHashHdr.X <= closedHashHdr.X {
+		t.Fatalf("拖动缩小年轮列后哈希列位置应相应左移: initial=%v resized=%v", initialHashHdr.X, closedHashHdr.X)
 	}
 
-	// 在全宽状态下再次拖动年轮列，确认 subject 重新被写进 Widths 后，
-	// 再次打开右侧面板仍能释放回弹性以适配较窄主区域。
-	closedDateHdr, ok := tt.Find("日期")
-	if !ok {
-		t.Fatal("关闭详情后未找到日期列头")
-	}
-	dragX2, dragY2 := closedDateHdr.X-4, closedDateHdr.Y+closedDateHdr.H/2
-	tt.Press(ui.Point{X: dragX2, Y: dragY2}, 0)
-	tt.MoveTo(ui.Point{X: dragX2 + 20, Y: dragY2})
-	tt.Release(ui.Point{X: dragX2 + 20, Y: dragY2})
-	tt.Frame()
-	if _, frozen := tab.list.columnLayout().Widths["subject"]; !frozen {
-		t.Fatalf("关闭详情后拖动年轮列未记录 subject 宽度: widths=%v", tab.list.columnLayout().Widths)
-	}
-	provW2 := tab.list.columnLayout().Widths["provenance"]
-
+	// 再次打开浮动详情栏时，主表仍不被挤压、哈希列位置保持不变。
 	if err := tt.Click("modify document"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if _, frozen := tab.list.columnLayout().Widths["subject"]; frozen {
-		t.Fatalf("再次打开右侧详情栏后 subject 仍被定宽锁死: widths=%v", tab.list.columnLayout().Widths)
-	}
-	if got := tab.list.columnLayout().Widths["provenance"]; got != provW2 {
-		t.Fatalf("再次打开详情后用户调整过的年轮列宽丢失: got=%v want=%v", got, provW2)
+	if got := tab.list.columnLayout().Widths["provenance"]; got != provW {
+		t.Fatalf("再次打开详情后用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
 	}
 	reopenedHashHdr, ok := tt.Find("哈希")
 	if !ok {
 		t.Fatal("再次打开详情后未找到哈希列头")
 	}
-	if reopenedHashHdr.X >= closedHashHdr.X-200 {
-		t.Fatalf("再次打开右侧详情栏后表格未收缩适配: reopened=%v closed=%v", reopenedHashHdr.X, closedHashHdr.X)
+	if reopenedHashHdr.X < closedHashHdr.X-2 || reopenedHashHdr.X > closedHashHdr.X+2 {
+		t.Fatalf("再次打开浮动详情栏后主表发生挤压位移: reopened=%v closed=%v", reopenedHashHdr.X, closedHashHdr.X)
+	}
+
+	// 真正缩小窗口后触发重排时，subject 仍会解除定宽以适配较窄主区域。
+	tt.Resize(1200, 900)
+	if err := tt.Click("关闭详情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, frozen := tab.list.columnLayout().Widths["subject"]; frozen {
+		t.Fatalf("缩小窗口后 subject 仍被定宽锁死: widths=%v", tab.list.columnLayout().Widths)
+	}
+	if got := tab.list.columnLayout().Widths["provenance"]; got != provW {
+		t.Fatalf("缩小窗口后用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
+	}
+}
+
+func TestFloatingRightInspectorOverlayAndResize(t *testing.T) {
+	tab := newTab(1, "/tmp/floating-inspector")
+	tab.loaded, tab.branch = true, "main"
+	tab.commits = []commit{
+		{hash: hashN(1), subject: "feat: overlay drawer", author: "alice", when: 1700000000},
+	}
+	tab.graph.add(&tab.commits[0])
+	tab.head = tab.commits[0].hash
+	tab.compareFiles = []fileChange{{status: "M", path: "main.go"}}
+
+	const winW, winH = 1280, 720
+	a := &app{tabs: []*repoTab{tab}, sidebarHidden: true, refsInline: true, dispatch: func(func()) {}}
+	tt := ui.NewTester(a.view, winW, winH)
+	defer retireTester(tt)
+	tt.Frame()
+
+	beforeDate, ok := tt.Find("日期")
+	if !ok {
+		t.Fatal("missing 日期 header before opening inspector")
+	}
+	beforeHash, ok := tt.Find("哈希")
+	if !ok {
+		t.Fatal("missing 哈希 header before opening inspector")
+	}
+
+	if err := tt.Click("feat: overlay drawer"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+
+	afterDate, ok := tt.Find("日期")
+	if !ok {
+		t.Fatal("missing 日期 header after opening inspector")
+	}
+	afterHash, ok := tt.Find("哈希")
+	if !ok {
+		t.Fatal("missing 哈希 header after opening inspector")
+	}
+	if afterDate.X < beforeDate.X-1 || afterDate.X > beforeDate.X+1 || afterHash.X < beforeHash.X-1 || afterHash.X > beforeHash.X+1 {
+		t.Fatalf("floating inspector shifted table headers: date %v->%v hash %v->%v", beforeDate.X, afterDate.X, beforeHash.X, afterHash.X)
+	}
+
+	handle, ok := tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatal("missing floating inspector resize handle")
+	}
+	const wantDefaultX = winW - defaultInspectorWidth
+	if handle.X < wantDefaultX-2 || handle.X > wantDefaultX+2 {
+		t.Fatalf("expected default handle X near %.1f, got %.1f", wantDefaultX, handle.X)
+	}
+	if handle.X >= afterHash.X {
+		t.Fatalf("expected floating inspector to overlap trailing hash column: handle.X=%v hash.X=%v", handle.X, afterHash.X)
+	}
+
+	// Drag left by 80px to widen to ~420px.
+	startPt := ui.Point{X: handle.X + handle.W/2, Y: handle.Y + handle.H/2}
+	tt.Press(startPt, 0)
+	tt.MoveTo(ui.Point{X: startPt.X - 80, Y: startPt.Y})
+	tt.Release(ui.Point{X: startPt.X - 80, Y: startPt.Y})
+	tt.Frame()
+	if tab.inspectSplit < defaultInspectorWidth+78 || tab.inspectSplit > defaultInspectorWidth+82 {
+		t.Fatalf("expected inspectSplit near %.1f after drag, got %.1f", defaultInspectorWidth+80, tab.inspectSplit)
+	}
+	afterResizeDate, ok := tt.Find("日期")
+	if !ok || afterResizeDate.X < beforeDate.X-1 || afterResizeDate.X > beforeDate.X+1 {
+		t.Fatalf("resizing floating inspector shifted table: before=%v after=%v", beforeDate.X, afterResizeDate.X)
+	}
+
+	// Double-click handle resets to default width (0 -> defaultInspectorWidth).
+	handle, ok = tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatal("missing resize handle before double click")
+	}
+	dblPt := ui.Point{X: handle.X + handle.W/2, Y: handle.Y + handle.H/2}
+	tt.PressButton(dblPt, 0, 2)
+	tt.ReleaseButton(dblPt, 0)
+	tt.Frame()
+	if tab.inspectSplit != 0 {
+		t.Fatalf("expected double-click to reset inspectSplit to 0, got %.1f", tab.inspectSplit)
+	}
+	handle, ok = tt.Find("调整详情面板宽度")
+	if !ok || handle.X < wantDefaultX-2 || handle.X > wantDefaultX+2 {
+		t.Fatalf("expected handle X reset near %.1f, got %.1f", wantDefaultX, handle.X)
+	}
+}
+
+func TestExitDiffKeepsFloatingInspectorSteady(t *testing.T) {
+	tab := newTab(1, "/tmp/exit-diff-steady")
+	tab.loaded, tab.branch = true, "main"
+	tab.commits = []commit{
+		{hash: hashN(1), subject: "feat: steady return", author: "alice", when: 1700000000},
+	}
+	tab.graph.add(&tab.commits[0])
+	tab.head = tab.commits[0].hash
+	tab.inspecting = tab.head
+	tab.compareFiles = []fileChange{{status: "M", path: "main.go"}}
+	tab.fileSel = 0
+	tab.diffOpen = true
+	tab.diffNote = "diff content"
+
+	const winW, winH = 1280, 720
+	a := &app{tabs: []*repoTab{tab}, sidebarHidden: true, refsInline: true, dispatch: func(func()) {}}
+	tt := ui.NewTester(a.view, winW, winH)
+	defer retireTester(tt)
+	tt.Frame()
+
+	diffFilter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
+	if !ok {
+		t.Fatal("missing 过滤文件 field in diff view")
+	}
+
+	// Press Esc to exit diff view back to browse mode with the floating inspector.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	if tab.diffOpen || tab.inspecting == zeroHash {
+		t.Fatalf("expected Escape to exit diff and keep inspector open: diffOpen=%v inspecting=%x", tab.diffOpen, tab.inspecting)
+	}
+	if a.exitingDiffTabID != tab.id {
+		t.Fatalf("expected exitingDiffTabID=%d on return frame, got %d", tab.id, a.exitingDiffTabID)
+	}
+	const wantHandleX = winW - defaultInspectorWidth
+	handle, ok := tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatal("missing resize handle on return from diff")
+	}
+	if handle.X < wantHandleX-1 || handle.X > wantHandleX+1 {
+		t.Fatalf("floating inspector shifted on return frame: handle.X=%v want≈%v", handle.X, wantHandleX)
+	}
+	browseFilter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
+	if !ok {
+		t.Fatal("missing 过滤文件 field on return from diff")
+	}
+	if dx, dw := browseFilter.Bounds.X-diffFilter.Bounds.X, browseFilter.Bounds.W-diffFilter.Bounds.W; dx < -2 || dx > 2 || dw < -2 || dw > 2 {
+		t.Fatalf("inspector filter shifted on exit diff: before=(x=%v w=%v) after=(x=%v w=%v)",
+			diffFilter.Bounds.X, diffFilter.Bounds.W, browseFilter.Bounds.X, browseFilter.Bounds.W)
+	}
+
+	// Closing inspector and re-opening from browse mode clears exitingDiffTabID.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("feat: steady return"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.exitingDiffTabID != 0 {
+		t.Fatalf("expected exitingDiffTabID=0 on normal open, got %d", a.exitingDiffTabID)
+	}
+}
+
+func TestExitDiffWithSidebarDoesNotWhiplashGraph(t *testing.T) {
+	tab := newTab(1, "/tmp/exit-diff-sidebar")
+	tab.loaded, tab.branch = true, "main"
+	tab.commits = []commit{
+		{hash: hashN(1), subject: "feat: steady return", author: "alice", when: 1700000000},
+		{hash: hashN(2), parents: [][20]byte{hashN(1)}, subject: "fix: second row", author: "bob", when: 1699999000},
+	}
+	for i := range tab.commits {
+		tab.graph.add(&tab.commits[i])
+	}
+	tab.head = tab.commits[0].hash
+	tab.inspecting = tab.head
+	tab.compareFiles = []fileChange{{status: "M", path: "main.go"}}
+	tab.fileSel = 0
+	tab.diffOpen = true
+	tab.diffNote = "diff content"
+
+	a := &app{tabs: []*repoTab{tab}, refsInline: true, dispatch: func(func()) {}}
+	tt := ui.NewTester(a.view, 1440, 900)
+	defer retireTester(tt)
+	tt.Frame()
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	firstGraph, ok := tt.Find("图谱")
+	if !ok {
+		t.Fatal("missing 图谱 header on exit frame")
+	}
+	firstHandle, ok := tt.Find("调整详情面板宽度")
+	if !ok {
+		t.Fatal("missing resize handle on exit frame")
+	}
+	for _, ms := range []int{16, 16, 32, 60, 120} {
+		tt.Advance(time.Duration(ms) * time.Millisecond)
+		tt.Frame()
+		g, ok := tt.Find("图谱")
+		if !ok {
+			t.Fatal("missing 图谱 header during settle")
+		}
+		h, ok := tt.Find("调整详情面板宽度")
+		if !ok {
+			t.Fatal("missing resize handle during settle")
+		}
+		if g.X < firstGraph.X-1 || g.X > firstGraph.X+1 {
+			t.Fatalf("graph header shifted after exiting diff: first=%.1f now=%.1f (after +%dms)", firstGraph.X, g.X, ms)
+		}
+		if h.X < firstHandle.X-1 || h.X > firstHandle.X+1 {
+			t.Fatalf("floating inspector shifted after exiting diff: first=%.1f now=%.1f (after +%dms)", firstHandle.X, h.X, ms)
+		}
 	}
 }

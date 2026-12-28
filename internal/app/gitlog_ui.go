@@ -76,7 +76,7 @@ func (a *app) gitLogModal() {
 			ui.Row().Key("header").Style(s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
 				s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
-				ui.Text(tr("Git 日志")).Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
+				ui.Text(tr("Git 日志")).Style(s.FontSize(14), s.FontWeight(600), s.Grow(1), s.MinWidth(0))
 				ui.Button(tr("清空")).Key("git-log-clear").Disabled(func() bool {
 					return len(p.entries.Get()) == 0
 				}).OnClick(func() {
@@ -121,11 +121,11 @@ func (a *app) gitLogList() {
 				ui.Show(item.Selected, func() { a.gitLogDetails(call) })
 			})
 			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				ui.Text(gitLogDuration(call)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("耗时"))
+				ui.Text(gitLogDuration(call)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("耗时"))
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if label := gitLogExit(call); label != "" {
-					ui.Text("·").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-					ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("退出码"))
+					ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("退出码"))
 				}
 			})
 		})
@@ -178,12 +178,12 @@ func (a *app) gitLogOutput(call gitCall, part, title string, out gitCallOutput, 
 	}
 	key := fmt.Sprintf("git-log-%d-%s", call.ID, part)
 	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.Text(title).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
+		ui.Text(title).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 		if copyable {
 			copyTextButton(key+"-copy", "复制", text)
 		}
 	})
 	ui.ScrollView().Key(key).Style(s.MaxHeight(160), s.Width(s.Fill), s.Padding(6, 8), s.Radius(t.Radius), s.Background(s.Palette.Background)).Children(func() {
-		ui.Text(text).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		ui.Text(text).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	})
 }

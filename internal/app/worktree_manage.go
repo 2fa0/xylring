@@ -1559,7 +1559,7 @@ func (a *app) worktreeRemoveModal() {
 
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	a.keyedModal("worktree-remove-modal", &a.showWorktreeRemove, title, 440, d.busy, func() {
-		ui.Text(worktreeRowLabel(wt)).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+		ui.Text(worktreeRowLabel(wt)).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.Text))
 		ui.Text(wt.path).Style(style.FontSize(12), style.Font(currentMonoFont()), style.TextColor(style.Palette.TextMuted))
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.check.checking {

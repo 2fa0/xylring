@@ -78,7 +78,7 @@ func (a *app) reflogModal() {
 			ui.Row().Style(s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
 				s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
-				ui.Text(tr("Reflog 找回")).Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
+				ui.Text(tr("Reflog 找回")).Style(s.FontSize(14), s.FontWeight(600), s.Grow(1), s.MinWidth(0))
 				closeIconButton("reflog-close", tr("关闭对话框")).OnClick(func() {
 					p.open.Set(false)
 				})
@@ -88,17 +88,24 @@ func (a *app) reflogModal() {
 					busyBlock("reflog-loading", tr("正在读取 Reflog…"), "")
 				})
 				ui.Show(func() bool { return !p.busy.Get() && len(p.entries.Get()) == 0 && p.errText.Get() == "" }, func() {
-					emptyHint("reflog-empty", emptyHintProps{Title: tr("没有 Reflog 记录")})
+					emptyHint("reflog-empty", emptyHintProps{
+						Title: tr("没有 Reflog 记录"),
+						Action: func() {
+							ui.Button(tr("刷新")).Key("reflog-refresh-empty").OnClick(func() {
+								a.openReflog(a.tabByPath(p.repo.Peek()))
+							})
+						},
+					})
 				})
 				ui.Show(func() bool { return len(p.entries.Get()) > 0 }, func() {
 					ui.Themed(listTheme()).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 						list := ui.List(p.entries, func(e reflogEntry) string { return e.selector + ":" + e.hash }, func(e reflogEntry, item ui.ListRow) {
 							ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(8), s.Align(s.Center)).Children(func() {
-								ui.Text(e.selector).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-								ui.Text(e.shortHash()).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+								ui.Text(e.selector).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+								ui.Text(e.shortHash()).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.Accent), s.NoShrink(true))
 								ui.Text(e.subject).Style(s.FontSize(12), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip(e.summary())
 								if !e.when.IsZero() {
-									ui.Text(e.when.Format("2006-01-02 15:04")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+									ui.Text(e.when.Format("2006-01-02 15:04")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 								}
 							})
 						}).RowLabel(func(e reflogEntry) string { return e.summary() })

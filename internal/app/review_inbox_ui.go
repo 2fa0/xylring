@@ -85,7 +85,7 @@ func (a *app) reviewInboxModal() {
 			ui.Row().Style(s.Padding(12, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
 				s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
-				ui.Text(tr("审阅收件箱")).Style(s.FontSize(14), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
+				ui.Text(tr("审阅收件箱")).Style(s.FontSize(14), s.FontWeight(600), s.Grow(1), s.MinWidth(0))
 				closeIconButton("review-inbox-close", tr("关闭对话框")).Disabled(p.saving).OnClick(func() {
 					if !p.saving.Peek() {
 						p.open.Set(false)
@@ -105,15 +105,22 @@ func (a *app) reviewInboxModal() {
 				ui.Show(func() bool {
 					return !p.busy.Get() && p.errText.Get() == "" && len(p.commits.Get()) == 0 && !p.rewritten.Get()
 				}, func() {
-					emptyHint("review-inbox-empty", emptyHintProps{Title: tr("没有新的待审提交")})
+					emptyHint("review-inbox-empty", emptyHintProps{
+						Title: tr("没有新的待审提交"),
+						Action: func() {
+							ui.Button(tr("刷新")).Key("review-inbox-refresh-empty").OnClick(func() {
+								a.openReviewInbox(a.tabByPath(p.repo.Peek()))
+							})
+						},
+					})
 				})
 				ui.Show(func() bool { return len(p.commits.Get()) > 0 }, func() {
 					ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 						ui.For(p.commits, func(c commit) string { return hashHex(c.hash) }, func(c commit) {
 							ui.Row().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(8), s.Align(s.Center)).Children(func() {
-								ui.Text(shortHash(c.hash)).Style(s.Font(currentMonoFont()), s.FontSize(11), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+								ui.Text(shortHash(c.hash)).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.Accent), s.NoShrink(true))
 								ui.Text(c.subject).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-								ui.Text(c.author).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+								ui.Text(c.author).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 							})
 						})
 					})
