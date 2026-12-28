@@ -84,6 +84,75 @@ func TestAnnualScope(t *testing.T) {
 		t.Fatalf("case fold: %+v", fs.agents)
 	}
 }
+func TestAnnualDeltaDiskCache(t *testing.T) {
+	withTempBoardConfig(t)
+	if got := loadAnnualDeltaCache(); len(got) != 0 {
+		t.Fatalf("expected empty cache, got %v", got)
+	}
+	h1, h2 := hashN(1), hashN(2)
+	want := map[[20]byte]lineDelta{
+		h1: {added: 12, deleted: 4},
+		h2: {added: 0, deleted: 0},
+	}
+	saveAnnualDeltaCache(want)
+	got := loadAnnualDeltaCache()
+	if len(got) != 2 || got[h1] != want[h1] || got[h2] != want[h2] {
+		t.Fatalf("cache round-trip mismatch: got=%+v want=%+v", got, want)
+	}
+	// Corrupted cache must be ignored gracefully.
+	p, err := annualDeltaCachePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadAnnualDeltaCache(); len(got) != 0 {
+		t.Fatalf("corrupted cache should return empty, got %+v", got)
+	}
+}
+
+func TestAnnualProgressiveCacheHit(t *testing.T) {
+	withTempBoardConfig(t)
+	dir, git := initTestRepo(t)
+	year := time.Now().Year()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("1\n2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "a.txt")
+	git("commit", "-m", "first")
+	git("commit", "--allow-empty", "-m", "empty")
+
+	ctx := context.Background()
+	var firstPending bool
+	var firstDeltas map[[20]byte]lineDelta
+	scanAnnualProgressive(ctx, []string{dir}, year, nil,
+		func(_ annualData, pending bool) { firstPending = pending },
+		nil,
+		func(all map[[20]byte]lineDelta) { firstDeltas = all },
+	)
+	if !firstPending || len(firstDeltas) != 2 {
+		t.Fatalf("expected pending=true and 2 cached deltas (including empty commit), got pending=%v deltas=%+v", firstPending, firstDeltas)
+	}
+	// Second run with the cached deltas must skip diff-tree completely.
+	var secondPending bool
+	var secondData annualData
+	scanAnnualProgressive(ctx, []string{dir}, year, firstDeltas,
+		func(d annualData, pending bool) {
+			secondData = d
+			secondPending = pending
+		},
+		nil,
+		nil,
+	)
+	if secondPending {
+		t.Fatal("expected second scan to hit cache and skip diff-tree")
+	}
+	if s := secondData.summarize("", true, 0); s.added != 2 || s.deleted != 0 || len(s.rows) != 2 {
+		t.Fatalf("cached summary mismatch: %+v", s)
+	}
+}
+
 func TestAnnualUI(t *testing.T) {
 	withTempBoardConfig(t)
 	dir, git := initTestRepo(t)
@@ -100,12 +169,15 @@ func TestAnnualUI(t *testing.T) {
 	if err := tt.Click("我的编程年轮"); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(8 * time.Second); a.annual.busy && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(8 * time.Second); (a.annual.busy || a.annual.deltasPending) && time.Now().Before(deadline); {
 		drainUpdates(updates)
 		tt.Frame()
 		time.Sleep(10 * time.Millisecond)
 	}
 	tt.Frame()
+	if !a.annual.open || a.showBoard {
+		t.Fatalf("expected embedded annual page open, annual=%v board=%v", a.annual.open, a.showBoard)
+	}
 	if !tt.HasText("活跃天数") || !tt.HasText("来源未知") {
 		t.Fatalf("summary missing: %+v", a.annual)
 	}
@@ -131,11 +203,29 @@ func TestAnnualUI(t *testing.T) {
 	if a.annual.month != 0 {
 		t.Fatal("reset month")
 	}
-	if err := tt.Click("关闭对话框"); err != nil {
+	// Switching to board leaves annual page (mutually exclusive) without clearing cached data.
+	if err := tt.Click("看板"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	if a.annual.open || !a.showBoard {
+		t.Fatalf("expected board open and annual closed, annual=%v board=%v", a.annual.open, a.showBoard)
+	}
+	// Returning to annual reuses loaded data immediately without entering busy state.
+	if err := tt.Click("我的编程年轮"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.annual.open || a.showBoard || a.annual.busy {
+		t.Fatalf("expected instant return to annual, annual=%v board=%v busy=%v", a.annual.open, a.showBoard, a.annual.busy)
+	}
+	if !tt.HasText("活跃天数") {
+		t.Fatal("cached annual summary missing on return")
+	}
+	// Returning to the repo leaves annual page.
+	a.openRoot(dir)
+	tt.Frame()
 	if a.annual.open {
-		t.Fatal("dialog still open")
+		t.Fatal("expected annual page closed after opening repo")
 	}
 }

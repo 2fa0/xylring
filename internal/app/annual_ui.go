@@ -17,22 +17,100 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type annualView struct {
-	open, busy, all            bool
+type annualScreenState struct {
+	open, busy, deltasPending  bool
+	all                        bool
 	expandAgents, expandModels bool
 	year, month, gen, page     int
+	path                       string
+	pathsLen                   int
+	dark                       bool
+	commitCount                int
+	added, deleted             int
+}
+
+type annualView struct {
+	open, busy, deltasPending  bool
+	all                        bool
+	expandAgents, expandModels bool
+	cacheLoaded                bool
+	year, month, gen, page     int
+	loadedYear                 int
 	paths                      []string
+	loadedPaths                []string
+	loadedHeads                map[string][20]byte
+	loadedFingerprint          string
 	path                       string
 	cancel                     context.CancelFunc
 	data                       annualData
 	stats                      annualStats
+	diskCache                  map[[20]byte]lineDelta
+	screen                     *ui.Signal[annualScreenState]
+}
+
+func (a *app) annualScreenSnapshot() annualScreenState {
+	v := &a.annual
+	dark := false
+	if a.viewContext != nil && a.viewContext.Theme() != nil {
+		dark = a.viewContext.Theme().Dark
+	}
+	return annualScreenState{
+		open:          v.open,
+		busy:          v.busy,
+		deltasPending: v.deltasPending,
+		all:           v.all,
+		expandAgents:  v.expandAgents,
+		expandModels:  v.expandModels,
+		year:          v.year,
+		month:         v.month,
+		gen:           v.gen,
+		page:          v.page,
+		path:          v.path,
+		pathsLen:      len(v.paths),
+		dark:          dark,
+		commitCount:   len(v.data.commits),
+		added:         v.stats.added,
+		deleted:       v.stats.deleted,
+	}
+}
+
+func (v *annualView) ensureDiskCache() map[[20]byte]lineDelta {
+	if !v.cacheLoaded {
+		v.cacheLoaded = true
+		v.diskCache = loadAnnualDeltaCache()
+	}
+	if v.diskCache == nil {
+		v.diskCache = map[[20]byte]lineDelta{}
+	}
+	for h, d := range v.data.cache {
+		v.diskCache[h] = d
+	}
+	return v.diskCache
 }
 
 func (v *annualView) close() {
 	if v.cancel != nil {
 		v.cancel()
 	}
-	*v = annualView{gen: v.gen + 1, data: annualData{cache: v.data.cache}}
+	diskCache := v.diskCache
+	cacheLoaded := v.cacheLoaded
+	dataCache := v.data.cache
+	screen := v.screen
+	*v = annualView{
+		gen:         v.gen + 1,
+		data:        annualData{cache: dataCache},
+		diskCache:   diskCache,
+		cacheLoaded: cacheLoaded,
+		screen:      screen,
+	}
+}
+
+func (a *app) leaveAnnual() {
+	if !a.annual.open {
+		return
+	}
+	a.annual.open = false
+	a.updateWindowPage()
 }
 
 func (v *annualView) filter(month int) {
@@ -40,6 +118,29 @@ func (v *annualView) filter(month int) {
 	v.page = 0
 	v.expandAgents, v.expandModels = false, false
 	v.stats = v.data.summarize(v.path, v.all, month)
+	v.gen++
+}
+
+func (v *annualView) applyDeltas(changes map[[20]byte]lineDelta) {
+	if len(changes) == 0 {
+		return
+	}
+	if v.data.cache == nil {
+		v.data.cache = map[[20]byte]lineDelta{}
+	}
+	if v.diskCache == nil {
+		v.diskCache = map[[20]byte]lineDelta{}
+	}
+	for h, d := range changes {
+		v.data.cache[h] = d
+		v.diskCache[h] = d
+	}
+	for i := range v.data.commits {
+		if d, ok := changes[v.data.commits[i].hash]; ok {
+			v.data.commits[i].lineDelta = d
+		}
+	}
+	v.stats = v.data.summarize(v.path, v.all, v.month)
 	v.gen++
 }
 
@@ -164,22 +265,140 @@ func annualCard(el ui.Element) ui.Element {
 }
 
 func (a *app) annualButton() {
-	ui.ButtonBase().Key("annual-open").Label(tr("我的编程年轮")).Style(s.Width(s.Fill), s.Padding(9, 12), s.Gap(9), s.Radius(8), s.Justify(s.Start), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Margin(0, 0, 6, 0), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(.55)), s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(a.openAnnual).Children(func() {
-		ui.Icon(iconTreeRings).Style(s.Width(16), s.Height(16), s.TextColor(woodColor(ui.Current().Theme())))
-		ui.Text(tr("我的编程年轮")).Style(s.FontSize(13.5), s.SingleLine(true), s.MinWidth(0))
+	isActive := func() bool {
+		if a.windowPage != nil {
+			return a.windowPage.Get().annual
+		}
+		return a.annual.open
+	}
+	isInactive := func() bool { return !isActive() }
+	th := ui.Current().Theme()
+	wood := woodColor(th)
+	row := ui.ButtonBase().Key("annual-open").
+		Label(tr("我的编程年轮")).
+		Style(s.Width(s.Fill), s.Padding(9, 12), s.Gap(9), s.Radius(8), s.Justify(s.Start), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Margin(0, 0, 6, 0)).
+		Style(colorMotion()).
+		Style(
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border.Alpha(0.55)),
+			s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.78), s.RGBA(255, 255, 255, 0.04))),
+			s.When(isActive,
+				s.Background(wood.Alpha(0.14)),
+				s.BorderColor(wood.Alpha(0.42)),
+				s.Hover(s.Background(wood.Alpha(0.18))),
+				s.Pressed(s.Background(wood.Alpha(0.22))),
+			),
+			s.When(isInactive,
+				s.Hover(s.Background(s.Palette.SurfaceHover)),
+				s.Pressed(s.Background(s.Palette.SurfacePressed)),
+			),
+		)
+	row.OnClick(a.openAnnual).Children(func() {
+		ui.Icon(iconTreeRings).Style(s.Width(16), s.Height(16), s.TextColor(wood), s.NoShrink(true))
+		ui.Text(tr("我的编程年轮")).Style(
+			s.FontSize(13.5), s.FontWeight(500), s.TextColor(s.Palette.Text),
+			s.SingleLine(true), s.MinWidth(0), s.Grow(1),
+			s.When(isActive, s.FontWeight(600), s.TextColor(wood)),
+		)
 	})
+}
+
+func (a *app) collectAnnualPaths() []string {
+	var paths []string
+	for _, t := range a.tabs {
+		if t.path != "" && !isDockerRepoPath(t.path) {
+			paths = append(paths, t.path)
+		}
+	}
+	return paths
 }
 
 func (a *app) openAnnual() {
 	v := &a.annual
-	v.close()
+	a.leaveBoard()
+	a.showHome = false
 	v.open = true
-	for _, t := range a.tabs {
-		if t.path != "" && !isDockerRepoPath(t.path) {
-			v.paths = append(v.paths, t.path)
+	paths := a.collectAnnualPaths()
+	targetYear := v.year
+	if targetYear == 0 {
+		targetYear = time.Now().Year()
+	}
+	sameScope := v.loadedYear == targetYear && slices.Equal(v.loadedPaths, paths)
+	heads := a.currentAnnualHeads(paths)
+	sameHeads := sameAnnualHeads(v.loadedHeads, heads)
+	v.paths = paths
+	if sameScope && sameHeads && !v.busy && len(v.paths) > 0 {
+		if v.path != "" && !slices.Contains(v.paths, v.path) {
+			v.path = ""
+			v.filter(0)
+		}
+		a.updateWindowPage()
+		// Revalidate refs and Git identity in the background so closed repos,
+		// deleted/added branches, or identity changes never stay silently stale.
+		wantFP := v.loadedFingerprint
+		wantGen := v.gen
+		checkPaths := slices.Clone(paths)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			fp := annualScopeFingerprint(ctx, checkPaths)
+			a.post(func() {
+				if a.closed || !v.open || v.busy || v.gen != wantGen || v.loadedYear != targetYear || !slices.Equal(v.loadedPaths, checkPaths) {
+					return
+				}
+				if fp != wantFP {
+					a.loadAnnual(targetYear)
+				}
+			})
+		}()
+		return
+	}
+	v.path = ""
+	a.loadAnnual(targetYear)
+}
+
+func annualScopeFingerprint(ctx context.Context, paths []string) string {
+	unique := uniqueAnnualPaths(paths)
+	var b strings.Builder
+	for _, p := range unique {
+		b.WriteString(p)
+		b.WriteByte('\x00')
+		if out, err := runGit(ctx, p, "--no-optional-locks", "config", "--get", "user.email"); err == nil {
+			b.WriteString(strings.TrimSpace(strings.ToLower(string(out))))
+		}
+		b.WriteByte('\x00')
+		if out, err := runGit(ctx, p, "--no-optional-locks", "rev-parse", "--verify", "HEAD"); err == nil {
+			b.WriteString(strings.TrimSpace(string(out)))
+		}
+		b.WriteByte('\x00')
+		if out, err := runGit(ctx, p, "--no-optional-locks", "for-each-ref", "--format=%(objectname) %(refname)"); err == nil {
+			b.Write(out)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (a *app) currentAnnualHeads(paths []string) map[string][20]byte {
+	out := make(map[string][20]byte, len(paths))
+	for _, p := range paths {
+		if tab := a.tabByPath(p); tab != nil && tab.loaded {
+			out[p] = tab.head
 		}
 	}
-	a.loadAnnual(time.Now().Year())
+	return out
+}
+
+func sameAnnualHeads(a, b map[string][20]byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *app) loadAnnual(year int) {
@@ -187,99 +406,234 @@ func (a *app) loadAnnual(year int) {
 	if v.cancel != nil {
 		v.cancel()
 	}
+	v.paths = a.collectAnnualPaths()
+	if v.path != "" && !slices.Contains(v.paths, v.path) {
+		v.path = ""
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	v.cancel = cancel
 	v.year = year
-	v.busy = true
+	v.busy = len(v.paths) > 0
+	v.deltasPending = false
 	v.gen++
-	paths, cache := v.paths, v.data.cache
+	paths := slices.Clone(v.paths)
+	// Seed cache from disk on first load (off the render path inside the goroutine if empty).
+	cacheLoaded := v.cacheLoaded
+	known := make(map[[20]byte]lineDelta, len(v.diskCache)+len(v.data.cache))
+	for h, d := range v.diskCache {
+		known[h] = d
+	}
+	for h, d := range v.data.cache {
+		known[h] = d
+	}
 	a.updateWindowPage()
+	if len(paths) == 0 {
+		v.loadedYear = year
+		v.loadedPaths = nil
+		v.data = annualData{}
+		v.stats = annualStats{}
+		return
+	}
 	go func() {
-		data := scanAnnual(ctx, paths, year, cache)
-		a.post(func() {
-			if ctx.Err() != nil || a.closed {
-				return
+		if !cacheLoaded {
+			disk := loadAnnualDeltaCache()
+			for h, d := range disk {
+				if _, exists := known[h]; !exists {
+					known[h] = d
+				}
 			}
-			v.busy = false
-			v.data = data
-			v.filter(0)
-		})
+		}
+		fp := annualScopeFingerprint(ctx, paths)
+		scanAnnualProgressive(ctx, paths, year, known,
+			func(data annualData, deltasPending bool) {
+				a.post(func() {
+					if ctx.Err() != nil || a.closed {
+						return
+					}
+					v.cacheLoaded = true
+					if v.diskCache == nil {
+						v.diskCache = make(map[[20]byte]lineDelta, len(known))
+					}
+					for h, d := range known {
+						if _, exists := v.diskCache[h]; !exists {
+							v.diskCache[h] = d
+						}
+					}
+					v.busy = false
+					v.deltasPending = deltasPending
+					v.loadedYear = year
+					v.loadedPaths = slices.Clone(paths)
+					v.loadedHeads = a.currentAnnualHeads(paths)
+					v.loadedFingerprint = fp
+					v.data = data
+					v.filter(0)
+					a.updateWindowPage()
+				})
+			},
+			func(changes map[[20]byte]lineDelta, errMsg string) {
+				a.post(func() {
+					if ctx.Err() != nil || a.closed {
+						return
+					}
+					if errMsg != "" {
+						v.data.errors = append(v.data.errors, errMsg)
+						v.gen++
+						a.updateWindowPage()
+						return
+					}
+					v.applyDeltas(changes)
+					a.updateWindowPage()
+				})
+			},
+			func(allDeltas map[[20]byte]lineDelta) {
+				if len(allDeltas) > 0 {
+					merged := make(map[[20]byte]lineDelta, len(known)+len(allDeltas))
+					for h, d := range known {
+						merged[h] = d
+					}
+					for h, d := range allDeltas {
+						merged[h] = d
+					}
+					saveAnnualDeltaCache(merged)
+				}
+				a.post(func() {
+					if ctx.Err() != nil || a.closed {
+						return
+					}
+					v.deltasPending = false
+					v.gen++
+					a.updateWindowPage()
+				})
+			},
+		)
 	}()
 }
 
-func (a *app) annualModal() {
+func (a *app) exportAnnualCard() {
 	v := &a.annual
-	a.keyedModal("annual", &v.open, tr("我的编程年轮"), 820, false, func() {
-		if len(v.paths) == 0 {
-			ui.Text(tr("请先打开一个本地仓库。")).Style(s.TextColor(s.Palette.TextMuted))
-			return
+	card := buildAnnualShareCard(v.data, v.path, v.all, v.year, v.month)
+	outDir := ""
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		downloads := filepath.Join(home, "Downloads")
+		if info, statErr := os.Stat(downloads); statErr == nil && info.IsDir() {
+			outDir = downloads
+		} else {
+			outDir = home
 		}
-		if v.busy {
-			uikit.BusyRow("annual-progress", tr("正在统计提交…"), "")
-			return
-		}
+	}
+	if outDir == "" {
+		outDir = os.TempDir()
+	}
+	outPath, err := exportAnnualSharePNG(outDir, card)
+	if err != nil {
+		a.setBanner(tr("导出年轮卡片失败: ")+err.Error(), "")
+		return
+	}
+	a.pendingToast = fmt.Sprintf(tr("已导出脱敏卡片 %s（%s）"), filepath.Base(outPath), card.scopeLabel())
+}
+
+func (a *app) annualChromeToolbar(padR, rightPadL, rightW float32) {
+	v := &a.annual
+	ui.Row().Key("annual-chrome-toolbar").Style(
+		s.Width(s.Fill), s.Height(s.Fill),
+		s.Padding(0, padR, 0, rightPadL),
+		s.Gap(8), s.Align(s.Center),
+	).Children(func() {
 		a.annualFilterBar()
-		for _, msg := range v.data.errors {
-			ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.FontSize(12), s.SingleLine(true)).Tooltip(msg)
-		}
-		if !v.all && len(v.data.emails) == 0 {
-			ui.Text(tr("未读取到 Git 邮箱，可切换至全部作者。")).Style(s.TextColor(s.Palette.TextMuted))
-			return
-		}
-		if slices.Max(v.stats.months[:]) == 0 {
-			ui.Text(tr("当前范围内没有提交。")).Style(s.TextColor(s.Palette.TextMuted))
-			return
-		}
-		v.summary()
-		a.annualRows()
-	}, func() {
+		ui.Box().Style(s.Grow(1), s.MinWidth(4))
 		if v.month != 0 {
-			ui.Button(tr("全年")).Key("annual-reset").OnClick(func() { v.filter(0) })
+			ui.Button(tr("全年")).Key("annual-reset").Style(s.Height(28), s.Padding(0, 10), s.NoShrink(true)).OnClick(func() {
+				v.filter(0)
+				a.updateWindowPage()
+			})
 		}
-		ui.Button(tr("导出脱敏卡片")).Key("annual-export-card").Disabled(v.busy || slices.Max(v.stats.months[:]) == 0).OnClick(func() {
-			card := buildAnnualShareCard(v.data, v.path, v.all, v.year, v.month)
-			outDir := ""
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				downloads := filepath.Join(home, "Downloads")
-				if info, statErr := os.Stat(downloads); statErr == nil && info.IsDir() {
-					outDir = downloads
-				} else {
-					outDir = home
+		canExport := !v.busy && slices.Max(v.stats.months[:]) > 0
+		ui.Button(tr("导出脱敏卡片")).Key("annual-export-card").Disabled(!canExport).
+			Style(s.Height(28), s.Padding(0, 10), s.NoShrink(true)).OnClick(a.exportAnnualCard)
+		ui.Button(tr("刷新")).Key("annual-refresh").Disabled(v.busy || len(v.paths) == 0).
+			Style(s.Height(28), s.Padding(0, 10), s.NoShrink(true)).OnClick(func() { a.loadAnnual(v.year) })
+	})
+}
+
+func (a *app) annualScreen() {
+	c := ui.Current()
+	v := &a.annual
+	if v.screen == nil {
+		v.screen = ui.NewSignal(a.annualScreenSnapshot())
+	}
+	t := c.Theme()
+	canvasBg := s.Hex("#F4F3EF")
+	if t.Dark {
+		canvasBg = s.Hex("#111215")
+	}
+
+	body := func() {
+		ui.Column().Key("annual-workspace").Style(
+			s.Grow(1), s.MinWidth(0), s.MinHeight(0),
+			s.Background(canvasBg),
+			s.BorderColor(s.Palette.Border.Alpha(0.65)),
+			s.BorderWidth(1, 0, 0, 0),
+		).Children(func() {
+			ui.DynamicOn(func() string { return a.workspaceView.Get().banner }, func(string) {
+				a.globalAlertBanner(nil)
+			})
+			ui.DynamicOn(func() annualScreenState { return v.screen.Get() }, func(annualScreenState) {
+				if len(v.paths) == 0 {
+					ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(32)).Children(func() {
+						ui.Text(tr("请先打开一个本地仓库。")).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(14))
+					})
+					return
 				}
-			}
-			if outDir == "" {
-				outDir = os.TempDir()
-			}
-			outPath, err := exportAnnualSharePNG(outDir, card)
-			if err != nil {
-				a.setBanner(tr("导出年轮卡片失败: ")+err.Error(), "")
-				return
-			}
-			a.pendingToast = fmt.Sprintf(tr("已导出脱敏卡片 %s（%s）"), filepath.Base(outPath), card.scopeLabel())
+				if v.busy {
+					ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(32)).Children(func() {
+						uikit.BusyRow("annual-progress", tr("正在统计提交…"), "")
+					})
+					return
+				}
+				ui.ScrollView().Key("annual-scroll").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(20, 24, 28, 24)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1120), s.Gap(14)).Children(func() {
+							for _, msg := range v.data.errors {
+								ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.FontSize(12), s.SingleLine(true)).Tooltip(msg)
+							}
+							if !v.all && len(v.data.emails) == 0 {
+								ui.Text(tr("未读取到 Git 邮箱，可切换至全部作者。")).Style(s.TextColor(s.Palette.TextMuted))
+								return
+							}
+							if slices.Max(v.stats.months[:]) == 0 {
+								ui.Text(tr("当前范围内没有提交。")).Style(s.TextColor(s.Palette.TextMuted))
+								return
+							}
+							v.summary()
+							a.annualRows()
+						})
+					})
+				})
+			})
 		})
-		ui.Button(tr("刷新")).Key("annual-refresh").Disabled(v.busy || len(v.paths) == 0).OnClick(func() { a.loadAnnual(v.year) })
-	}, v.close)
+	}
+	body()
 }
 
 func (a *app) annualFilterBar() {
 	v := &a.annual
-	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
 		// Grouped year stepper pill.
 		ui.Row().Style(
 			s.Align(s.Center), s.Gap(0), s.Radius(8), s.NoShrink(true),
 			s.Background(s.Palette.Surface.Alpha(0.65)),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.65)),
-			s.Padding(2),
+			s.Padding(1, 2), s.Height(28),
 		).Children(func() {
 			prev := ui.ButtonBase().Key("annual-prev").Label(tr("上一年")).Disabled(v.year <= 1970).
-				Style(s.Width(26), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
+				Style(s.Width(24), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
 				OnClick(func() { a.loadAnnual(v.year - 1) })
 			prev.Children(func() {
 				ui.Text("‹").Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
 			})
-			ui.Text(strconv.Itoa(v.year)).Style(s.FontWeight(600), s.FontSize(14), s.FontFeatures("tnum"), s.Padding(0, 10))
+			ui.Text(strconv.Itoa(v.year)).Style(s.FontWeight(600), s.FontSize(13.5), s.FontFeatures("tnum"), s.Padding(0, 8))
 			next := ui.ButtonBase().Key("annual-next").Label(tr("下一年")).Disabled(v.year >= time.Now().Year()).
-				Style(s.Width(26), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
+				Style(s.Width(24), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
 				OnClick(func() { a.loadAnnual(v.year + 1) })
 			next.Children(func() {
 				ui.Text("›").Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
@@ -290,31 +644,33 @@ func (a *app) annualFilterBar() {
 		if v.all {
 			authors = tr("全部作者")
 		}
-		authorBtn := ui.Button(authors).Key("annual-author").Tooltip(tr("按已打开仓库的 Git 邮箱匹配本人")).Style(s.NoShrink(true), s.Height(30), s.Padding(0, 12)).OnClick(func() {
+		authorBtn := ui.Button(authors).Key("annual-author").Tooltip(tr("按已打开仓库的 Git 邮箱匹配本人")).Style(s.NoShrink(true), s.Height(28), s.Padding(0, 10)).OnClick(func() {
 			v.all = !v.all
 			v.filter(0)
+			a.updateWindowPage()
 		})
 		if v.all {
 			authorBtn.Style(s.Background(s.Palette.Accent.Alpha(0.12)), s.BorderColor(s.Palette.Accent.Alpha(0.35)))
 		}
 
-		ui.Box().Style(s.Grow(1), s.MinWidth(0))
-
-		options := annualRepoLabels(v.paths)
-		idx := slices.Index(v.paths, v.path) + 1
-		selected := ui.NewSignal(options[idx])
-		sel := ui.Select(selected, options).Key("annual-repo").Style(s.Width(260), s.MinWidth(160), s.MaxWidth(320))
-		if v.path != "" {
-			sel.Tooltip(v.path)
-		}
-		sel.OnChange(func() {
-			i := slices.Index(options, selected.Peek())
-			v.path = ""
-			if i > 0 {
-				v.path = v.paths[i-1]
+		if len(v.paths) > 0 {
+			options := annualRepoLabels(v.paths)
+			idx := slices.Index(v.paths, v.path) + 1
+			selected := ui.NewSignal(options[idx])
+			sel := ui.Select(selected, options).Key("annual-repo").Style(s.Width(220), s.MinWidth(140), s.MaxWidth(280), s.Height(28))
+			if v.path != "" {
+				sel.Tooltip(v.path)
 			}
-			v.filter(0)
-		})
+			sel.OnChange(func() {
+				i := slices.Index(options, selected.Peek())
+				v.path = ""
+				if i > 0 {
+					v.path = v.paths[i-1]
+				}
+				v.filter(0)
+				a.updateWindowPage()
+			})
+		}
 	})
 }
 
@@ -325,7 +681,7 @@ func annualKpiCard(label string, body func()) {
 		s.Background(s.Palette.Background),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.5)),
 	).Children(func() {
-		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		body()
 	})
 }
@@ -359,13 +715,13 @@ func (v *annualView) summary() {
 	annualCard(ui.Row()).Style(
 		s.Width(s.Fill), s.Gap(22), s.Padding(16, 18), s.Align(s.Center),
 	).Children(func() {
-		ui.Column().Style(s.Width(276), s.NoShrink(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Column().Style(s.Width(312), s.NoShrink(true), s.Align(s.Center), s.Gap(8)).Children(func() {
 			v.drawRings(colors, wood)
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(10)).Children(func() {
 			// Primary headline figure.
 			ui.Row().Style(s.Align(s.End), s.Gap(8)).Children(func() {
-				ui.Text(formatGroupedInt(n)).Style(s.FontSize(34), s.FontWeight(700), s.FontFeatures("tnum"), s.LineHeight(1.0))
+				ui.Text(formatGroupedInt(n)).Style(s.FontSize(34), s.FontWeight(600), s.FontFeatures("tnum"), s.LineHeight(1.0))
 				ui.Text(tr("次提交")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Padding(0, 0, 4, 0))
 				if v.month > 0 {
 					ui.Row().Style(
@@ -373,7 +729,7 @@ func (v *annualView) summary() {
 						s.Background(wood.Alpha(0.14)),
 						s.BorderWidth(1), s.BorderColor(wood.Alpha(0.28)),
 					).Children(func() {
-						ui.Text(fmt.Sprintf(tr("%d 月"), v.month)).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(wood))
+						ui.Text(fmt.Sprintf(tr("%d 月"), v.month)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(wood))
 					})
 				}
 			})
@@ -397,9 +753,16 @@ func (v *annualView) summary() {
 					ui.Text(peak).Style(s.FontSize(15), s.FontWeight(600), s.FontFeatures("tnum"), s.SingleLine(true))
 				})
 				annualKpiCard(tr("代码行"), func() {
+					if v.deltasPending && st.added == 0 && st.deleted == 0 {
+						ui.Text("…").Style(s.FontSize(15), s.FontWeight(600), s.TextColor(s.Palette.TextMuted))
+						return
+					}
 					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 						ui.Text("+"+formatGroupedInt(st.added)).Style(s.FontSize(13.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(s.Palette.Success), s.SingleLine(true))
 						ui.Text("−"+formatGroupedInt(st.deleted)).Style(s.FontSize(13.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(s.Palette.Danger), s.SingleLine(true))
+						if v.deltasPending {
+							ui.Text("…").Style(s.FontSize(12), s.FontWeight(600), s.TextColor(s.Palette.TextMuted))
+						}
 					})
 				})
 			})
@@ -421,7 +784,7 @@ func (v *annualView) summary() {
 					// Only show attributed rate when human commits make it distinct from AI share.
 					if st.human > 0 {
 						ui.Text(fmt.Sprintf("· %s %.1f%%", tr("已归因"), 100*float64(n-st.unknown)/float64(n))).
-							Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
+							Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
 					}
 				})
 				ui.Row().Style(s.Height(8), s.Width(s.Fill), s.Gap(2), s.Radius(4), s.Overflow(s.Clip)).Children(func() {
@@ -495,8 +858,19 @@ func (v *annualView) monthRhythmBar(colors [4]s.Color, wood s.Color) {
 					s.Align(s.Center), s.Justify(s.Center),
 					s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(s.Palette.SurfaceHover)),
+					colorMotion(),
 				).OnClick(func() { v.filter(m) })
+			if selected {
+				btn.Style(
+					s.Hover(s.Background(wood.Alpha(0.18))),
+					s.Pressed(s.Background(wood.Alpha(0.22))),
+				)
+			} else {
+				btn.Style(
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+					s.Pressed(s.Background(s.Palette.SurfacePressed)),
+				)
+			}
 			btn.Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(5)).Children(func() {
 					const maxBarH = float32(34)
@@ -544,9 +918,9 @@ func (v *annualView) monthRhythmBar(colors [4]s.Color, wood s.Color) {
 						numColor = wood
 						numWeight = 700
 					} else if count == 0 {
-						numColor = s.Palette.TextMuted.Alpha(0.45)
+						numColor = s.Palette.TextMuted
 					}
-					ui.Text(strconv.Itoa(m)).Style(s.FontSize(11.5), s.FontWeight(numWeight), s.FontFeatures("tnum"), s.TextColor(numColor))
+					ui.Text(strconv.Itoa(m)).Style(s.FontSize(12), s.FontWeight(numWeight), s.FontFeatures("tnum"), s.TextColor(numColor))
 				})
 			})
 		}
@@ -583,7 +957,7 @@ func (v *annualView) rankCard(key, title string, counts map[string]int, accent s
 					Style(s.Padding(2, 6), s.Radius(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
 					OnClick(func() { *expanded = !*expanded; v.gen++ }).
 					Children(func() {
-						ui.Text(toggleLabel).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
+						ui.Text(toggleLabel).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 					})
 			}
 		})
@@ -650,11 +1024,13 @@ func (a *app) annualRows() {
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(s.Palette.SurfaceHover)),
 				).OnClick(func() {
-				v.close()
+				a.leaveAnnual()
 				a.openRoot(c.path)
 				if tab := a.activeTab(); tab != nil {
+					tab.sourceMode = false
 					tab.contentTab = 0
 					a.locateCommitInGraph(tab, c.hash)
+					a.updateWindowPage()
 				}
 			})
 			if i > 0 {
@@ -669,11 +1045,11 @@ func (a *app) annualRows() {
 				labelCol := s.Palette.TextMuted
 				if src == prov.Unknown {
 					dotAlpha = 0.65
-					labelCol = s.Palette.TextMuted.Alpha(0.9)
+					labelCol = s.Palette.TextMuted
 				}
 				ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MaxWidth(s.Percent(34)), s.NoShrink(true)).Children(func() {
 					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol.Alpha(dotAlpha)), s.NoShrink(true))
-					ui.Text(source).Style(s.FontSize(11.5), s.TextColor(labelCol), s.SingleLine(true), s.MinWidth(0))
+					ui.Text(source).Style(s.FontSize(12), s.TextColor(labelCol), s.SingleLine(true), s.MinWidth(0))
 				})
 			})
 		}
@@ -715,7 +1091,7 @@ func (v *annualView) drawRings(colors [4]s.Color, wood s.Color) {
 		return
 	}
 
-	box := ui.Box().Key("annual-rings").Style(s.Width(264), s.Height(264), s.Cursor(s.CursorPointer))
+	box := ui.Box().Key("annual-rings").Style(s.Width(296), s.Height(296), s.Cursor(s.CursorPointer))
 	pick := func(x, y float32) int {
 		r := box.Bounds()
 		if r.W <= 0 || r.H <= 0 {
@@ -877,7 +1253,7 @@ func (v *annualView) drawRings(colors [4]s.Color, wood s.Color) {
 					return fmt.Sprintf(tr("%d 月"), v.month)
 				}
 				return strconv.Itoa(v.year)
-			}).Style(s.FontSize(13.5), s.FontWeight(700), s.FontFeatures("tnum"), s.TextColor(wood))
+			}).Style(s.FontSize(13.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(wood))
 		})
 	})
 
@@ -894,6 +1270,6 @@ func (v *annualView) drawRings(colors [4]s.Color, wood s.Color) {
 				return fmt.Sprintf(tr("%d 月 · %d 次提交"), v.month, st.months[v.month-1])
 			}
 			return tr("1 月 → 12 月")
-		}).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
+		}).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
 	})
 }
