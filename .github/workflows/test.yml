@@ -14,6 +14,52 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
-      - run: go test ./...
+      - name: Check formatting
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l cmd internal scripts)"
+          if [ -n "$unformatted" ]; then
+            echo "Files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
         env:
+          CGO_ENABLED: '0'
+      - name: Test
+        run: go test -count=1 ./...
+        env:
+          CGO_ENABLED: '0'
+      - name: Build
+        run: go build ./...
+        env:
+          CGO_ENABLED: '0'
+      - name: Test release verifier
+        run: go test -count=1 ./scripts/verifyrelease/...
+        env:
+          CGO_ENABLED: '0'
+
+  race-and-cross:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+      - name: Targeted diff & Docker race tests (x3)
+        run: go test -race -count=3 ./internal/app -run '^(TestWorktreeShowsUncommittedAndKeepsGraph|TestFileTreeToggle|TestAppearanceRecolorsMountedWorkspace|TestDockerListContainersAndNames|TestSidebarWorktreeClickOpensDiffTab)$'
+        env:
+          CGO_ENABLED: '1'
+      - name: Full race test suite
+        run: go test -race -count=1 -shuffle=on ./...
+        env:
+          CGO_ENABLED: '1'
+      - name: Windows amd64 cross-build & vet
+        run: |
+          go build ./...
+          go vet ./...
+        env:
+          GOOS: windows
+          GOARCH: amd64
           CGO_ENABLED: '0'
