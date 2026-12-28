@@ -47,6 +47,11 @@ func (a *app) installMenu() {
 			{Label: tr("初始化仓库…"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openOperation("初始化仓库", "", "") }},
 		}},
 		{Label: "Stash…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openOperation("Stash", "", "") }},
+		{Label: tr("Reflog 找回…"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			if tab := a.activeTab(); tab != nil {
+				a.openReflog(tab)
+			}
+		}},
 		{Label: tr("远程…"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openOperation("远程", "", "") }},
 		{Label: tr("设置身份…"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openOperation("设置身份", "", "") }},
 	}
@@ -76,6 +81,19 @@ func (a *app) installMenu() {
 			}},
 			{ID: "git-command-log", Label: tr("Git 日志…"), Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.openGitLog("", false)
+			}},
+			mygo.Separator(),
+			{ID: "quick-open", Label: tr("快速打开文件…"), Accelerator: "CmdOrCtrl+P", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.runCommandByID("quick-open")
+			}},
+			{ID: "command-palette", Label: tr("命令面板…"), Accelerator: "CmdOrCtrl+K", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.runCommandByID("command-palette")
+			}},
+			{ID: "repo-search", Label: tr("搜索仓库内容…"), Accelerator: "CmdOrCtrl+Shift+F", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.runCommandByID("repo-search")
+			}},
+			{ID: "shortcuts-sheet", Label: tr("快捷键速查…"), Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.runCommandByID("shortcuts-sheet")
 			}},
 			mygo.Separator(),
 			{Role: mygo.RoleToggleFullScreen},
@@ -123,6 +141,8 @@ func (a *app) syncMenu() {
 	a.setMenuEnabled("fetch", gitReady && has && !tab.unavailable && !isDockerRepoPath(tab.path) && !tab.remoteBusy() && !a.fetch.busy)
 	a.setMenuEnabled("refresh", gitReady && has && !busy)
 	a.setMenuEnabled("compare", gitReady && has && !tab.unavailable && !busy)
+	a.setMenuEnabled("quick-open", has && !tab.unavailable && (gitReady || isDockerRepoPath(tab.path)))
+	a.setMenuEnabled("repo-search", has && !tab.unavailable && (gitReady || isDockerRepoPath(tab.path)))
 	a.setMenuEnabled("close-tab", has)
 }
 

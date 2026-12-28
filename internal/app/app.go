@@ -83,10 +83,15 @@ type app struct {
 	banner             string
 	bannerPath         string
 	bannerCallID       uint64
+	cmdPaletteState    *commandPaletteState
 	quickOpenState     *quickOpenState
 	reflogState        *reflogState
 	blameState         *blameState
+	reviewInboxState   *reviewInboxState
+	wtOverviewState    *worktreeOverviewState
+	squashState        *squashState
 	repoSearchState    *repoSearchState
+	conflictResState   *conflictResolveState
 	pendingToast       string
 	recoveredDrafts    []savedRepo
 	draftRecoveryIndex int
@@ -445,8 +450,14 @@ func (a *app) view() {
 	a.gitLogModal()
 	a.reflogModal()
 	a.inlineBlameModal()
+	a.commandPaletteModal()
+	a.shortcutsSheetModal()
 	a.quickOpenModal()
+	a.reviewInboxModal()
+	a.worktreeOverviewModal()
+	a.squashModal()
 	a.repoSearchModal()
+	a.conflictResolveModal()
 	a.mountDialogs()
 }
 
@@ -691,6 +702,12 @@ func (a *app) handleShortcuts() {
 	for _, key := range []ui.Key{ui.KeyF, ui.KeyP, ui.KeyK} {
 		ui.Shortcut(command, key, func() { a.handleFindShortcut(key) })
 	}
+	ui.Shortcut(command|ui.Shift, ui.KeyF, func() {
+		if a.showBoard || a.showCompare || c.FocusTakesText() {
+			return
+		}
+		a.runCommandByID("repo-search")
+	})
 	for key, step := range map[ui.Key]int{ui.KeyBracketLeft: -1, ui.KeyBracketRight: 1} {
 		ui.Shortcut(0, key, func() {
 			tab := a.shortcutRepo()
@@ -735,8 +752,16 @@ func (a *app) handleFindShortcut(key ui.Key) {
 		}
 		return
 	}
+	if key == ui.KeyK {
+		a.runCommandByID("command-palette")
+		return
+	}
 	tab := a.shortcutRepo()
 	if tab == nil {
+		return
+	}
+	if key == ui.KeyP {
+		a.runCommandByID("quick-open")
 		return
 	}
 	if key == ui.KeyF {

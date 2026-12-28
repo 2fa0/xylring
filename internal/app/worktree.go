@@ -340,7 +340,7 @@ func (a *app) stageWorktreeFile(t *repoTab, path string) {
 				a.finishDockerWrite(rec, err)
 				a.finishGitWrite(w)
 				t.commitBusy = false
-				a.setBanner("暂存失败: "+err.Error(), "")
+				a.setBannerErr("暂存失败: ", err, repoPath)
 			})
 			return
 		}
@@ -383,7 +383,7 @@ func (a *app) unstageWorktreeFile(t *repoTab, f fileChange) {
 				a.finishDockerWrite(rec, err)
 				a.finishGitWrite(w)
 				t.commitBusy = false
-				a.setBanner("取消暂存失败: "+err.Error(), "")
+				a.setBannerErr("取消暂存失败: ", err, repoPath)
 			})
 			return
 		}
@@ -560,7 +560,7 @@ func (a *app) runDiscardWorktreeFile(t *repoTab, f fileChange) {
 				a.finishDockerWrite(rec, err)
 				a.finishGitWrite(w)
 				t.commitBusy = false
-				a.setBanner("丢弃失败: "+err.Error(), "")
+				a.setBannerErr("丢弃失败: ", err, repoPath)
 				if errors.Is(err, errDiscardTargetChanged) {
 					a.refreshWorktree(t)
 					a.promptDiscardWorktreeFile(t, f)
@@ -975,6 +975,9 @@ func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 	}
 	if f.extra == "冲突" {
 		if !container {
+			m.Item(tr("应用内解决冲突…")).OnClick(func() {
+				a.openConflictResolve(t, f.path)
+			})
 			m.Item(tr("使用外部合并工具解决…")).OnClick(func() {
 				a.openOperation("外部合并工具", "", f.path)
 			})
@@ -988,6 +991,11 @@ func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 		m.Item(tr("审阅并暂存…")).OnClick(func() {
 			a.openOperation("审阅并暂存", "", f.path)
 		})
+		if f.extra != "未跟踪" {
+			m.Item(tr("审阅并丢弃块…")).OnClick(func() {
+				a.openOperation("审阅并丢弃块", "", f.path)
+			})
+		}
 	}
 	m.Separator()
 	m.Item(tr("暂存文件")).OnClick(func() {
