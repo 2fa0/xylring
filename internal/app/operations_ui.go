@@ -118,15 +118,17 @@ func (a *app) openOperation(action, target, path string) {
 				d.target, err = resolveOperationTarget(ctx, d.repo, target)
 			}
 			switch action {
-			case "审阅并暂存", "审阅并取消暂存":
+			case "审阅并暂存", "审阅并取消暂存", "审阅并丢弃块":
 				d.patch, err = readIndexPatch(ctx, d.repo, path, action == "审阅并取消暂存")
 				if err == nil {
 					d.hunks, err = splitPatch(d.patch)
 				}
 				d.hunk = 0
+				d.selectedLines = nil
 				if len(d.hunks) > 0 {
 					d.hunkChoice = d.hunks[0].label
-					d.output = d.hunks[0].patch
+					d.output = d.hunks[0].fullPatch()
+					d.selectAllHunkLines()
 				} else {
 					d.output = d.patch
 				}
@@ -168,10 +170,48 @@ func operationReadOnly(action string) bool {
 }
 func operationRequiresConfirm(action string) bool {
 	switch action {
-	case "硬重置", "混合重置", "软重置", "恢复历史文件", "中止操作", "删除 Stash", "弹出 Stash", "应用 Stash", "删除远程":
+	case "硬重置", "混合重置", "软重置", "恢复历史文件", "中止操作", "删除 Stash", "弹出 Stash", "应用 Stash", "删除远程", "审阅并丢弃块":
 		return true
 	}
 	return false
+}
+
+func (d *repoOperation) selectAllHunkLines() {
+	if d.hunk < 0 || d.hunk >= len(d.hunks) {
+		d.selectedLines = nil
+		return
+	}
+	m := make(map[int]bool)
+	for _, idx := range hunkChangedLineIndices(d.hunks[d.hunk]) {
+		m[idx] = true
+	}
+	d.selectedLines = m
+}
+
+func (d *repoOperation) refreshHunkPreview() {
+	if d.hunk < 0 || d.hunk >= len(d.hunks) {
+		d.output = d.patch
+		return
+	}
+	reverse := d.action == "审阅并取消暂存" || d.action == "审阅并丢弃块"
+	patch, err := buildLinePatch(d.hunks[d.hunk], d.selectedLines, reverse)
+	if err != nil {
+		d.err = err.Error()
+		d.output = ""
+		return
+	}
+	d.err = ""
+	d.output = patch
+}
+
+func (d *repoOperation) releasePatch() {
+	d.patch = ""
+	d.hunks = nil
+	d.selectedLines = nil
+	d.hunkChoice = ""
+	if d.action == "审阅并暂存" || d.action == "审阅并取消暂存" || d.action == "审阅并丢弃块" {
+		d.output = ""
+	}
 }
 func (a *app) pickOperationDirectory() {
 	if a.picking || a.win == nil {
@@ -216,6 +256,8 @@ func operationHint(action string) string {
 		return tr("中止当前 Git 操作。冲突解决期间的修改可能被撤销。")
 	case "继续操作":
 		return tr("先在编辑器解决冲突，再从工作区菜单暂存已解决文件，最后继续操作。")
+	case "审阅并丢弃块":
+		return tr("仅撤销工作区中选中的改动行或改动块，不会修改暂存区。")
 	}
 	return ""
 }
@@ -230,6 +272,7 @@ func (a *app) operationModal() {
 	// The confirmation is a signal: the dialog is built once, so a plain bool
 	// would leave the run button disabled whatever the checkbox says.
 	confirmed := draftSignal(&d.confirmed)
+	var hunkErrSig *ui.Signal[string]
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	a.keyedModal("repo-operation", &a.showOperation, title, 660, d.busy, func() {
 		ui.Text(d.repo).Style(style.FontSize(11), style.SingleLine(true)).Tooltip(d.repo)
@@ -250,42 +293,125 @@ func (a *app) operationModal() {
 			ui.Text(d.path).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(d.path)
 		}
 		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		isLineReview := d.action == "审阅并暂存" || d.action == "审阅并取消暂存" || d.action == "审阅并丢弃块"
+		var hunkOutSig *ui.Signal[string]
 		switch {
 		case d.hub == "Stash" || d.action == "Stash":
 			a.stashHub(d)
 		case d.hub == "远程" || d.action == "远程":
 			a.remoteHub(d)
-		case d.action == "审阅并暂存" || d.action == "审阅并取消暂存":
+		case isLineReview:
+			hunkIdxSig := ui.NewSignal(d.hunk)
+			hunkChoiceSig := ui.NewSignal(d.hunkChoice)
+			hunkVerSig := ui.NewSignal(0)
+			hunkOutSig = ui.NewSignal(d.output)
+			hunkErrSig = ui.NewSignal(d.err)
+			syncPreview := func() {
+				d.refreshHunkPreview()
+				hunkOutSig.Set(d.output)
+				hunkErrSig.Set(d.err)
+			}
 			labels := []string{}
 			for _, h := range d.hunks {
 				labels = append(labels, h.label)
 			}
 			if len(labels) > 0 {
 				ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-					// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep d.hunkChoice in a *ui.Signal and pass it
-					// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-					ui.Select(draftSignal(&d.hunkChoice), labels).Key("op-hunk").Style(style.Grow(1)).Disabled(d.busy).OnChange(func() {
+					ui.Select(hunkChoiceSig, labels).Key("op-hunk").Style(style.Grow(1)).Disabled(d.busy).OnChange(func() {
+						chosen := hunkChoiceSig.Peek()
 						for i, h := range d.hunks {
-							if h.label == d.hunkChoice {
+							if h.label == chosen {
 								d.hunk = i
 								break
 							}
 						}
-						d.output = d.hunks[d.hunk].patch
+						d.hunkChoice = chosen
+						d.selectAllHunkLines()
+						syncPreview()
+						hunkIdxSig.Set(d.hunk)
+						hunkVerSig.Set(hunkVerSig.Peek() + 1)
 					})
 					if len(labels) > 1 {
-						// TODO(mygo 1.0): this handler changes d.hunk, d.hunkChoice, d.output, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-						ui.Button(tr("上一块")).Key("op-hunk-prev").Disabled(d.busy || d.hunk <= 0).OnClick(func() {
+						ui.Button(tr("上一块")).Key("op-hunk-prev").Disabled(func() bool { return d.busy || hunkIdxSig.Get() <= 0 }).OnClick(func() {
+							if d.hunk <= 0 {
+								return
+							}
 							d.hunk--
 							d.hunkChoice = d.hunks[d.hunk].label
-							d.output = d.hunks[d.hunk].patch
+							hunkChoiceSig.Set(d.hunkChoice)
+							d.selectAllHunkLines()
+							syncPreview()
+							hunkIdxSig.Set(d.hunk)
+							hunkVerSig.Set(hunkVerSig.Peek() + 1)
 						})
-						ui.Button(tr("下一块")).Key("op-hunk-next").Disabled(d.busy || d.hunk >= len(d.hunks)-1).OnClick(func() {
+						ui.Button(tr("下一块")).Key("op-hunk-next").Disabled(func() bool { return d.busy || hunkIdxSig.Get() >= len(d.hunks)-1 }).OnClick(func() {
+							if d.hunk >= len(d.hunks)-1 {
+								return
+							}
 							d.hunk++
 							d.hunkChoice = d.hunks[d.hunk].label
-							d.output = d.hunks[d.hunk].patch
+							hunkChoiceSig.Set(d.hunkChoice)
+							d.selectAllHunkLines()
+							syncPreview()
+							hunkIdxSig.Set(d.hunk)
+							hunkVerSig.Set(hunkVerSig.Peek() + 1)
 						})
 					}
+				})
+				ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Button(tr("全选行")).Key("op-lines-all").Disabled(d.busy).OnClick(func() {
+						d.selectAllHunkLines()
+						syncPreview()
+						hunkVerSig.Set(hunkVerSig.Peek() + 1)
+					})
+					ui.Button(tr("清空行")).Key("op-lines-none").Disabled(d.busy).OnClick(func() {
+						d.selectedLines = map[int]bool{}
+						syncPreview()
+						hunkVerSig.Set(hunkVerSig.Peek() + 1)
+					})
+				})
+				ui.ScrollView().Key("op-line-list").Style(style.MaxHeight(150), style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(6), style.Padding(4)).Children(func() {
+					ui.Dynamic(func() {
+						idx := hunkIdxSig.Get()
+						_ = hunkVerSig.Get()
+						if idx < 0 || idx >= len(d.hunks) {
+							return
+						}
+						lines := parseHunkLines(d.hunks[idx])
+						for _, l := range lines {
+							if !l.isChange() {
+								ui.Text("  "+l.text).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+								continue
+							}
+							line := l
+							checked := ui.NewSignal(d.selectedLines[line.index])
+							ui.Watch(checked.Get, func(on, prev bool) {
+								if on == prev {
+									return
+								}
+								if d.selectedLines == nil {
+									d.selectedLines = map[int]bool{}
+								}
+								if on {
+									d.selectedLines[line.index] = true
+								} else {
+									delete(d.selectedLines, line.index)
+								}
+								syncPreview()
+							})
+							prefix := "+ "
+							col := style.Palette.Success
+							if line.kind == '-' {
+								prefix = "- "
+								col = style.Palette.Danger
+							}
+							ui.Checkbox(checked, prefix+line.text).Key(fmt.Sprintf("op-line-%d-%d", idx, line.index)).Style(style.Font(currentMonoFont()), style.FontSize(11), style.TextColor(col)).Disabled(d.busy)
+						}
+					})
+				})
+				ui.TextArea(hunkOutSig).Key("op-output").Style(style.Font(currentMonoFont()), style.FontSize(12), style.Height(220), style.Width(style.Fill)).ReadOnly(true)
+				ui.Show(func() bool { return hunkErrSig.Get() != "" }, func() {
+					ui.Text(func() string { return trMessage(hunkErrSig.Get()) }).Style(style.TextColor(style.Palette.Danger))
 				})
 			} else {
 				ui.Text(tr("没有可操作的文本改动块"))
@@ -362,7 +488,7 @@ func (a *app) operationModal() {
 			})
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if d.output != "" {
+		if !isLineReview && d.output != "" {
 			height := float32(260)
 			if d.action == "设置身份" {
 				height = 120
@@ -371,7 +497,7 @@ func (a *app) operationModal() {
 			ui.TextArea(draftSignal(&d.output)).Key("op-output").Style(style.Font(currentMonoFont()), style.FontSize(12), style.Height(height), style.Width(style.Fill)).ReadOnly(true)
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if d.err != "" {
+		if !isLineReview && d.err != "" {
 			ui.Text(trMessage(d.err)).Style(style.TextColor(style.Palette.Danger))
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -391,6 +517,7 @@ func (a *app) operationModal() {
 		// TODO(mygo 1.0): this handler changes a.showOperation, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		ui.Button(tr("关闭")).Key("op-close").Disabled(d.busy).OnClick(func() {
 			a.showOperation = false
+			a.op.releasePatch()
 		})
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !hub {
@@ -404,10 +531,14 @@ func (a *app) operationModal() {
 			} else {
 				runBtn = ui.PrimaryButton(tr(label)).Key("op-run")
 			}
-			runBtn.Disabled(func() bool { return d.busy || !d.ready || (needConfirm && !confirmed.Get()) }).OnClick(func() {
+			runBtn.Disabled(func() bool {
+				return d.busy || !d.ready || (needConfirm && !confirmed.Get()) || (hunkErrSig != nil && hunkErrSig.Get() != "")
+			}).OnClick(func() {
 				a.runOperation()
 			})
 		}
+	}, func() {
+		a.op.releasePatch()
 	})
 }
 func (a *app) runOperation() {
@@ -472,8 +603,9 @@ func (a *app) runOperation() {
 				a.op.err = err.Error()
 			} else {
 				a.pendingToast = fmt.Sprintf("%s完成", d.action)
-				if d.action == "审阅并暂存" || d.action == "审阅并取消暂存" {
+				if d.action == "审阅并暂存" || d.action == "审阅并取消暂存" || d.action == "审阅并丢弃块" {
 					a.showOperation = false
+					a.op.releasePatch()
 				}
 			}
 			if t := a.tabByPath(d.repo); t != nil && !operationReadOnly(d.action) {

@@ -22,6 +22,8 @@ type repoOperation struct {
 	patch                                                                                         string
 	hunks                                                                                         []patchHunk
 	hunk                                                                                          int
+	selectedLines                                                                                 map[int]bool
+	ignoreWhitespace                                                                              bool
 	busy                                                                                          bool
 	gen                                                                                           int
 	remotes                                                                                       []string
@@ -49,11 +51,16 @@ func operationState(ctx context.Context, dir string) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
-	b, err := runGit(ctx, dir, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return "", err
+	var gitDir string
+	if resolved, _, ok := localGitDirs(dir); ok {
+		gitDir = resolved
+	} else {
+		b, err := runGit(ctx, dir, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return "", err
+		}
+		gitDir = resolveRepoGitPath(dir, string(b))
 	}
-	gitDir := resolveRepoGitPath(dir, string(b))
 	states := []struct{ file, op string }{
 		{"rebase-merge", "rebase"},
 		{"rebase-apply", "rebase"},
@@ -79,7 +86,7 @@ func operationState(ctx context.Context, dir string) (string, error) {
 	}
 	for _, p := range states {
 		statePath := filepath.Join(gitDir, p.file)
-		if _, err = os.Stat(statePath); err == nil {
+		if _, err := os.Stat(statePath); err == nil {
 			return p.op, nil
 		} else if !os.IsNotExist(err) {
 			return "", err
@@ -125,7 +132,9 @@ func executeOperation(ctx context.Context, d repoOperation) (string, error) {
 	var args []string
 	switch d.action {
 	case "审阅并暂存", "审阅并取消暂存":
-		return "", applyIndexHunk(ctx, dir, d.path, d.patch, d.action == "审阅并取消暂存", d.hunk)
+		return "", applyIndexLines(ctx, dir, d.path, d.patch, d.action == "审阅并取消暂存", d.hunk, d.selectedLines)
+	case "审阅并丢弃块":
+		return "", applyWorktreeHunkDiscard(ctx, dir, d.path, d.patch, d.hunk, d.selectedLines)
 	case "外部合并工具":
 		args = []string{"--literal-pathspecs", "mergetool", "--no-prompt", "--", d.path}
 	case "合并":
@@ -226,7 +235,11 @@ func executeOperation(ctx context.Context, d repoOperation) (string, error) {
 	case "恢复历史文件":
 		args = []string{"--literal-pathspecs", "restore", "--source=" + d.target, "--worktree", "--", d.path}
 	case "Blame":
-		args = []string{"--literal-pathspecs", "blame", "--date=short", d.target, "--", d.path}
+		args = []string{"--literal-pathspecs", "blame", "--date=short"}
+		if d.ignoreWhitespace {
+			args = append(args, "-w")
+		}
+		args = append(args, d.target, "--", d.path)
 	case "行历史":
 		a, b, err := parseLineRange(d.value)
 		if err != nil {

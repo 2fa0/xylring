@@ -35,11 +35,22 @@ type fileDiffTab struct {
 	fullRev          string
 	fullContent      editor.State
 	fullImage        *imageInfo
+	pendingLine      int
 	backing          string
 	cachePending     bool
 	cacheCancel      context.CancelFunc
 	evicted          bool
 	closed           bool
+}
+
+func (tab *fileDiffTab) applyPendingLine() {
+	if tab == nil || tab.pendingLine <= 0 || tab.fullContent.Buffer == nil {
+		return
+	}
+	target := tab.pendingLine - 1
+	tab.pendingLine = 0
+	tab.fullContent.GoTo(editor.Pos{Line: target})
+	tab.fullContent.ScrollTo(target)
 }
 
 func (t *repoTab) clearPendingFileTab() {
@@ -578,6 +589,10 @@ func (a *app) reloadFileTab(t *repoTab, tab *fileDiffTab) {
 }
 
 func (a *app) openFullFileTab(t *repoTab, filePath, rev, revLabel string) {
+	a.openFullFileTabAtLine(t, filePath, rev, revLabel, 0)
+}
+
+func (a *app) openFullFileTabAtLine(t *repoTab, filePath, rev, revLabel string, line int) {
 	if t == nil || filePath == "" {
 		return
 	}
@@ -585,18 +600,28 @@ func (a *app) openFullFileTab(t *repoTab, filePath, rev, revLabel string) {
 		if tab.fullFile && tab.file.path == filePath && tab.fullRev == revLabel {
 			t.contentTab = i + 1
 			t.revealFileTab = true
+			if line > 0 {
+				tab.pendingLine = line
+				if !tab.evicted && tab.fullContent.Buffer != nil {
+					tab.applyPendingLine()
+				}
+			}
+			if tab.evicted {
+				a.restoreFileTab(t, tab)
+			}
 			return
 		}
 	}
 	t.nextFileTabID++
 	f := fileChange{path: filePath}
 	newTab := &fileDiffTab{
-		id:       t.nextFileTabID,
-		file:     f,
-		fullFile: true,
-		fullRev:  revLabel,
-		openedAt: time.Now(),
-		note:     "正在读取文件…",
+		id:          t.nextFileTabID,
+		file:        f,
+		fullFile:    true,
+		fullRev:     revLabel,
+		pendingLine: line,
+		openedAt:    time.Now(),
+		note:        "正在读取文件…",
 	}
 	t.fileTabs = append(t.fileTabs, newTab)
 	t.contentTab = len(t.fileTabs)
@@ -640,6 +665,7 @@ func (a *app) openFullFileTab(t *repoTab, filePath, rev, revLabel string) {
 			newTab.fullContent = state
 			newTab.fullImage = imgInfo
 			newTab.note = note
+			newTab.applyPendingLine()
 			a.trimInactiveHistory()
 		})
 	}()
