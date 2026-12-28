@@ -52,7 +52,7 @@ So Xylring was stitched together as a lightweight, Go-native desktop companion�
 - 🤖 **Commit attribution** uses `AI-Agent`, `AI-Model` and recognized tool signatures. Commits without attribution appear as unknown.
 - 🌿 **Lingering Worktree Awareness**: Keep track of active and undeleted `git worktree`s when running parallel agent tasks, so temporary workspaces never pile up unnoticed.
 - 🧭 **Multi-Project Orientation Without an IDE**: Stay oriented across parallel repositories and branches with direct Go-native repository access and smooth custom Bezier commit graph rendering.
-- ✂️ **Hunk & Line Staging**: Review diffs and stage or discard specific lines and hunks directly from the diff view when you want fine-grained control.
+- ✂️ **Precise Diff Review**: Stage or unstage individual hunks and selected lines in the review dialog, discard individual hunks/lines in the working tree only, discard whole files, copy old/new paths on renames, and inspect inline Blame.
 - ⚡ **Omni-Search & CLI Helper**: Filter history by commit message, author, changed files, ref names, or commit hash (including `code:`, `author:`, and `path:` prefixes), and jump straight into any repo from the terminal with `xylring .`.
 - 🖼️ **Full-File Source View & Image Diff**: Read full-file snapshots with syntax highlighting and compare images side by side.
 - ⚖️ **Arbitrary Snapshots & Merge-Base Comparison**: Compare any two commits, branches, or tags—two-dot snapshot diffing or three-dot (`...`) fork-point diffing.
@@ -163,12 +163,15 @@ After a rebuild, offline tabs can switch to a running container with the same na
 - [x] High-performance commit graph with cubic Bezier lanes
 - [x] Commit node sizing by change volume & inline AI provenance display
 - [x] Omni-search across messages, authors, files, refs, and SHAs
-- [x] Hunk-level staging and interactive patch discard
+- [x] Hunk-level stage/unstage, whole-file discard, hunk discard, and line-level stage/unstage (review dialog)
 - [x] Dual-point and triple-point (`...`) commit comparisons
 - [x] Syntax-highlighted full-file viewer and image diffing
 - [x] CLI `xylring .` terminal integration & macOS/Windows support
 - [x] Local Docker container repositories (browse, stage, commit)
-- [ ] Interactive Rebase UI (Squash, Reorder, Drop)
+- [x] Command palette (`⌘K` / `Ctrl+K`), quick file open (`⌘P` / `Ctrl+P` with `path:line`), repository content search (`⌘⇧F` / `Ctrl+Shift+F`), and shortcut cheatsheet
+- [x] Read-only Reflog browsing with recovery branch creation and inline Blame (ignore whitespace, follow renames, jump & return)
+- [x] Review inbox, worktree overview (overlapping file detection & offline isolation), in-app text conflict resolution, and commit squash with backup refs
+- [ ] Interactive Rebase UI (Reorder, Drop)
 - [ ] Linux desktop support (X11 / Wayland)
 - [ ] Custom themes (Solarized, Nord, Catppuccin)
 - [ ] Vim-style keyboard navigation
