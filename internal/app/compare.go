@@ -1561,6 +1561,13 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, idx int) {
 				a.openOperation(action, hashHex(t.diffTo), f.path)
 			})
 		}
+		m.Item(tr("行内 Blame…")).OnClick(func() {
+			a.openInlineBlame(t.path, hashHex(t.diffTo), f.path, 0)
+		})
+	} else if t.worktree && f.extra != "未跟踪" {
+		m.Item(tr("行内 Blame…")).OnClick(func() {
+			a.openInlineBlame(t.path, "", f.path, 0)
+		})
 	}
 	m.Item(tr("查看此版本完整文件")).OnClick(func() {
 		rev := hashHex(t.diffTo)
@@ -1578,6 +1585,11 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, idx int) {
 		})
 	}
 	m.Separator()
+	if f.oldPath != "" && f.oldPath != f.path {
+		m.Item(tr("复制旧路径")).OnClick(func() {
+			c.WriteClipboard(formatDiffLocation(t.path, f, diffPathOld, 0, false))
+		})
+	}
 	m.Item(tr("复制相对路径")).OnClick(func() {
 		copyFilePath(t.path, f.path, 0)
 	})

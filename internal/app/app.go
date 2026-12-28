@@ -83,6 +83,10 @@ type app struct {
 	banner             string
 	bannerPath         string
 	bannerCallID       uint64
+	quickOpenState     *quickOpenState
+	reflogState        *reflogState
+	blameState         *blameState
+	repoSearchState    *repoSearchState
 	pendingToast       string
 	recoveredDrafts    []savedRepo
 	draftRecoveryIndex int
@@ -439,6 +443,10 @@ func (a *app) view() {
 	})
 	a.comparisonModal()
 	a.gitLogModal()
+	a.reflogModal()
+	a.inlineBlameModal()
+	a.quickOpenModal()
+	a.repoSearchModal()
 	a.mountDialogs()
 }
 

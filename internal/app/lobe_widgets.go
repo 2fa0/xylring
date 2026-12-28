@@ -56,7 +56,7 @@ func omniSearchField(tab *repoTab, submit func()) ui.Element {
 			}
 		})
 		input = control.Key(fmt.Sprintf("search-%d", tab.id)).Label(tr("搜索提交、代码、分支、作者或路径")).
-			Ref(&tab.searchInput).Style(s.Grow(1), s.MinWidth(0)).FocusRing(false).KeyShortcuts(commandModifier(), ui.KeyP)
+			Ref(&tab.searchInput).Style(s.Grow(1), s.MinWidth(0)).FocusRing(false).KeyShortcuts(commandModifier(), ui.KeyF)
 		// A shortcut focuses a field the next build makes anew.
 		if tab.focusSearch {
 			tab.focusSearch = false
@@ -72,9 +72,9 @@ func omniSearchField(tab *repoTab, submit func()) ui.Element {
 			})
 		})
 		ui.Show(func() bool { return query.Get() == "" && !input.Focused() }, func() {
-			shortcut := "Ctrl+P"
+			shortcut := "Ctrl+F"
 			if runtime.GOOS == "darwin" {
-				shortcut = "⌘P"
+				shortcut = "⌘F"
 			}
 			kbdHint("search-shortcut", shortcut)
 		})

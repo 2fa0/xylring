@@ -30,10 +30,10 @@ func TestOmniSearchShortcutsAndSuggestions(t *testing.T) {
 	tt.Frame()
 
 	// 1. Shortcut Cmd+P focuses search and opens suggestions
-	tt.Key(commandModifier(), ui.KeyP)
+	tt.Key(commandModifier(), ui.KeyF)
 	tt.Frame()
 	if !tab.searchSuggestOpen {
-		t.Fatal("Cmd+P did not open suggestions")
+		t.Fatal("Cmd+F did not open suggestions")
 	}
 
 	// 2. Type "feature" and verify branch suggestion appears
@@ -77,7 +77,7 @@ func TestOmniSearchAutoRecognition(t *testing.T) {
 	tt.Frame()
 
 	// 1. Type "author:Bob" and press Enter -> should auto-switch to author search
-	tt.Key(commandModifier(), ui.KeyK)
+	tt.Key(commandModifier(), ui.KeyF)
 	tt.Type("author:Bob")
 	tt.Key(0, ui.KeyEnter)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
@@ -190,7 +190,7 @@ func TestOmniSearchCodeChanges(t *testing.T) {
 	tt.Frame()
 
 	// 1. Search code changes via prefix "code:secretAlgorithm"
-	tt.Key(commandModifier(), ui.KeyP)
+	tt.Key(commandModifier(), ui.KeyF)
 	tt.Type("code:secretAlgorithm")
 	tt.Key(0, ui.KeyEnter)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
@@ -214,7 +214,7 @@ func TestOmniSearchCodeChanges(t *testing.T) {
 	tt.Frame()
 
 	// 3. Search via dropdown suggestion for code change
-	tt.Key(commandModifier(), ui.KeyP)
+	tt.Key(commandModifier(), ui.KeyF)
 	tt.Type("secretAlgorithm")
 	tt.Frame()
 	if !tt.HasText("在代码改动中搜索 “secretAlgorithm”") {
@@ -281,10 +281,10 @@ func TestOmniSearchEmptyPopoverStabilityAndScroll(t *testing.T) {
 	defer retireTester(tt)
 	tt.Frame()
 
-	tt.Key(commandModifier(), ui.KeyP)
+	tt.Key(commandModifier(), ui.KeyF)
 	tt.Frame()
 	if !tab.searchSuggestOpen {
-		t.Fatal("Cmd+P did not open suggestions")
+		t.Fatal("Cmd+F did not open suggestions")
 	}
 	if tt.HasText("按Agent筛选：其他") {
 		t.Fatalf("sentinel agent 其他 should not appear in suggestions: %q", tt.Texts())

@@ -259,7 +259,7 @@ func TestLobeMainLayout(t *testing.T) {
 				if !ok || field.Bounds.W < 80 || field.Bounds.X < 0 || field.Bounds.X+field.Bounds.W > float32(size[0]) {
 					t.Fatalf("search clipped: %+v", field.Bounds)
 				}
-				tt.Key(commandModifier(), ui.KeyP)
+				tt.Key(commandModifier(), ui.KeyF)
 				tt.Type("author:Alice")
 				tt.Frame()
 				if tab.searchText != "author:Alice" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -235,6 +236,27 @@ func (a *app) annualModal() {
 		if v.month != 0 {
 			ui.Button(tr("全年")).Key("annual-reset").OnClick(func() { v.filter(0) })
 		}
+		ui.Button(tr("导出脱敏卡片")).Key("annual-export-card").Disabled(v.busy || slices.Max(v.stats.months[:]) == 0).OnClick(func() {
+			card := buildAnnualShareCard(v.data, v.path, v.all, v.year, v.month)
+			outDir := ""
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				downloads := filepath.Join(home, "Downloads")
+				if info, statErr := os.Stat(downloads); statErr == nil && info.IsDir() {
+					outDir = downloads
+				} else {
+					outDir = home
+				}
+			}
+			if outDir == "" {
+				outDir = os.TempDir()
+			}
+			outPath, err := exportAnnualSharePNG(outDir, card)
+			if err != nil {
+				a.setBanner(tr("导出年轮卡片失败: ")+err.Error(), "")
+				return
+			}
+			a.pendingToast = fmt.Sprintf(tr("已导出脱敏卡片 %s（%s）"), filepath.Base(outPath), card.scopeLabel())
+		})
 		ui.Button(tr("刷新")).Key("annual-refresh").Disabled(v.busy || len(v.paths) == 0).OnClick(func() { a.loadAnnual(v.year) })
 	}, v.close)
 }
