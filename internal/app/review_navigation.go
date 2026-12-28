@@ -121,16 +121,21 @@ func (s reviewSource) key() string {
 type reviewVersionRef struct {
 	kind  string // "", "worktree", "index", "commit", "empty"
 	hash  [20]byte
+	rev   string
 	path  string
 	label string
 }
 
 func (r reviewVersionRef) key() string {
-	if r.kind == "" && r.hash == zeroHash && r.path == "" {
+	if r.kind == "" && r.hash == zeroHash && r.rev == "" && r.path == "" {
 		return ""
 	}
 	if r.kind == "commit" {
-		return "commit:" + hashHex(r.hash) + ":" + r.path
+		ref := hashHex(r.hash)
+		if r.hash == zeroHash && r.rev != "" {
+			ref = r.rev
+		}
+		return "commit:" + ref + ":" + r.path
 	}
 	return r.kind + ":" + r.path
 }

@@ -1,9 +1,5 @@
 package app
 
-import (
-	"slices"
-)
-
 // reviewWriteStamp captures the exact worktree target identity before a write starts.
 type reviewWriteStamp struct {
 	repoKey      string
@@ -197,7 +193,5 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 	if tab.fileList.selected != nil {
 		tab.fileList.selected.Set(chosen.rowKey())
 	}
-	if !slices.Equal(prevFiles, nextFiles) || chosen.rowKey() != prevKey {
-		a.loadReviewTarget(tab)
-	}
+	a.loadReviewTarget(tab)
 }

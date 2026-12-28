@@ -111,14 +111,13 @@ func TestFileHistoryReadsHistoricalPathsAndReturns(t *testing.T) {
 	}
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
 	a.openInspectFile(tab, 0)
-	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
 	tt.Frame()
-	if len(tab.compareFiles) != 1 || tab.diff == nil || tab.diff.Old.String() != "one\n" || tab.diff.New.String() != "one\n" || tab.compareFiles[0].oldPath != "旧名[1].txt" {
-		t.Fatalf("wrong rename diff: files=%+v note=%s", tab.compareFiles, tab.diffNote)
+	if len(tab.compareFiles) != 1 || tab.reader.diff == nil || tab.reader.diff.Old.String() != "one\n" || tab.reader.diff.New.String() != "one\n" || tab.compareFiles[0].oldPath != "旧名[1].txt" {
+		t.Fatalf("wrong rename diff: files=%+v note=%s err=%s", tab.compareFiles, tab.reader.note, tab.reader.errText)
 	}
-	tab.diffOpen = false
-	// A view is made once: the panes above were built around the diff, so
-	// the view is made again from the closed state to show the history rows.
+	a.exitReviewMode(tab)
+	// Return to timeline history rows.
 	tt.Close()
 	tt = ui.NewTester(a.view, 1100, 720)
 	tt.Frame()
@@ -127,13 +126,13 @@ func TestFileHistoryReadsHistoricalPathsAndReturns(t *testing.T) {
 	}
 	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
 	a.openInspectFile(tab, 0)
-	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
 	tt.Frame()
-	if tab.compareFiles[0].path != "旧名[1].txt" || tab.diff.New.String() != "one\n" {
-		t.Fatal("old path not loaded")
+	if tab.compareFiles[0].path != "旧名[1].txt" || tab.reader.sourceState.Buffer == nil || tab.reader.sourceState.Buffer.String() != "one\n" {
+		t.Fatalf("old path not loaded: files=%+v src=%v note=%s err=%s", tab.compareFiles, tab.reader.sourceState.Buffer != nil, tab.reader.note, tab.reader.errText)
 	}
-	tab.diffOpen = false
-	// Again from the closed state, for the history toolbar's buttons.
+	a.exitReviewMode(tab)
+	// Again from timeline, for the history toolbar's buttons.
 	tt.Close()
 	tt = ui.NewTester(a.view, 1100, 720)
 	tt.Frame()

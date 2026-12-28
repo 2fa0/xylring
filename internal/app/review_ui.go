@@ -102,7 +102,7 @@ func computeReviewLayout(winW, sidebarW, leftPaneW float32, leftCollapsed, sideb
 }
 
 func (a *app) isReviewMode(tab *repoTab) bool {
-	if !a.reviewModeV2 || tab == nil || a.showBoard || a.annual.open || a.showHome {
+	if tab == nil || a.showBoard || a.annual.open || a.showHome {
 		return false
 	}
 	return tab.nav.mode == workspaceModeReview
@@ -406,7 +406,7 @@ func (a *app) applyReviewNavEntry(tab *repoTab, entry reviewNavEntry) {
 }
 
 func (a *app) reviewGoBack(tab *repoTab) bool {
-	if tab == nil || !a.reviewModeV2 {
+	if tab == nil {
 		return false
 	}
 	entry, ok := tab.nav.goBack(nil)
@@ -419,7 +419,7 @@ func (a *app) reviewGoBack(tab *repoTab) bool {
 }
 
 func (a *app) reviewGoForward(tab *repoTab) bool {
-	if tab == nil || !a.reviewModeV2 {
+	if tab == nil {
 		return false
 	}
 	entry, ok := tab.nav.goForward(nil)

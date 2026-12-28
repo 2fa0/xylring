@@ -330,8 +330,13 @@ func (a *app) resetRepoHistory(t *repoTab) {
 	t.stopFSWatcher()
 	t.fsWatchDisabled, t.fsWatchDirty, t.fsWatchGitMeta = false, false, false
 	t.evictHistory()
+	t.reader.cancelLoad()
+	t.reader.clearContent()
+	t.reader.loading = false
+	t.reader.targetKey = ""
+	t.reader.cache = nil
+	t.nav = newReviewNavState(t.path)
 	t.refWatch = nil
-	a.closeAllFileTabs(t)
 	if t.source != nil {
 		t.source.cancel()
 		t.source = nil
@@ -340,7 +345,6 @@ func (a *app) resetRepoHistory(t *repoTab) {
 	t.query = historyQuery{hideRemote: t.query.hideRemote}
 	t.searchText, t.locate, t.branchFilter = "", "", ""
 	t.searchSuggestOpen = false
-	t.clearPendingFileTab()
 	t.branch, t.operation, t.upstream = "", "", ""
 	t.head, t.diffFrom, t.diffTo = zeroHash, zeroHash, zeroHash
 	t.ahead, t.behind, t.hasUpstream = 0, 0, false

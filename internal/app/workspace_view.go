@@ -6,11 +6,8 @@ import "github.com/egoist/mygo/ui"
 // Collections and editors keep their own signals for changes within a pane.
 type workspaceView struct {
 	tab               *repoTab
-	contentTab        int
-	fileTabVer        uint64
 	sourceMode        bool
 	sourceRev         string
-	fileTabs          int
 	fileView          int
 	diffLayout        int
 	diffWrap          bool
@@ -51,15 +48,24 @@ type workspaceView struct {
 	historyQuery     historyQuery
 	banner           string
 
-	reviewMode       workspaceMode
-	reviewSourceKey  string
-	reviewTargetKey  string
-	reviewContentRev uint64
-	reviewCanBack    bool
-	reviewCanForward bool
-	reviewLeftFolded bool
-	reviewFileDrawer bool
-	reviewSideDrawer bool
+	reviewMode          workspaceMode
+	reviewSourceKey     string
+	reviewTargetKey     string
+	reviewContentRev    uint64
+	reviewCanBack       bool
+	reviewCanForward    bool
+	reviewLeftFolded    bool
+	reviewFileDrawer    bool
+	reviewSideDrawer    bool
+	reviewReaderLoading bool
+	reviewReaderVer     uint64
+	reviewImageMode     int
+	reviewImageActual   bool
+	reviewHistLoading   bool
+	reviewHistCount     int
+	reviewHistSel       string
+	reviewHistCmpCount  int
+	reviewHistCmpFirst  string
 }
 
 func (a *app) workspaceSnapshot() workspaceView {
@@ -82,10 +88,7 @@ func (a *app) workspaceSnapshot() workspaceView {
 	}
 	state.hasProvenance = tab.hasCommitProvenance()
 	state.historyQuery = tab.query
-	state.contentTab, state.fileTabs = tab.contentTab, len(tab.fileTabs)
-	if tab.contentTab >= 1 && tab.contentTab <= len(tab.fileTabs) && tab.fileTabs[tab.contentTab-1] != nil {
-		state.fileTabVer = tab.fileTabs[tab.contentTab-1].contentVer
-	}
+
 	state.sourceMode = tab.sourceMode
 	if tab.source != nil {
 		state.sourceRev = tab.source.rev
@@ -114,6 +117,17 @@ func (a *app) workspaceSnapshot() workspaceView {
 	state.reviewLeftFolded = tab.nav.leftPaneCollapsed
 	state.reviewFileDrawer = tab.nav.fileDrawerOpen
 	state.reviewSideDrawer = tab.nav.sidebarDrawerOpen
+	state.reviewReaderLoading = tab.reader.loading
+	state.reviewReaderVer = tab.reader.contentVer
+	state.reviewImageMode = tab.reader.imageMode
+	state.reviewImageActual = tab.reader.imageActual
+	state.reviewHistLoading = tab.history.loading
+	state.reviewHistCount = len(tab.history.items)
+	state.reviewHistSel = tab.history.selectedKey
+	state.reviewHistCmpCount = len(tab.history.compareOrder)
+	if len(tab.history.compareOrder) > 0 {
+		state.reviewHistCmpFirst = tab.history.compareOrder[0]
+	}
 	return state
 }
 

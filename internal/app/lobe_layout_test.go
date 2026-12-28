@@ -203,44 +203,22 @@ func TestLobeSearchClearFocusAndLoading(t *testing.T) {
 	}
 }
 
-func TestLobeFileTabsIndicatorAndClose(t *testing.T) {
+func TestLobeReviewTopBarAndBreadcrumb(t *testing.T) {
 	tab := newTab(1, "/work/example")
-	tab.fileTabs = []*fileDiffTab{{id: 1, file: fileChange{path: "src/first.go"}}, {id: 2, file: fileChange{path: "src/second.go"}}}
-	tab.contentTab = 1
+	tab.nav.ensureInit(tab.path)
+	tab.nav.pushReview(reviewSource{kind: reviewSourceWorktree}, reviewFileTarget{
+		path: "src/first.go",
+		view: reviewViewDiff,
+	}, reviewReadingPos{}, nil)
 	a := &app{tabs: []*repoTab{tab}}
-	view := func() { a.fileTabBar(tab) }
-	tt := ui.NewTester(view, 420, 100)
+	view := func() { a.reviewTopBar(tab, a.reviewLayoutFor(640, tab)) }
+	tt := ui.NewTester(view, 640, 80)
 	defer func() { retireTester(tt) }()
 	tt.Frame()
-	if err := tt.Click("second.go · " + shortHash(tab.fileTabs[1].to)); err != nil {
-		t.Fatal(err)
+	if !tt.HasText("src/first.go") || !tt.HasText("Diff") || !tt.HasText("源码") || !tt.HasText("Blame") {
+		t.Fatalf("review top bar missing controls: %q", tt.Texts())
 	}
-	tt.Frame()
-	tt.Advance(200 * time.Millisecond)
-	tt.Frame()
-	if tab.contentTab != 2 {
-		t.Fatal("tab switch failed")
-	}
-	saveLobePreview(t, tt, "file-tabs")
-	a.closeFileTab(tab, 0)
-	tt.Frame()
-	tt.Frame()
-	if tab.contentTab != 1 || len(tab.fileTabs) != 1 {
-		t.Fatal("closing earlier tab lost selection")
-	}
-	a.closeAllFileTabs(tab)
-	tt.Frame()
-	tt.Frame()
-	tab.fileTabs = []*fileDiffTab{{id: 3, file: fileChange{path: "third.go"}}}
-	tab.contentTab = 1
-	// The bar reads the tabs as it is made: mount it again with the new ones.
-	tt.Close()
-	tt = ui.NewTester(view, 420, 100)
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText("third.go") {
-		t.Fatal("tabs did not return after removal")
-	}
+	saveLobePreview(t, tt, "review-top-bar")
 }
 
 func TestLobeMainLayout(t *testing.T) {
@@ -314,7 +292,7 @@ func TestLobePathHeader(t *testing.T) {
 						pathBreadcrumb("path", path)
 						ui.Text("1 / 3").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 						paneIconButton("copy", "复制路径", iconCopy)
-						paneIconButton("open", "在新标签页打开", iconOpenTab)
+						paneIconButton("open", "在审查模式打开", iconOpenTab)
 					})
 				}, float32(width), 44)
 				defer retireTester(tt)

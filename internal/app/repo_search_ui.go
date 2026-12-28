@@ -149,11 +149,7 @@ func (a *app) repoSearchModal() {
 						).OnClick(func() {
 							p.open.Set(false)
 							if t := a.tabByPath(p.repo.Peek()); t != nil {
-								if t.sourceMode && t.contentTab == 0 {
-									a.jumpToSourceFile(t, match.Path, match.Line, true)
-									return
-								}
-								a.openFullFileTabAtLine(t, match.Path, "worktree", "工作区", match.Line)
+								a.openQuickOpenFileInReview(t, match.Path, match.Line)
 							}
 						}).Children(func() {
 							ui.Text(fmt.Sprintf("%s:%d", match.Path, match.Line)).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.Accent), s.NoShrink(true))

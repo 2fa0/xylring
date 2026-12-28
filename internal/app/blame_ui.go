@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -239,48 +238,8 @@ func (p *blameTabState) activeLine() (blameLine, bool) {
 
 func (a *app) openInlineBlame(repo, target, filePath string, line int) {
 	if t := a.tabByPath(repo); t != nil {
-		a.openBlameTab(t, target, filePath, line)
+		a.openReviewBlame(t, target, filePath, line)
 	}
-}
-
-func (a *app) openBlameTab(t *repoTab, target, filePath string, line int) {
-	if t == nil || filePath == "" {
-		return
-	}
-	trimmed := strings.TrimSpace(target)
-	for i, tab := range t.fileTabs {
-		if tab.blameView && tab.blame != nil && tab.blame.filePath == filePath && tab.blame.target == trimmed {
-			t.contentTab = i + 1
-			t.revealFileTab = true
-			if line > 0 {
-				tab.blame.scrollToLine(line)
-			}
-			a.updateWindowPage()
-			return
-		}
-	}
-	t.nextFileTabID++
-	p := newBlameTabState(t.path, trimmed, filePath, line)
-	newTab := &fileDiffTab{
-		id:        t.nextFileTabID,
-		file:      fileChange{path: filePath},
-		worktree:  trimmed == "",
-		blameView: true,
-		blame:     p,
-		openedAt:  time.Now(),
-	}
-	t.fileTabs = append(t.fileTabs, newTab)
-	t.contentTab = len(t.fileTabs)
-	t.revealFileTab = true
-	a.reloadBlameTab(t, newTab)
-	a.updateWindowPage()
-}
-
-func (a *app) reloadBlameTab(t *repoTab, tab *fileDiffTab) {
-	if t == nil || tab == nil || tab.blame == nil {
-		return
-	}
-	a.reloadBlameState(t, tab.blame, func() bool { return tab.closed })
 }
 
 func (a *app) reloadBlameState(t *repoTab, p *blameTabState, isClosed func() bool) {
@@ -411,131 +370,6 @@ func blameTogglePill(key, label, tooltip string, active *ui.Signal[bool], onClic
 		ui.Text(label).Style(s.FontSize(12), s.SingleLine(true))
 	})
 	return btn
-}
-
-func (a *app) blameTabPane(t *repoTab, tab *fileDiffTab) {
-	if tab == nil || tab.blame == nil {
-		return
-	}
-	c := ui.Current()
-	theme := c.Theme()
-	p := tab.blame
-	if tab.focusContent {
-		tab.focusContent = false
-		p.pendingFocus = true
-	}
-
-	ui.Column().Key(fmt.Sprintf("blame-tab-%d-%d", t.id, tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		// Toolbar
-		ui.Row().Style(s.Padding(8, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
-			s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
-		).Children(func() {
-			paneIconButton("blame-back-to-history", a.fileTabBackLabel(t), iconBack).OnClick(func() {
-				a.returnToPrimaryContent(t)
-			})
-			ui.Icon(iconFileText).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-			pathBreadcrumb("blame-tab-path", p.filePath).Style(s.Grow(0), s.Shrink(1), s.MinWidth(0))
-			ui.Text("· "+tr(p.targetLabel)).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-			copyIcon := iconButton("blame-copy-path", tr("复制路径"), iconCopy).Tooltip(copyPathTip())
-			copyIcon.OnClick(func() {
-				copyFilePath(t.path, p.filePath, ui.Current().Modifiers())
-			})
-			ui.Box().Style(s.Grow(1), s.MinWidth(8))
-
-			blameTogglePill(
-				fmt.Sprintf("blame-ignore-ws-%d", tab.id),
-				tr("忽略空白"),
-				tr("忽略空白字符改动"),
-				p.ignoreWhitespace,
-				func() {
-					p.ignoreWhitespace.Set(!p.ignoreWhitespace.Peek())
-					a.reloadBlameTab(t, tab)
-				},
-			)
-			blameTogglePill(
-				fmt.Sprintf("blame-follow-renames-%d", tab.id),
-				tr("追踪重命名"),
-				tr("追踪文件重命名与跨文件移动"),
-				p.followRenames,
-				func() {
-					p.followRenames.Set(!p.followRenames.Peek())
-					a.reloadBlameTab(t, tab)
-				},
-			)
-			ui.Show(func() bool { return p.origin.Get().filePath != "" }, func() {
-				ui.Button(tr("返回原位置")).Key(fmt.Sprintf("blame-return-origin-%d", tab.id)).Style(s.NoShrink(true)).OnClick(func() {
-					o := p.origin.Peek()
-					if o.repo == "" || o.filePath == "" {
-						return
-					}
-					if repoTab := a.tabByPath(o.repo); repoTab != nil {
-						a.openBlameTab(repoTab, o.target, o.filePath, o.line)
-					}
-				})
-			})
-			fullBtn := ui.ButtonBase().Key(fmt.Sprintf("blame-open-full-%d", tab.id)).
-				Style(s.Height(24), s.Padding(0, 8), s.Radius(theme.Radius), s.Cursor(s.CursorPointer), s.NoShrink(true),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted),
-					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
-				Label(tr("完整文件")).Tooltip(tr("在完整文件视图中打开")).Style(colorMotion())
-			fullBtn.Children(func() {
-				ui.Text(tr("完整文件")).Style(s.FontSize(12), s.SingleLine(true))
-			})
-			fullBtn.OnClick(func() {
-				rev := p.target
-				revLabel := p.targetLabel
-				if rev == "" {
-					rev = "worktree"
-					revLabel = "工作区"
-				}
-				a.openFullFileTabAtLine(t, p.filePath, rev, revLabel, p.focusLine.Peek())
-			})
-			findTip := "在行追溯中查找 (⌘F)"
-			if runtime.GOOS != "darwin" {
-				findTip = "在行追溯中查找 (Ctrl+F)"
-			}
-			paneIconButton(fmt.Sprintf("blame-find-toggle-%d", tab.id), tr("查找"), iconSearch).Tooltip(tr(findTip)).OnClick(func() {
-				a.toggleBlameFind(p)
-			})
-		})
-
-		// Find bar
-		a.blameFindBar(p, fmt.Sprintf("%d", tab.id))
-
-		// Body
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-			ui.Show(func() bool { return p.busy.Get() && len(p.lines.Get()) == 0 }, func() {
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					busyBlock("blame-loading", tr("正在读取行追溯…"), "")
-				})
-			})
-			ui.Show(func() bool { return p.errText.Get() != "" }, func() {
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(10)).Children(func() {
-					ui.Text(func() string { return trMessage(p.errText.Get()) }).
-						Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.MaxWidth(520))
-					ui.Button(tr("重试")).Key(fmt.Sprintf("blame-retry-%d", tab.id)).OnClick(func() {
-						a.reloadBlameTab(t, tab)
-					})
-				})
-			})
-			ui.Show(func() bool { return !p.busy.Get() && p.errText.Get() == "" && len(p.lines.Get()) == 0 }, func() {
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					emptyHint("blame-empty", emptyHintProps{Title: tr("这个文件是空的")})
-				})
-			})
-			ui.Show(func() bool { return len(p.lines.Get()) > 0 }, func() {
-				keyID := fmt.Sprintf("%d", tab.id)
-				panelW := func(winW float32) float32 { return a.blamePanelWidth(t, winW) }
-				a.blameLinesListWithWidth(p, keyID, theme, panelW)
-				a.blameHorizBarWithWidth(p, keyID, c.Size(), panelW)
-				a.blameInspectorBarWithWidth(t, p, keyID, theme, func() {
-					a.returnToPrimaryContent(t)
-				})
-			})
-		})
-	})
 }
 
 func (a *app) blameFindBar(p *blameTabState, keyID string) {

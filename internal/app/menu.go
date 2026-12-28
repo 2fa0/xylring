@@ -31,8 +31,8 @@ func (a *app) installMenu() {
 			a.uninstallCLIMenu()
 		}},
 		mygo.Separator(),
-		&mygo.MenuItem{ID: "close-tab", Label: tr("关闭当前标签页或仓库"), Accelerator: "CmdOrCtrl+W", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.handleCloseTabShortcut()
+		&mygo.MenuItem{ID: "close-window", Label: tr("关闭窗口"), Accelerator: "CmdOrCtrl+W", Disabled: false, Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.handleReviewCloseWindowShortcut()
 		}},
 	)
 	if runtime.GOOS != "darwin" {
@@ -151,7 +151,7 @@ func (a *app) syncMenu() {
 	a.setMenuEnabled("compare", !blocked && gitReady && onRepoPage && !tab.unavailable && !busy)
 	a.setMenuEnabled("quick-open", !blocked && onRepoPage && !tab.unavailable && (gitReady || isDockerRepoPath(tab.path)))
 	a.setMenuEnabled("repo-search", !blocked && onRepoPage && !tab.unavailable && (gitReady || isDockerRepoPath(tab.path)))
-	a.setMenuEnabled("close-tab", !blocked && onRepoPage)
+	a.setMenuEnabled("close-window", !blocked)
 }
 
 func (a *app) setMenuEnabled(id string, on bool) {

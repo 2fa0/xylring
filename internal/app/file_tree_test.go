@@ -159,7 +159,7 @@ func TestFileHoverShowsActionsOnThatRow(t *testing.T) {
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
 	tt := ui.NewTester(a.view, 1100, 720)
 	tt.Frame()
-	if tt.HasText("在新标签页打开") || tt.HasText("文件历史") || tt.HasText("复制路径") {
+	if tt.HasText("在审查模式打开") || tt.HasText("文件历史") || tt.HasText("复制路径") {
 		t.Fatalf("未悬停就显示了文件操作: %q", tt.Texts())
 	}
 	r, ok := tt.Find("compare.go")
@@ -170,7 +170,7 @@ func TestFileHoverShowsActionsOnThatRow(t *testing.T) {
 		t.Fatalf("悬停前缺少行数: %q", tt.Texts())
 	}
 	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
-	if !tt.HasText("在新标签页打开") || !tt.HasText("文件历史") || !tt.HasText("复制路径") {
+	if !tt.HasText("在审查模式打开") || !tt.HasText("文件历史") || !tt.HasText("复制路径") {
 		t.Fatalf("悬停文件后没有操作按钮: %q", tt.Texts())
 	}
 	if tt.HasText("+381") || tt.HasText("-545") {
@@ -179,7 +179,7 @@ func TestFileHoverShowsActionsOnThatRow(t *testing.T) {
 	if !tt.HasText("+2") {
 		t.Fatalf("未悬停的文件行数被收掉了: %q", tt.Texts())
 	}
-	open, _ := tt.Find("在新标签页打开")
+	open, _ := tt.Find("在审查模式打开")
 	hist, _ := tt.Find("文件历史")
 	if open.X+open.W < r.X || hist.X+hist.W < r.X {
 		t.Fatalf("操作按钮不在文件右侧: file=%+v open=%+v hist=%+v", r, open, hist)
@@ -196,16 +196,17 @@ func TestFileHoverShowsActionsOnThatRow(t *testing.T) {
 		t.Fatal("missing LICENSE")
 	}
 	tt.MoveTo(ui.Point{X: lic.X + lic.W/2, Y: lic.Y + lic.H/2})
-	if err := tt.Click("在新标签页打开"); err != nil {
+	if err := tt.Click("在审查模式打开"); err != nil {
 		t.Fatal(err)
 	}
-	if len(tab.fileTabs) != 1 || tab.contentTab != 1 || tab.fileTabs[0].file.path != "LICENSE" {
-		t.Fatalf("悬停打开了错误的文件: tabs=%d sel=%d", len(tab.fileTabs), tab.contentTab)
+	cur, ok := tab.nav.currentEntry()
+	if !a.isReviewMode(tab) || !ok || cur.target.path != "LICENSE" {
+		t.Fatalf("悬停打开了错误的文件: review=%v entry=%+v", a.isReviewMode(tab), cur)
 	}
-	tab.contentTab = 0
+	a.exitReviewMode(tab)
 	tt.Frame()
 	tt.MoveTo(ui.Point{X: 8, Y: 8})
-	if tt.HasText("在新标签页打开") || tt.HasText("文件历史") || tt.HasText("复制路径") {
+	if tt.HasText("在审查模式打开") || tt.HasText("文件历史") || tt.HasText("复制路径") {
 		t.Fatalf("离开后仍显示文件操作: %q", tt.Texts())
 	}
 }

@@ -324,7 +324,6 @@ func (a *app) enterSourceMode(t *repoTab) {
 	if t == nil || t.unavailable {
 		return
 	}
-	t.contentTab = 0
 	t.sourceMode = true
 	sv := t.ensureSourceView()
 	if !sv.filesLoaded && !sv.filesLoading {
@@ -348,7 +347,7 @@ func (a *app) toggleSourceMode(t *repoTab) {
 	if t == nil || t.unavailable {
 		return
 	}
-	if t.sourceMode && t.contentTab == 0 {
+	if t.sourceMode {
 		a.leaveSourceMode(t)
 		return
 	}
@@ -391,12 +390,6 @@ func (a *app) setSourceRev(t *repoTab, rev, label string) {
 func (a *app) refreshSourceView(t *repoTab) {
 	if t == nil {
 		return
-	}
-	// Reload worktree blame tabs that may now be stale after branch switch/commit/refresh.
-	for _, ft := range t.fileTabs {
-		if ft != nil && !ft.closed && ft.blameView && ft.blame != nil && ft.blame.target == "" {
-			a.reloadBlameTab(t, ft)
-		}
 	}
 	if t.source == nil {
 		return
@@ -448,12 +441,6 @@ func (a *app) onSourceWorktreeChanged(t *repoTab, prev, next []fileChange) {
 		touched[f.path] = true
 		if f.oldPath != "" {
 			touched[f.oldPath] = true
-		}
-	}
-	// Worktree blame tabs also track working copy state even outside source mode.
-	for _, ft := range t.fileTabs {
-		if ft != nil && !ft.closed && ft.blameView && ft.blame != nil && ft.blame.target == "" && touched[ft.blame.filePath] {
-			a.reloadBlameTab(t, ft)
 		}
 	}
 	if t.source == nil || t.source.rev != "" {
@@ -863,79 +850,18 @@ func (a *app) loadSourceHistory(t *repoTab, filePath string, more, force bool) {
 	}()
 }
 
-// openSourceHistoryCommitDiff 打开指定提交里该文件的只读 Diff 标签页。
+// openSourceHistoryCommitDiff 在审查模式中打开指定提交里该文件的改动。
 func (a *app) openSourceHistoryCommitDiff(t *repoTab, c commit) {
 	if t == nil || c.hash == zeroHash {
 		return
 	}
 	sv := t.ensureSourceView()
-	fc := fileChange{status: "M", path: sv.selectedPath}
-	if c.file != nil {
-		fc = *c.file
+	targetPath := sv.selectedPath
+	if c.file != nil && c.file.path != "" {
+		targetPath = c.file.path
 	}
-	var from [20]byte
-	if len(c.parents) > 0 {
-		from = c.parents[0]
-	}
-	to := c.hash
-	for i, tab := range t.fileTabs {
-		if !tab.fullFile && !tab.blameView && !tab.worktree && tab.file == fc && tab.from == from && tab.to == to {
-			t.contentTab = i + 1
-			t.revealFileTab = true
-			a.updateWindowPage()
-			return
-		}
-	}
-	t.nextFileTabID++
-	newTab := &fileDiffTab{
-		id:               t.nextFileTabID,
-		file:             fc,
-		from:             from,
-		to:               to,
-		openedAt:         time.Now(),
-		ignoreWhitespace: a.diffIgnoreWhitespace,
-		note:             "正在读取改动…",
-	}
-	t.fileTabs = append(t.fileTabs, newTab)
-	t.contentTab = len(t.fileTabs)
-	t.revealFileTab = true
-	a.updateWindowPage()
-
-	repo := t.path
-	fromRev, toRev := "", hashHex(to)
-	if from != zeroHash {
-		fromRev = hashHex(from)
-	}
-	ignoreWS := newTab.ignoreWhitespace
-	if ignoreWS && isDockerRepoPath(repo) && !a.gitReady() {
-		ignoreWS = false
-	}
-	newTab.loadGen++
-	gen := newTab.loadGen
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		src, err := readFileDiffSource(ctx, repo, fromRev, toRev, fc, false)
-		var prepared diffPayload
-		if err == nil {
-			prepared, err = src.prepareData(ctx, fc.path, ignoreWS && fc.status != "A" && fc.status != "D")
-		}
-		a.post(func() {
-			if t.closed || newTab.closed || newTab.loadGen != gen {
-				return
-			}
-			newTab.source = src
-			if err != nil {
-				newTab.note = err.Error()
-				newTab.contentVer++
-				a.updateWindowPage()
-				return
-			}
-			newTab.diff, newTab.simple, newTab.imageDiff, newTab.note = prepared.materialize()
-			newTab.contentVer++
-			a.updateWindowPage()
-		})
-	}()
+	t.sourceMode = false
+	a.reviewOpenHistoryCommit(t, c.hash, targetPath, 0)
 }
 
 // jumpSourceHistoryToBlame 将源码视图版本锚点切到指定提交并打开行追溯。
@@ -968,7 +894,6 @@ func (a *app) locateSourceHistoryCommit(t *repoTab, c commit) {
 		return
 	}
 	t.sourceMode = false
-	t.contentTab = 0
 	a.locateCommitInGraph(t, c.hash)
 	a.updateWindowPage()
 }

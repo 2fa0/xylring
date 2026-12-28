@@ -158,15 +158,15 @@ func TestWorktreeShowsUncommittedAndKeepsGraph(t *testing.T) {
 	if err := tt.Click("a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
 	tt.Frame()
-	if !tab.diffOpen || !tt.HasText("并排") || !tt.HasText("内联") {
-		t.Fatalf("点击工作区文件后应进入 diff 审阅态：%q", tt.Texts())
+	if tab.nav.mode != workspaceModeReview || !tt.HasText("并排") || !tt.HasText("内联") {
+		t.Fatalf("点击工作区文件后应进入审查模式 diff 态：%q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tab.diffOpen || !tab.worktree || tt.HasText("并排") {
-		t.Fatalf("第一次 Esc 应退回右侧工作区检视栏：%q", tt.Texts())
+	if tab.nav.mode != workspaceModeTimeline || !tab.worktree || tt.HasText("并排") {
+		t.Fatalf("第一次 Esc 应退回时间线工作区检视栏：%q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -333,11 +333,16 @@ func TestWorktreeDiffTakesFullBottomWidthWithoutInspectFilesPane(t *testing.T) {
 	tab.compareFiles = expandWorktreeRows(tab.worktreeFiles)
 	tab.fileSel = 0
 	tab.worktree = true
-	tab.diffOpen = true
 	tab.selected = 0
 	tab.selection.Add(worktreeHash)
 	tab.inspecting = zeroHash
-	tab.diffNote = "测试差异"
+	tab.nav.pushReview(
+		reviewSource{kind: reviewSourceWorktree},
+		reviewFileTarget{path: "main.go", side: sideUnstaged, view: reviewViewDiff, leftPane: reviewLeftFiles},
+		reviewReadingPos{},
+		nil,
+	)
+	tab.reader.note = "测试差异"
 
 	a := &app{tabs: []*repoTab{tab}}
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -346,11 +351,12 @@ func TestWorktreeDiffTakesFullBottomWidthWithoutInspectFilesPane(t *testing.T) {
 	if !tt.HasText("全部暂存") || !tt.HasText("提交改动") {
 		t.Fatalf("未提交场景应展示文件列表和提交框：%q", tt.Texts())
 	}
-	if !tt.HasText("并排") || !tt.HasText("内联") || !tt.HasText("测试差异") {
-		t.Fatalf("底栏应展示 diff 视图：%q", tt.Texts())
+	if !tt.HasText("测试差异") {
+		t.Fatalf("审查模式应展示 diff 内容：%q", tt.Texts())
 	}
 
-	// Now switch to normal commit inspection: Mark 1 MUST be present
+	// Now switch to normal commit inspection in Timeline mode.
+	tab.nav = newReviewNavState(tab.path)
 	tab.worktree = false
 	tab.inspecting = hashN(1)
 	tab.compareFiles = []fileChange{
@@ -360,7 +366,7 @@ func TestWorktreeDiffTakesFullBottomWidthWithoutInspectFilesPane(t *testing.T) {
 	tt.Frame()
 
 	if !tt.HasText("committed.go") {
-		t.Fatalf("常规提交详情应正常显示中间文件列表：%q", tt.Texts())
+		t.Fatalf("常规提交详情应正常显示文件列表：%q", tt.Texts())
 	}
 	if !tt.HasText("feat: something") {
 		t.Fatalf("常规提交详情应正常显示提交信息面板：%q", tt.Texts())

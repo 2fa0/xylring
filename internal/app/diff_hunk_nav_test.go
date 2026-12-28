@@ -101,14 +101,14 @@ func TestDiffHunkNavUsesTheCursorsLine(t *testing.T) {
 // 点进 diff 后按 J 跳到下一个改动块，K 回到上一个。
 func TestDiffHunkNavKeyReachesTheDiff(t *testing.T) {
 	tab := diffWrapTestTab()
-	tab.diff = preparedDiff(&app{})
+	tab.reader.diff = preparedDiff(&app{})
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
 	defer tab.cancel()
 	tt := ui.NewTester(a.view, 1100, 720)
 	defer retireTester(tt)
 	tt.Frame()
-	hunks := tab.diff.Hunks()
-	// The new side's text, the rightmost diff text field (excluding the right-hand file filter input).
+	hunks := tab.reader.diff.Hunks()
+	// The new side's text, the rightmost diff text field (excluding the file filter input).
 	var newSide ui.AccessInfo
 	for _, n := range tt.AccessAll() {
 		if n.Role == ui.RoleTextField && n.Name != "过滤文件" && n.Name != "搜索提交、代码、分支、作者或路径" && n.Bounds.W > 100 && n.Bounds.X > newSide.Bounds.X {
@@ -120,10 +120,10 @@ func TestDiffHunkNavKeyReachesTheDiff(t *testing.T) {
 	}
 	tt.ClickAt(ui.Point{X: newSide.Bounds.X + newSide.Bounds.W/2, Y: newSide.Bounds.Y + 8})
 	tt.Frame()
-	if tab.diff.Cursor() == 0 {
+	if tab.reader.diff.Cursor() == 0 {
 		t.Fatal("点进 diff 没有产生光标")
 	}
-	before := tab.diff.CursorPos().Line
+	before := tab.reader.diff.CursorPos().Line
 	want := hunks[0].NewStart
 	for _, h := range hunks {
 		if h.NewStart > before {
@@ -133,7 +133,7 @@ func TestDiffHunkNavKeyReachesTheDiff(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyJ)
 	tt.Frame()
-	if got := tab.diff.CursorPos().Line; got != want {
+	if got := tab.reader.diff.CursorPos().Line; got != want {
 		t.Fatalf("J 应从第 %d 行跳到第 %d 行，停在 %d", before, want, got)
 	}
 	next := hunks[0].NewStart
@@ -145,12 +145,12 @@ func TestDiffHunkNavKeyReachesTheDiff(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyJ)
 	tt.Frame()
-	if got := tab.diff.CursorPos().Line; got != next {
+	if got := tab.reader.diff.CursorPos().Line; got != next {
 		t.Fatalf("第二个 J 应跳到第 %d 行，停在 %d", next, got)
 	}
 	tt.Key(0, ui.KeyK)
 	tt.Frame()
-	if got := tab.diff.CursorPos().Line; got != want {
+	if got := tab.reader.diff.CursorPos().Line; got != want {
 		t.Fatalf("K 应回到第 %d 行，停在 %d", want, got)
 	}
 }

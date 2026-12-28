@@ -147,31 +147,30 @@ func TestSourceViewUIRenderAndShortcutToggle(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72, Right: 12})
 	tt.Frame()
 
-	// Cmd/Ctrl+Shift+E enters Source View.
+	// Cmd/Ctrl+Shift+E enters Review Mode with RepoTree source.
 	tt.Key(commandModifier()|ui.Shift, ui.KeyE)
 	tt.Frame()
-	if !tab.sourceMode {
-		t.Fatalf("expected Cmd/Ctrl+Shift+E to enter sourceMode")
-	}
-	waitUpdates(t, updates, func() bool { return tab.source != nil && tab.source.filesLoaded })
-	tt.Frame()
-
-	// Select file and verify Code -> Blame -> History render cleanly.
-	a.selectSourceFile(tab, "main.go", 1)
-	waitUpdates(t, updates, func() bool { return !tab.source.codeLoading })
-	tt.Frame()
-	if !tt.HasText("main.go") || !tt.HasText("行追溯") || !tt.HasText("变更历史") {
-		t.Fatalf("source view missing expected file or sub-mode labels")
+	cur, ok := tab.nav.currentEntry()
+	if !ok || tab.nav.mode != workspaceModeReview || cur.source.kind != reviewSourceRepoTree {
+		t.Fatalf("expected Cmd/Ctrl+Shift+E to enter review repo tree, mode=%v cur=%+v", tab.nav.mode, cur)
 	}
 
-	a.setSourceSubMode(tab, sourceSubBlame)
-	waitUpdates(t, updates, func() bool { return tab.source.blame != nil && !tab.source.blame.busy.Peek() })
+	// Open main.go in Review Source view and verify Source -> Blame -> History render cleanly.
+	a.openQuickOpenFileInReview(tab, "main.go", 1)
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
+	tt.Frame()
+	if !tt.HasText("main.go") || !tt.HasText("源码") || !tt.HasText("Blame") || !tt.HasText("历史") {
+		t.Fatalf("review mode missing expected file or view labels: %v", tt.Texts())
+	}
+
+	a.reviewSetView(tab, reviewViewBlame)
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading && tab.reader.blame != nil })
 	tt.Frame()
 
-	a.setSourceSubMode(tab, sourceSubHistory)
-	waitUpdates(t, updates, func() bool { return !tab.source.histLoading })
+	a.reviewSetLeftPane(tab, reviewLeftHistory)
+	waitUpdates(t, updates, func() bool { return !tab.history.loading })
 	tt.Frame()
-	if len(tab.source.histCommits) == 0 {
+	if len(tab.history.items) == 0 {
 		t.Fatalf("expected at least 1 commit in file history")
 	}
 
@@ -179,11 +178,11 @@ func TestSourceViewUIRenderAndShortcutToggle(t *testing.T) {
 	tt.SetDark(true)
 	tt.Frame()
 
-	// Cmd/Ctrl+Shift+E leaves Source View.
+	// Cmd/Ctrl+Shift+E leaves Review RepoTree back to Timeline.
 	tt.Key(commandModifier()|ui.Shift, ui.KeyE)
 	tt.Frame()
-	if tab.sourceMode {
-		t.Fatalf("expected second Cmd/Ctrl+Shift+E to leave sourceMode")
+	if tab.nav.mode != workspaceModeTimeline {
+		t.Fatalf("expected second Cmd/Ctrl+Shift+E to leave review repo tree, got mode=%v", tab.nav.mode)
 	}
 }
 

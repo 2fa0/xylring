@@ -4,7 +4,6 @@ import "testing"
 
 func TestReviewEscapeConsumesOneLayerAtATime(t *testing.T) {
 	a := newApp()
-	a.reviewModeV2 = true
 	a.lastWinWidth = 800 // narrow screen so drawers are overlays
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
@@ -58,7 +57,6 @@ func TestReviewEscapeConsumesOneLayerAtATime(t *testing.T) {
 
 func TestReviewCmdWRequestsWindowCloseAndIgnoresRepeat(t *testing.T) {
 	a := newApp()
-	a.reviewModeV2 = true
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
 	a.tabs = []*repoTab{tab}
@@ -66,7 +64,7 @@ func TestReviewCmdWRequestsWindowCloseAndIgnoresRepeat(t *testing.T) {
 
 	// First Cmd+W requests closing window, does NOT close repo tab.
 	a.closeTabKeyRepeat = false
-	a.handleCloseTabShortcut()
+	a.handleReviewCloseWindowShortcut()
 	if a.windowCloseRequested != 1 {
 		t.Fatalf("expected windowCloseRequested=1, got %d", a.windowCloseRequested)
 	}
@@ -76,7 +74,7 @@ func TestReviewCmdWRequestsWindowCloseAndIgnoresRepeat(t *testing.T) {
 
 	// Key repeat Cmd+W is ignored so holding Cmd+W never closes multiple windows.
 	a.closeTabKeyRepeat = true
-	a.handleCloseTabShortcut()
+	a.handleReviewCloseWindowShortcut()
 	if a.windowCloseRequested != 1 {
 		t.Fatalf("key repeat Cmd+W must be ignored, got windowCloseRequested=%d", a.windowCloseRequested)
 	}
@@ -84,7 +82,6 @@ func TestReviewCmdWRequestsWindowCloseAndIgnoresRepeat(t *testing.T) {
 
 func TestReviewJKStepsFilesAndHistory(t *testing.T) {
 	a := newApp()
-	a.reviewModeV2 = true
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
 	tab.worktree = true

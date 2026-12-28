@@ -647,6 +647,9 @@ func (a *app) prepareDiffState(d *editor.DiffState) {
 	d.Wrap = a.diffWrap
 	d.Layout = a.currentDiffLayout()
 	d.Font.Family = a.effectiveMonoFont()
+	if d.RenderFindBar == nil {
+		d.RenderFindBar = renderFindBar
+	}
 	d.Bindings = append([]editor.Binding{
 		{Key: ui.KeyEscape, Command: editor.NoCommand},
 		{Key: ui.KeyJ, Command: editor.NextHunk},
@@ -723,8 +726,8 @@ func (a *app) openDiffFind(t *repoTab) {
 	if t == nil {
 		return
 	}
-	if t.contentTab > 0 && t.contentTab <= len(t.fileTabs) {
-		a.openFileTabFind(t.fileTabs[t.contentTab-1])
+	if a.isReviewMode(t) {
+		a.handleReviewFind(t)
 		return
 	}
 	if t.diff != nil {
@@ -820,6 +823,10 @@ func (a *app) diffIgnoreWhitespaceToggle(t *repoTab) {
 	// TODO(mygo 1.0): this handler changes a.diffIgnoreWhitespace, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	btn.OnClick(func() {
 		a.diffIgnoreWhitespace = !a.diffIgnoreWhitespace
+		if a.isReviewMode(t) {
+			a.loadReviewTarget(t)
+			return
+		}
 		if t != nil && t.fileSel >= 0 && t.fileSel < len(t.compareFiles) {
 			a.loadFileDiff(t, t.fileSel)
 		}

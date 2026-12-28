@@ -42,7 +42,6 @@ func TestSelectNextReviewWorktreeFilePriority(t *testing.T) {
 
 func TestReviewWriteGuardAndStaleStampRejection(t *testing.T) {
 	a := newApp()
-	a.reviewModeV2 = true
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
 	tab.worktree = true

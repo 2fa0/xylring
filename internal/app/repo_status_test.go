@@ -304,21 +304,15 @@ func TestSidebarWorktreeClickOpensDiffTab(t *testing.T) {
 	if !tab.worktree || tab.fileSel != 1 {
 		t.Fatalf("单击未提交文件后应选中该文件: worktree=%v sel=%d", tab.worktree, tab.fileSel)
 	}
-
-	a.openFileTabAt(tab, tab.fileSel)
-	waitUpdates(t, updates, func() bool {
-		return len(tab.fileTabs) == 1 && tab.contentTab == 1
-	})
-	tt.Frame()
-
-	if len(tab.fileTabs) != 1 || tab.contentTab != 1 {
-		t.Fatalf("点击侧边栏工作区文件后未打开文件对比标签页: tabs=%d contentTab=%d", len(tab.fileTabs), tab.contentTab)
+	if tab.nav.mode != workspaceModeReview {
+		t.Fatalf("单击工作区文件应进入审查模式，实际模式=%v", tab.nav.mode)
 	}
-	if tab.fileTabs[0].file.path != "README.md" {
-		t.Fatalf("标签页文件路径应为 README.md，实际为 %s", tab.fileTabs[0].file.path)
+	cur, ok := tab.nav.currentEntry()
+	if !ok || cur.target.path != "README.md" {
+		t.Fatalf("审查目标路径应为 README.md，实际为 %+v", cur)
 	}
 	if !tt.HasText("README.md") {
-		t.Fatalf("主界面应展示打开的文件标签：%q", tt.Texts())
+		t.Fatalf("主界面应展示打开的文件：%q", tt.Texts())
 	}
 }
 
@@ -413,17 +407,14 @@ func TestSidebarWorktreeTreeToggle(t *testing.T) {
 		t.Fatalf("点击后应激活工作区视图")
 	}
 
-	a.openFileTabAt(tab, tab.fileSel)
-	waitUpdates(t, updates, func() bool {
-		return len(tab.fileTabs) == 1 && tab.contentTab == 1
-	})
-	tt.Frame()
-
-	if len(tab.fileTabs) != 1 || tab.fileTabs[0].file.path != "zaec-image/Dockerfile.jdk8-2" {
-		t.Fatalf("打开标签页异常：%+v", tab.fileTabs)
+	if tab.nav.mode != workspaceModeReview {
+		t.Fatalf("树状模式点击文件应进入审查模式，实际模式=%v", tab.nav.mode)
+	}
+	if cur, ok := tab.nav.currentEntry(); !ok || cur.target.path != "zaec-image/Dockerfile.jdk8-2" {
+		t.Fatalf("审查目标路径异常：%+v", cur)
 	}
 
-	tab.contentTab = 0
+	a.exitReviewMode(tab)
 	tt.Frame()
 	// Switch back to list mode
 	if err := tt.Click("列表"); err != nil {

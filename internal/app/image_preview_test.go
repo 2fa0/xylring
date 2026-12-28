@@ -142,7 +142,14 @@ func TestImageDiffUIRendering(t *testing.T) {
 		{status: "M", path: "logo.png"},
 	}
 	tab.fileSel = 0
-	tab.imageDiff = &imageDiff{old: oldInfo, new: newInfo}
+	tab.nav.ensureInit(tab.path)
+	tab.nav.pushReview(
+		reviewSource{kind: reviewSourceCommit, to: hashN(1)},
+		reviewFileTarget{path: "logo.png", view: reviewViewDiff, leftPane: reviewLeftFiles},
+		reviewReadingPos{},
+		nil,
+	)
+	tab.reader.imageDiff = &imageDiff{old: oldInfo, new: newInfo}
 
 	a := &app{tabs: []*repoTab{tab}}
 	tt := ui.NewTester(a.view, 1000, 700)
@@ -164,7 +171,7 @@ func TestImageDiffUIRendering(t *testing.T) {
 		t.Fatalf("点击自适应失败: %v", err)
 	}
 	tt.Frame()
-	if !tab.imageFitActual || !tt.HasText("1:1 尺寸") {
+	if !tab.reader.imageActual || !tt.HasText("1:1 尺寸") {
 		t.Fatalf("点击后应该切换至 1:1 尺寸")
 	}
 
@@ -173,12 +180,12 @@ func TestImageDiffUIRendering(t *testing.T) {
 		t.Fatalf("点击新版失败: %v", err)
 	}
 	tt.Frame()
-	if tab.imageViewMode != 1 {
-		t.Fatalf("viewMode 应该为 1，实际: %d", tab.imageViewMode)
+	if tab.reader.imageMode != 1 {
+		t.Fatalf("viewMode 应该为 1，实际: %d", tab.reader.imageMode)
 	}
 
 	// 测试新增单图渲染：视图按当时的数据建成，换一份数据就重新挂载。
-	tab.imageDiff = &imageDiff{new: newInfo}
+	tab.reader.imageDiff = &imageDiff{new: newInfo}
 	tab.compareFiles[0].status = "A"
 	tt.Close()
 	tt = ui.NewTester(a.view, 1000, 700)
@@ -187,22 +194,19 @@ func TestImageDiffUIRendering(t *testing.T) {
 		t.Fatalf("新增图片应该显示新增标签，当前文本: %q", tt.Texts())
 	}
 
-	// 测试完整文件标签页单图渲染
-	tab.fileTabs = []*fileDiffTab{
-		{
-			id:        1,
-			file:      fileChange{path: "logo.png"},
-			fullFile:  true,
-			fullRev:   "HEAD",
-			fullImage: newInfo,
-		},
-	}
-	tab.contentTab = 1
+	// 测试审查模式源码视图单图渲染
+	tab.nav.ensureInit(tab.path)
+	tab.nav.pushReview(reviewSource{kind: reviewSourceCommit, to: hashN(1)}, reviewFileTarget{
+		path:      "logo.png",
+		view:      reviewViewSource,
+		targetRev: reviewVersionRef{kind: "commit", hash: hashN(1), path: "logo.png", label: "HEAD"},
+	}, reviewReadingPos{}, nil)
+	tab.reader.singleImage = newInfo
 	tt.Close()
 	tt = ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
-	if !tt.HasText("logo.png") || !tt.HasText("HEAD") {
-		t.Fatalf("完整文件标签页应显示文件名与版本，当前文本: %q", tt.Texts())
+	if !tt.HasText("logo.png") || !tt.HasText("100 × 100") {
+		t.Fatalf("审查模式单图源码视图应显示文件名与分辨率，当前文本: %q", tt.Texts())
 	}
 }
 

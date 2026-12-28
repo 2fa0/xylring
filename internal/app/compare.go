@@ -160,8 +160,6 @@ func (a *app) openCompareModalWith(t *repoTab, from, to string) {
 		a.compareFrom, a.compareTo = "HEAD", ""
 		return
 	}
-	t.contentTab = 0
-	t.revealFileTab = true
 	a.showCompare, a.compareErr = true, ""
 	if from == "" {
 		from = "HEAD"
@@ -186,8 +184,6 @@ func (a *app) openCompareModal(t *repoTab) {
 		a.compareFrom, a.compareTo = "HEAD", ""
 		return
 	}
-	t.contentTab = 0
-	t.revealFileTab = true
 	a.showCompare, a.compareErr = true, ""
 	if from, to, ok := selectedPair(t); ok {
 		a.compareFrom, a.compareTo = t.refLabel(from), t.refLabel(to)
@@ -417,7 +413,6 @@ func (a *app) exitInspectDiff(t *repoTab) {
 	}
 	t.rightInspectorClickFile = ""
 	t.focusFileList = false
-	t.clearPendingFileTab()
 	if t.comparison != nil {
 		a.endComparison(t)
 		return
@@ -452,30 +447,7 @@ func (a *app) openCommitDiff(t *repoTab, i int) {
 }
 
 func (a *app) openInspectFile(t *repoTab, idx int) {
-	if a.reviewModeV2 {
-		a.openReviewFromInspectFile(t, idx)
-		return
-	}
-	defer a.updateWindowPage()
-	if t == nil || idx < 0 || idx >= len(t.compareFiles) {
-		return
-	}
-	wasDiffOpen := a.hasInspectDiff(t)
-	t.diffOpen = true
-	if !wasDiffOpen {
-		t.focusFileList = true
-	}
-	needLoad := t.fileSel != idx || (t.diff == nil && t.simpleDiff == nil && t.imageDiff == nil && t.diffNote == "" && !t.diffLoading)
-	t.fileSel = idx
-	if t.fileList.selected != nil {
-		t.fileList.selected.Set(t.compareFiles[idx].rowKey())
-	}
-	if a.fileView == 1 {
-		t.syncFileOutlineSel(t.prepareFileTree())
-	}
-	if needLoad {
-		a.loadFileDiff(t, idx)
-	}
+	a.openReviewFromInspectFile(t, idx)
 }
 
 func (a *app) visibleFileOrder(t *repoTab) []int {
@@ -646,7 +618,6 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 	t.diff, t.simpleDiff, t.imageDiff, t.diffSource = nil, nil, nil, nil
 	t.diffNote = ""
 	t.diffLoading = false
-	t.clearPendingFileTab()
 	t.fileSel = -1
 	// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 	t.fileList = fileListState{}
@@ -677,7 +648,7 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 				t.diffNote = "没有文件变化"
 				return
 			}
-			autoLoad := t.diffOpen || t.comparison != nil || t.pendingFileTabKey != "" || t.restoreDiff != nil || t.restoreFile != ""
+			autoLoad := t.diffOpen || t.comparison != nil || t.restoreDiff != nil || t.restoreFile != ""
 			if !autoLoad {
 				t.fileSel = -1
 				t.resetFileTree()
@@ -762,7 +733,6 @@ func (a *app) clearDiff(t *repoTab) {
 	t.diff, t.simpleDiff, t.imageDiff, t.diffSource = nil, nil, nil, nil
 	t.diffNote = ""
 	t.diffLoading = false
-	t.clearPendingFileTab()
 	t.rightInspectorClickFile = ""
 	t.fileSel = -1
 	t.setFileFilter("")
@@ -950,7 +920,6 @@ func (s *fileDiffSource) prepare(ctx context.Context, path string, ignoreWhitesp
 }
 
 func (a *app) loadFileDiff(t *repoTab, i int) {
-	t.clearPendingFileTab()
 	if i < 0 || i >= len(t.compareFiles) {
 		t.diff, t.simpleDiff, t.imageDiff, t.diffSource, t.diffNote, t.diffLoading = nil, nil, nil, nil, "", false
 		return
@@ -968,7 +937,6 @@ func (a *app) loadFileDiff(t *repoTab, i int) {
 		t.restoreDiff = nil
 		if saved.from == t.diffFrom && saved.to == t.diffTo && saved.file == f.rowKey() && (saved.diff != nil || saved.imageDiff != nil || saved.note != "") {
 			t.diff, t.simpleDiff, t.imageDiff, t.diffSource, t.diffNote, t.diffLoading = saved.diff, saved.simpleDiff, saved.imageDiff, saved.source, saved.note, false
-			a.finishOpenFileTab(t, gen, f.rowKey())
 			return
 		}
 	}
@@ -1008,17 +976,14 @@ func (a *app) loadFileDiff(t *repoTab, i int) {
 			t.applyFileStamp(f.rowKey(), stamp)
 			if err != nil {
 				t.diffNote = err.Error()
-				t.clearPendingFileTab()
 				return
 			}
 			diff, simple, imgDiff, note := prepared.materialize()
 			if note != "" {
 				t.diffNote = note
-				a.finishOpenFileTab(t, gen, f.rowKey())
 				return
 			}
 			t.diff, t.simpleDiff, t.imageDiff = diff, simple, imgDiff
-			a.finishOpenFileTab(t, gen, f.rowKey())
 			a.trimInactiveHistory()
 		})
 	}()
@@ -1174,12 +1139,12 @@ func (a *app) fileHoverActions(t *repoTab, rowKey string, hovered bool) {
 				copyFilePath(t.path, cur.path, ui.Current().Modifiers())
 			}
 		})
-		open := suppress(fileIconButton("open-file-tab-"+rowKey, "在新标签页打开", iconOpenTab).Disabled(t.compareLoading || t.diffLoading))
+		open := suppress(fileIconButton("open-review-file-"+rowKey, "在审查模式打开", iconOpenTab).Disabled(t.compareLoading || t.diffLoading))
 		open.OnClick(func() {
 			t.suppressFileRowOpen = true
 			t.rightInspectorClickFile = ""
 			if curIdx, _, ok := t.findCompareFileByKey(rowKey); ok {
-				a.openFileTabAt(t, curIdx)
+				a.openReviewFromInspectFile(t, curIdx)
 			}
 		})
 		if t.query.filePath == "" {
@@ -1457,7 +1422,7 @@ func (a *app) mountFileFlatList(t *repoTab) {
 			if r.file >= 0 {
 				t.rightInspectorClickFile = ""
 				if curIdx, _, ok := t.findCompareFileByKey(files[r.file].rowKey()); ok {
-					a.openFileTabAt(t, curIdx)
+					a.openReviewFromInspectFile(t, curIdx)
 				}
 			}
 		})
@@ -1580,7 +1545,7 @@ func (a *app) mountFileTreeList(t *repoTab) {
 			if !n.dir && n.file >= 0 && n.file < len(t.compareFiles) {
 				t.rightInspectorClickFile = ""
 				if curIdx, _, ok := t.findCompareFileByKey(t.compareFiles[n.file].rowKey()); ok {
-					a.openFileTabAt(t, curIdx)
+					a.openReviewFromInspectFile(t, curIdx)
 				}
 			}
 		})
@@ -1617,9 +1582,9 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, rowKey string) {
 	resolve := func() (int, fileChange, bool) {
 		return t.findCompareFileByKey(rowKey)
 	}
-	m.Item(tr("在新标签页打开")).OnClick(func() {
+	m.Item(tr("在审查模式打开")).OnClick(func() {
 		if curIdx, _, ok := resolve(); ok {
-			a.openFileTabAt(t, curIdx)
+			a.openReviewFromInspectFile(t, curIdx)
 		}
 	})
 	if t.worktree {
@@ -1628,7 +1593,7 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, rowKey string) {
 	if !t.worktree {
 		m.Item(tr("行追溯")).OnClick(func() {
 			if _, cur, ok := resolve(); ok {
-				a.openBlameTab(t, hashHex(t.diffTo), cur.path, 0)
+				a.openReviewBlame(t, hashHex(t.diffTo), cur.path, 0)
 			}
 		})
 		// 容器仓库只读历史，不提供恢复文件到工作区。
@@ -1642,7 +1607,7 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, rowKey string) {
 	} else if t.worktree && f.extra != "未跟踪" {
 		m.Item(tr("行追溯")).OnClick(func() {
 			if _, cur, ok := resolve(); ok {
-				a.openBlameTab(t, "", cur.path, 0)
+				a.openReviewBlame(t, "", cur.path, 0)
 			}
 		})
 	}
@@ -1654,7 +1619,7 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, rowKey string) {
 				rev = "worktree"
 				revLabel = "工作区"
 			}
-			a.openFullFileTab(t, cur.path, rev, revLabel)
+			a.openReviewFileAtLine(t, cur.path, rev, revLabel, 0)
 		}
 	})
 	if t.query.filePath == "" {

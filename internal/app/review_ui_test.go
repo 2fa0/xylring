@@ -79,7 +79,6 @@ func TestComputeReviewLayoutBreakpoints(t *testing.T) {
 
 func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
 	a := newApp()
-	a.reviewModeV2 = true
 	a.sidebarHidden = false
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
@@ -130,7 +129,6 @@ func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
 
 func TestReviewEntryDedupAndEmptyCommitGuard(t *testing.T) {
 	a := newApp()
-	a.reviewModeV2 = true
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
 	tab.inspecting = reviewTestHash(1)
@@ -145,12 +143,9 @@ func TestReviewEntryDedupAndEmptyCommitGuard(t *testing.T) {
 
 	tab.compareFiles = []fileChange{{path: "README.md", status: "M"}}
 	a.openInspectFile(tab, 0)
-	a.openFileTabAt(tab, 0)
+	a.openInspectFile(tab, 0)
 	if !a.isReviewMode(tab) {
 		t.Fatalf("expected review mode")
-	}
-	if len(tab.fileTabs) != 0 {
-		t.Fatalf("reviewModeV2 must not create legacy fileTabs, got %d", len(tab.fileTabs))
 	}
 	if len(tab.nav.entries) != 2 {
 		t.Fatalf("expected 2 nav entries (timeline + 1 review), got %d", len(tab.nav.entries))
@@ -159,7 +154,6 @@ func TestReviewEntryDedupAndEmptyCommitGuard(t *testing.T) {
 
 func TestReviewScreenMountsTopBarAndResponsiveLayout(t *testing.T) {
 	a := newApp()
-	a.reviewModeV2 = true
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
 	tab.worktree = true

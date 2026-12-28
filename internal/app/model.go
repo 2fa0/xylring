@@ -253,17 +253,7 @@ type repoTab struct {
 	imageFitActual       bool
 	diffNote             string
 	diffLoading          bool
-	pendingFileTabKey    string
-	pendingFileTabGen    int
-	fileTabs             []*fileDiffTab
-	fileTabsScroll       *ui.ScrollState
-	fileTabsScrollTarget float32
-	contentTab           int // 0 is history; the remaining tabs are file snapshots.
-	nextFileTabID        int
-	revealFileTab        bool
-	shownFileTab         int
-
-	sourceMode bool
+	sourceMode           bool
 	source     *sourceViewState
 
 	nav     reviewNavState

@@ -648,8 +648,14 @@ func TestExitDiffKeepsFloatingInspectorSteady(t *testing.T) {
 	tab.inspecting = tab.head
 	tab.compareFiles = []fileChange{{status: "M", path: "main.go"}}
 	tab.fileSel = 0
-	tab.diffOpen = true
-	tab.diffNote = "diff content"
+	rp := timelineReturnPoint{valid: true, selectedHash: tab.head, inspectorOpen: true}
+	tab.nav.pushReview(
+		reviewSource{kind: reviewSourceCommit, to: tab.head},
+		reviewFileTarget{path: "main.go", view: reviewViewDiff, leftPane: reviewLeftFiles},
+		reviewReadingPos{},
+		&rp,
+	)
+	tab.reader.note = "diff content"
 
 	const winW, winH = 1280, 720
 	a := &app{tabs: []*repoTab{tab}, sidebarHidden: true, refsInline: true, dispatch: func(func()) {}}
@@ -657,47 +663,34 @@ func TestExitDiffKeepsFloatingInspectorSteady(t *testing.T) {
 	defer retireTester(tt)
 	tt.Frame()
 
-	diffFilter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
-	if !ok {
-		t.Fatal("missing 过滤文件 field in diff view")
-	}
-
-	// Press Esc to exit diff view back to browse mode with the floating inspector.
+	// Press Esc to exit review mode back to timeline with the floating inspector.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	if tab.diffOpen || tab.inspecting == zeroHash {
-		t.Fatalf("expected Escape to exit diff and keep inspector open: diffOpen=%v inspecting=%x", tab.diffOpen, tab.inspecting)
-	}
-	if a.exitingDiffTabID != tab.id {
-		t.Fatalf("expected exitingDiffTabID=%d on return frame, got %d", tab.id, a.exitingDiffTabID)
+	if tab.nav.mode != workspaceModeTimeline || tab.inspecting == zeroHash {
+		t.Fatalf("expected Escape to exit review and keep inspector open: mode=%v inspecting=%x", tab.nav.mode, tab.inspecting)
 	}
 	const wantHandleX = winW - defaultInspectorWidth
 	handle, ok := tt.Find("调整详情面板宽度")
 	if !ok {
-		t.Fatal("missing resize handle on return from diff")
+		t.Fatal("missing resize handle on return from review")
 	}
 	if handle.X < wantHandleX-1 || handle.X > wantHandleX+1 {
 		t.Fatalf("floating inspector shifted on return frame: handle.X=%v want≈%v", handle.X, wantHandleX)
 	}
-	browseFilter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
-	if !ok {
-		t.Fatal("missing 过滤文件 field on return from diff")
-	}
-	if dx, dw := browseFilter.Bounds.X-diffFilter.Bounds.X, browseFilter.Bounds.W-diffFilter.Bounds.W; dx < -2 || dx > 2 || dw < -2 || dw > 2 {
-		t.Fatalf("inspector filter shifted on exit diff: before=(x=%v w=%v) after=(x=%v w=%v)",
-			diffFilter.Bounds.X, diffFilter.Bounds.W, browseFilter.Bounds.X, browseFilter.Bounds.W)
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件"); !ok {
+		t.Fatal("missing 过滤文件 field on return from review")
 	}
 
-	// Closing inspector and re-opening from browse mode clears exitingDiffTabID.
+	// Closing inspector and re-opening from timeline works cleanly.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if err := tt.Click("feat: steady return"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.exitingDiffTabID != 0 {
-		t.Fatalf("expected exitingDiffTabID=0 on normal open, got %d", a.exitingDiffTabID)
+	if tab.inspecting == zeroHash {
+		t.Fatal("expected clicking commit to reopen inspector")
 	}
 }
 

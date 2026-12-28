@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -193,10 +194,14 @@ func readReviewVersion(ctx context.Context, repoPath string, ref reviewVersionRe
 	case "index":
 		return readIndexBlob(ctx, repoPath, ref.path)
 	case "commit":
-		if ref.hash == zeroHash {
+		refSpec := ref.rev
+		if ref.hash != zeroHash {
+			refSpec = hashHex(ref.hash)
+		}
+		if refSpec == "" {
 			return nil, "", nil
 		}
-		return readBlob(ctx, repoPath, hashHex(ref.hash), ref.path)
+		return readBlob(ctx, repoPath, refSpec, ref.path)
 	default:
 		return nil, "", nil
 	}
@@ -373,8 +378,12 @@ func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target
 	case reviewViewBlame:
 		ver := resolveReviewSourceVersion(target)
 		rev := ""
-		if ver.kind == "commit" && ver.hash != zeroHash {
-			rev = hashHex(ver.hash)
+		if ver.kind == "commit" {
+			if ver.hash != zeroHash {
+				rev = hashHex(ver.hash)
+			} else {
+				rev = ver.rev
+			}
 		}
 		lines, err := queryInlineBlame(ctx, repoPath, rev, ver.path, ignoreWS, true)
 		if err != nil {
@@ -446,9 +455,10 @@ func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry
 		buf := editor.NewBuffer(string(entry.sourceData))
 		buf.SetLanguage(editor.LanguageFor(ver.path))
 		tab.reader.sourceState = editor.State{
-			Buffer:   buf,
-			ReadOnly: true,
-			Label:    ver.path,
+			Buffer:        buf,
+			ReadOnly:      true,
+			Label:         ver.path,
+			RenderFindBar: renderFindBar,
 		}
 
 	case reviewViewBlame:
@@ -501,8 +511,27 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 	switch cur.target.view {
 	case reviewViewDiff:
 		if tab.reader.imageDiff != nil {
+			ui.Row().Key(fmt.Sprintf("review-diff-controls-%d", tab.id)).Style(style.Width(style.Fill), style.Padding(4, 10), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.Background(style.Palette.Surface.Alpha(0.3)), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Box().Style(style.Grow(1))
+				a.imageDiffControls(tab.id, tab.reader.imageDiff, &tab.reader.imageMode, &tab.reader.imageActual)
+			})
 			a.imageDiffView(tab.reader.imageDiff, tab.reader.imageMode, tab.reader.imageActual)
 			return
+		}
+		if tab.reader.diff != nil || tab.reader.simpleDiff != nil {
+			ui.Row().Key(fmt.Sprintf("review-diff-controls-%d", tab.id)).Style(style.Width(style.Fill), style.Padding(4, 10), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.Background(style.Palette.Surface.Alpha(0.3)), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Box().Style(style.Grow(1))
+				a.diffLayoutToggle()
+				a.diffIgnoreWhitespaceToggle(tab)
+				a.diffWrapToggle()
+				findTip := "在 Diff 中查找 (⌘F)"
+				if runtime.GOOS != "darwin" {
+					findTip = "在 Diff 中查找 (Ctrl+F)"
+				}
+				paneIconButton("find-in-diff", tr("在 Diff 中查找"), iconSearch).Tooltip(tr(findTip)).OnClick(func() {
+					a.handleReviewFind(tab)
+				})
+			})
 		}
 		if tab.reader.diff != nil {
 			if layout.effectiveDiffLayout == 1 {
@@ -510,6 +539,7 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 			} else {
 				tab.reader.diff.Layout = editor.DiffSplit
 			}
+			tab.reader.diff.Wrap = a.diffWrap
 			editor.DiffView(tab.reader.diff).
 				Key(fmt.Sprintf("review-diff-%d-%d", tab.id, tab.reader.contentVer)).
 				Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
@@ -638,8 +668,100 @@ func (a *app) openQuickOpenFileInReview(tab *repoTab, filePath string, line int)
 	return true
 }
 
+func (a *app) openReviewFileAtLine(tab *repoTab, filePath, rev, revLabel string, line int) bool {
+	if tab == nil || filePath == "" {
+		return false
+	}
+	if rev == "" || rev == "worktree" {
+		return a.openQuickOpenFileInReview(tab, filePath, line)
+	}
+	defer a.updateWindowPage()
+	tab.nav.ensureInit(tab.path)
+	var h [20]byte
+	if parsed, ok := parseHashHex(rev); ok {
+		h = parsed
+	}
+	src := reviewSource{kind: reviewSourceRepoTree, to: h, toLabel: revLabel}
+	target := reviewFileTarget{
+		path:      filePath,
+		oldPath:   filePath,
+		targetRev: reviewVersionRef{kind: "commit", hash: h, rev: rev, path: filePath, label: revLabel},
+		view:      reviewViewSource,
+		leftPane:  reviewLeftFiles,
+	}
+	pos := reviewReadingPos{line: line}
+	if tab.nav.mode == workspaceModeTimeline {
+		rp := a.captureTimelineReturnPoint(tab)
+		tab.nav.updateTimeline(rp, false)
+		tab.nav.pushReview(src, target, pos, &rp)
+		tab.nav.sidebarDrawerOpen = false
+		tab.nav.fileDrawerOpen = false
+	} else {
+		curPos := a.captureReviewReadingPos(tab)
+		if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview {
+			tab.nav.saveReadingPos(cur.source, cur.target, curPos)
+		}
+		tab.nav.pushReview(src, target, pos, nil)
+	}
+	a.loadReviewTarget(tab)
+	return true
+}
+
+func (a *app) openReviewBlame(tab *repoTab, targetRev, filePath string, line int) bool {
+	defer a.updateWindowPage()
+	if tab == nil || filePath == "" {
+		return false
+	}
+	tab.nav.ensureInit(tab.path)
+	var src reviewSource
+	var target reviewFileTarget
+	if targetRev == "" || targetRev == "worktree" {
+		src = reviewSource{kind: reviewSourceWorktree}
+		target = reviewFileTarget{
+			path:      filePath,
+			oldPath:   filePath,
+			targetRev: reviewVersionRef{kind: "worktree", path: filePath, label: tr("工作区")},
+			view:      reviewViewBlame,
+			leftPane:  reviewLeftFiles,
+		}
+	} else {
+		var h [20]byte
+		if parsed, ok := parseHashHex(targetRev); ok {
+			h = parsed
+		}
+		src = reviewSource{kind: reviewSourceCommit, to: h}
+		label := targetRev
+		if h != zeroHash {
+			label = shortHash(h)
+		}
+		target = reviewFileTarget{
+			path:      filePath,
+			oldPath:   filePath,
+			targetRev: reviewVersionRef{kind: "commit", hash: h, rev: targetRev, path: filePath, label: label},
+			view:      reviewViewBlame,
+			leftPane:  reviewLeftFiles,
+		}
+	}
+	pos := reviewReadingPos{line: line}
+	if tab.nav.mode == workspaceModeTimeline {
+		rp := a.captureTimelineReturnPoint(tab)
+		tab.nav.updateTimeline(rp, false)
+		tab.nav.pushReview(src, target, pos, &rp)
+		tab.nav.sidebarDrawerOpen = false
+		tab.nav.fileDrawerOpen = false
+	} else {
+		curPos := a.captureReviewReadingPos(tab)
+		if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview {
+			tab.nav.saveReadingPos(cur.source, cur.target, curPos)
+		}
+		tab.nav.pushReview(src, target, pos, nil)
+	}
+	a.loadReviewTarget(tab)
+	return true
+}
+
 func (a *app) reviewSwapRecentFile(tab *repoTab) bool {
-	if tab == nil || !a.reviewModeV2 {
+	if tab == nil {
 		return false
 	}
 	curPos := a.captureReviewReadingPos(tab)
@@ -657,10 +779,6 @@ func (a *app) reviewSwapRecentFile(tab *repoTab) bool {
 
 func (a *app) toggleReviewSourceTree(tab *repoTab) {
 	if tab == nil || tab.unavailable {
-		return
-	}
-	if !a.reviewModeV2 {
-		a.toggleSourceMode(tab)
 		return
 	}
 	if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview && cur.source.kind == reviewSourceRepoTree {

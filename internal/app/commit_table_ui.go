@@ -14,7 +14,7 @@ import (
 func (a *app) graphScreen() {
 	tab := a.activeTab()
 	hasDiff := a.hasInspectDiff(tab)
-	onGraph := tab == nil || tab.contentTab == 0
+	onGraph := tab == nil || !a.isReviewMode(tab)
 	exitingDiff := onGraph && tab != nil && a.lastGraphTabID == tab.id && a.lastGraphWasDiff && !hasDiff
 	if onGraph {
 		if exitingDiff {
@@ -25,14 +25,9 @@ func (a *app) graphScreen() {
 	}
 
 	main := func() {
-		// 侧栏由外层 app-repo-split 的 Collapsed 控制，主区自身不做 Position/Match 位移动画，
-		// 否则从文件标签页切回历史时主区会从 X=0 滑向 X=321，期间左半边被侧栏按钮遮挡。
 		ws := ui.Column().Key("workspace-main").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 		ws.Children(func() {
 			if tab != nil {
-				if !a.reviewModeV2 {
-					a.fileTabBar(tab)
-				}
 				a.globalAlertBanner(tab)
 				if a.isReviewMode(tab) {
 					a.lastGraphTabID = tab.id
@@ -42,15 +37,6 @@ func (a *app) graphScreen() {
 						a.operationBanner(tab)
 					}
 					a.reviewScreen(tab)
-					return
-				}
-				if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
-					a.lastGraphTabID = tab.id
-					a.lastGraphWasDiff = true
-					fileTab := tab.fileTabs[tab.contentTab-1]
-					ui.Column().Key(fmt.Sprintf("file-pane-%d", fileTab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Style(a.enterIn(fmt.Sprintf("file-pane-%d", fileTab.id))).Children(func() {
-						a.fileTabPane(tab, fileTab)
-					})
 					return
 				}
 				if !tab.unavailable {
@@ -391,7 +377,7 @@ func (a *app) commitScrollTopButton(tab *repoTab, rightWidthSig *ui.Signal[float
 		_ = tab.list.scroll.Y()
 		first, _ := tab.list.Visible()
 		return first >= commitScrollTopThreshold && !tab.unavailable &&
-			tab.contentTab == 0 && tab.rows() > 0 && !a.hasInspectDiff(tab)
+			!a.isReviewMode(tab) && tab.rows() > 0 && !a.hasInspectDiff(tab)
 	}, func() {
 		bg := s.LightDark(s.Palette.Background, s.Palette.Surface)
 		b := ui.ButtonBase().Key(fmt.Sprintf("commit-scroll-top-%d", tab.id)).

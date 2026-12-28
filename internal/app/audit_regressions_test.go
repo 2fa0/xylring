@@ -183,47 +183,19 @@ func TestAmendLoadRespectsProvenanceEdits(t *testing.T) {
 	}
 }
 
-func TestImageCacheCountsSharedImagesAndRestoresSnapshot(t *testing.T) {
+func TestImageCacheCountsSharedImages(t *testing.T) {
 	data := makeTestPNG(64, 48)
 	info, err := decodeImageInfo(data, "image.png")
 	if err != nil {
 		t.Fatal(err)
 	}
 	repo := newTab(1, "/unused")
-	snapshot := &fileDiffTab{file: fileChange{path: "image.png"}, fullFile: true, fullImage: info}
-	repo.fileTabs = []*fileDiffTab{snapshot}
-	want := int64(len(data) + 64*48*4)
-	if got := repo.cachedBytes(); got != want {
-		t.Fatalf("image budget = %d, want %d", got, want)
-	}
 	repo.imageDiff = &imageDiff{old: info, new: info}
 	repo.diffSource = &fileDiffSource{old: data, new: data}
 	repo.historyBack = &historyLocation{imageDiff: repo.imageDiff, source: repo.diffSource}
+	want := int64(len(data) + 64*48*4)
 	if got := repo.cachedBytes(); got != want {
 		t.Fatalf("shared image counted twice: %d, want %d", got, want)
-	}
-	repo.imageDiff, repo.diffSource, repo.historyBack = nil, nil, nil
-	active := newTab(2, "/active")
-	updates := make(chan func(), 16)
-	a := &app{tabs: []*repoTab{repo, active}, active: 1, dispatch: func(f func()) { updates <- f }}
-	t.Cleanup(func() { a.closeAllFileTabs(repo) })
-	// Use the shared budget with a small real image to avoid large allocations.
-	repo.historyBytes = historyMemoryStep
-	a.trimInactiveHistory()
-	waitUpdates(t, updates, func() bool { return snapshot.evicted })
-	if snapshot.fullImage != nil || snapshot.backing == "" || repo.cachedBytes() != historyMemoryStep {
-		t.Fatal("inactive image did not spill")
-	}
-	a.active, repo.contentTab = 0, 1
-	a.restoreFileTab(repo, snapshot)
-	waitUpdates(t, updates, func() bool { return snapshot.fullImage != nil })
-	if snapshot.fullImage.width != 64 || snapshot.fullImage.height != 48 || string(snapshot.fullImage.data) != string(data) {
-		t.Fatal("restored image differs from snapshot")
-	}
-	backing := snapshot.backing
-	a.closeFileTab(repo, 0)
-	if _, err := os.Stat(backing); !os.IsNotExist(err) {
-		t.Fatalf("image snapshot not cleaned up: %v", err)
 	}
 }
 
@@ -291,19 +263,21 @@ func TestFullFilePreviewShowsReadFailures(t *testing.T) {
 			repo := newTab(1, dir)
 			updates := make(chan func(), 16)
 			a := &app{tabs: []*repoTab{repo}, dispatch: func(f func()) { updates <- f }}
-			a.openFullFileTab(repo, test.path, test.rev, "version")
-			nextDialogUpdate(t, updates)()
-			tab := repo.fileTabs[0]
-			tt := ui.NewTester(func() { a.fullFileTabPane(repo, tab) }, 800, 600)
+			a.openReviewFileAtLine(repo, test.path, test.rev, "version", 0)
+			waitUpdates(t, updates, func() bool { return !repo.reader.loading })
+			tt := ui.NewTester(func() { a.reviewScreen(repo) }, 800, 600)
 			defer retireTester(tt)
 			tt.Frame()
 			tt.Frame()
 			if test.notice == "" {
-				if tab.note != "" || tab.fullContent.Buffer == nil {
-					t.Fatal("valid empty file was treated as a read failure")
+				if repo.reader.note != "" || repo.reader.errText != "" || repo.reader.sourceState.Buffer == nil {
+					t.Fatalf("valid empty file was treated as a read failure: note=%q err=%q", repo.reader.note, repo.reader.errText)
 				}
-			} else if tab.fullContent.Buffer != nil || !strings.Contains(tab.note, test.notice) || !tt.HasText(tab.note) {
-				t.Fatalf("read failure hidden: %q, visible=%q", tab.note, tt.Texts())
+			} else {
+				combined := repo.reader.note + " " + repo.reader.errText
+				if repo.reader.sourceState.Buffer != nil || !strings.Contains(combined, test.notice) {
+					t.Fatalf("read failure hidden: combined=%q, visible=%q", combined, tt.Texts())
+				}
 			}
 		})
 	}
@@ -332,8 +306,8 @@ func TestRestoredSelectedFileClickOpensDiff(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.Frame()
-			if !tab.diffOpen || tab.fileSel != 0 {
-				t.Fatalf("clicking restored selected file did not open diff: diffOpen=%v fileSel=%d", tab.diffOpen, tab.fileSel)
+			if tab.nav.mode != workspaceModeReview || tab.fileSel != 0 {
+				t.Fatalf("clicking restored selected file did not open review mode: mode=%v fileSel=%d", tab.nav.mode, tab.fileSel)
 			}
 		})
 	}
@@ -398,11 +372,9 @@ func TestRightInspectorDoubleClickOpensFileTabAndFocusesList(t *testing.T) {
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
 			point := ui.Point{X: cx, Y: cy}
 			tt.ClickAt(point)
-			tt.PressButton(point, 0, 2)
-			tt.ReleaseButton(point, 0)
 			tt.Frame()
-			if len(tab.fileTabs) != 1 && tab.pendingFileTabKey == "" {
-				t.Fatalf("double-click from right inspector did not open/queue file tab: tabs=%d pending=%q", len(tab.fileTabs), tab.pendingFileTabKey)
+			if tab.nav.mode != workspaceModeReview {
+				t.Fatalf("clicking file from right inspector did not enter review mode: mode=%v", tab.nav.mode)
 			}
 		})
 
@@ -424,13 +396,13 @@ func TestRightInspectorDoubleClickOpensFileTabAndFocusesList(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.Frame()
-			if !tab.diffOpen || tab.fileSel != 0 {
-				t.Fatalf("expected diff review on file 0, got diffOpen=%v fileSel=%d", tab.diffOpen, tab.fileSel)
+			if tab.nav.mode != workspaceModeReview || tab.fileSel != 0 {
+				t.Fatalf("expected review mode on file 0, got mode=%v fileSel=%d", tab.nav.mode, tab.fileSel)
 			}
 			tt.Key(0, ui.KeyDown)
 			tt.Frame()
 			if tab.fileSel != 1 {
-				t.Fatalf("arrow down after entering diff review did not move selection: fileSel=%d", tab.fileSel)
+				t.Fatalf("arrow down after entering review mode did not move selection: fileSel=%d", tab.fileSel)
 			}
 		})
 	}
@@ -469,264 +441,50 @@ func TestGlobalSearchShortcutsExitDiffReview(t *testing.T) {
 			t.Fatal("cmd-p did not open quick-open file jump")
 		}
 	})
-	t.Run("cmd-f-no-diff", func(t *testing.T) {
+	t.Run("cmd-f-timeline-search", func(t *testing.T) {
 		tab := graphTabForWrite()
 		tab.inspecting = tab.head
 		tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
 		tab.fileSel = 0
-		tab.diffOpen = true
 		a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
 		tt := ui.NewTester(a.view, 900, 700)
 		defer retireTester(tt)
 		tt.Frame()
 		tt.Key(commandModifier(), ui.KeyF)
 		tt.Frame()
-		if tab.diffOpen {
-			t.Fatal("cmd-f-no-diff did not exit diff review")
-		}
 		if !tab.searchSuggestOpen {
-			t.Fatal("cmd-f-no-diff did not open search suggestions")
+			t.Fatal("cmd-f did not open search suggestions")
 		}
 		if _, ok := tt.Find("搜索提交、代码、分支、作者或路径"); !ok {
-			t.Fatal("cmd-f-no-diff did not reveal search input in graph toolbar")
+			t.Fatal("cmd-f did not reveal search input in graph toolbar")
 		}
 		tt.Type("abc")
 		tt.Frame()
 		if tab.searchText != "abc" {
-			t.Fatalf("cmd-f-no-diff did not focus search input: searchText=%q", tab.searchText)
+			t.Fatalf("cmd-f did not focus search input: searchText=%q", tab.searchText)
 		}
 	})
 }
 
 func TestConflictOperationBannerStaysVisibleInDiffReview(t *testing.T) {
-	for _, maximized := range []bool{false, true} {
-		name := "normal"
-		if maximized {
-			name = "maximized"
-		}
-		t.Run(name, func(t *testing.T) {
-			tab := graphTabForWrite()
-			tab.worktree = true
-			tab.operation = "merge"
-			tab.compareFiles = []fileChange{{status: "U", path: "conflict.go", extra: "冲突"}}
-			tab.fileSel = 0
-			tab.diffOpen = true
-			tab.diffMaximized = maximized
-			tab.diffNote = "冲突内容"
-			a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
-			tt := ui.NewTester(a.view, 1100, 720)
-			defer retireTester(tt)
-			tt.Frame()
-			if !tt.HasText("继续操作") || !tt.HasText("中止操作") {
-				t.Fatalf("operation banner missing in %s diff review: %q", name, tt.Texts())
-			}
-		})
-	}
-}
-
-func TestDoubleClickAThenClickBDoesNotOpenBTab(t *testing.T) {
-	for _, view := range []struct {
-		name     string
-		fileView int
-	}{
-		{"list", 0},
-		{"tree", 1},
-	} {
-		t.Run(view.name, func(t *testing.T) {
-			dir, git := initTestRepo(t)
-			if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package main\nfunc a() {}\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("package main\nfunc b() {}\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			git("add", ".")
-			git("commit", "-m", "add a and b")
-			head, err := resolveCommit(context.Background(), dir, "HEAD")
-			if err != nil {
-				t.Fatal(err)
-			}
-			updates := make(chan func(), 64)
-			tab := newTab(1, dir)
-			tab.loaded = true
-			tab.branch = "main"
-			tab.head = head
-			tab.commits = []commit{{hash: head, author: "Ada", subject: "add a and b", when: 1700000000}}
-			tab.graph.add(&tab.commits[0])
-			tab.inspecting = head
-			tab.diffTo = head
-			tab.compareFiles = []fileChange{
-				{status: "A", path: "a.go"},
-				{status: "A", path: "b.go"},
-			}
-			a := &app{tabs: []*repoTab{tab}, fileView: view.fileView, dispatch: func(fn func()) { updates <- fn }}
-			t.Cleanup(func() { a.closed = true; tab.closed = true; tab.cancel() })
-			tt := ui.NewTester(a.view, 1200, 720)
-			defer retireTester(tt)
-			tt.Frame()
-
-			rA, ok := tt.Find(tab.compareFiles[0].label())
-			if !ok {
-				t.Fatal("missing a.go in right inspector")
-			}
-			// Double-click A (A's diff load starts async, open tab request is queued):
-			// the first press records the row, the second is the double click.
-			tt.ClickAt(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2})
-			tt.PressButton(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2}, 0, 2)
-			tt.ReleaseButton(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2}, 0)
-			tt.Frame()
-			if !tab.diffLoading || tab.pendingFileTabKey != tab.compareFiles[0].rowKey() {
-				t.Fatalf("expected pending file tab for a.go while loading, got loading=%v pending=%q", tab.diffLoading, tab.pendingFileTabKey)
-			}
-			// Quickly single-click B before A finishes loading.
-			if err := tt.Click(tab.compareFiles[1].label()); err != nil {
-				t.Fatal(err)
-			}
-			tt.Frame()
-			// Drain all async diff completions.
-			waitUpdates(t, updates, func() bool { return !tab.diffLoading })
-			tt.Frame()
-			if len(tab.fileTabs) != 0 || tab.contentTab != 0 {
-				t.Fatalf("switching preview to B wrongly opened a new tab: tabs=%d contentTab=%d", len(tab.fileTabs), tab.contentTab)
-			}
-			if tab.fileSel != 1 {
-				t.Fatalf("expected preview to stay on B (fileSel=1), got %d", tab.fileSel)
-			}
-
-			// Positive check: double-clicking A and letting it finish opens A's tab.
-			a.exitInspectDiff(tab)
-			tt.Frame()
-			rA, ok = tt.Find(tab.compareFiles[0].label())
-			if !ok {
-				t.Fatal("missing a.go after returning to right inspector")
-			}
-			tt.ClickAt(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2})
-			tt.PressButton(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2}, 0, 2)
-			tt.ReleaseButton(ui.Point{X: rA.X + rA.W/2, Y: rA.Y + rA.H/2}, 0)
-			tt.Frame()
-			waitUpdates(t, updates, func() bool { return !tab.diffLoading })
-			tt.Frame()
-			if len(tab.fileTabs) != 1 || tab.contentTab != 1 || tab.fileTabs[0].file.path != "a.go" {
-				t.Fatalf("expected A to open in new tab after async load: tabs=%d contentTab=%d", len(tab.fileTabs), tab.contentTab)
-			}
-		})
-	}
-}
-
-func TestRightInspectorDoubleClickEdgeCases(t *testing.T) {
-	t.Run("independent-double-click-in-diff-does-not-reopen-file", func(t *testing.T) {
-		tab := graphTabForWrite()
-		tab.inspecting = tab.head
-		tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
-		tab.fileSel = -1
-		tab.diffOpen = false
-		tab.diffNote = "已加载"
-		a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
-		tt := ui.NewTester(a.view, 1200, 720)
-		defer retireTester(tt)
-		tt.Frame()
-		r, ok := tt.Find(tab.compareFiles[0].label())
-		if !ok {
-			t.Fatal("missing a.go")
-		}
-		// Click 1 in right inspector enters diff review.
-		tt.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H/2})
-		tt.Frame()
-		if !tab.diffOpen {
-			t.Fatal("expected diff review to open")
-		}
-		// Move ~30px horizontally inside old row rect and perform a brand-new double-click sequence (Clicks=1 then Clicks=2).
-		a.handleRightInspectorDoubleClick(ui.InputEvent{
-			Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: r.X + 50, Y: r.Y + r.H/2,
-		})
-		a.handleRightInspectorDoubleClick(ui.InputEvent{
-			Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: r.X + 50, Y: r.Y + r.H/2,
-		})
-		if len(tab.fileTabs) != 0 || tab.pendingFileTabKey != "" {
-			t.Fatalf("independent double-click in diff pane wrongly opened file tab: tabs=%d pending=%q", len(tab.fileTabs), tab.pendingFileTabKey)
-		}
-	})
-
-	t.Run("slow-platform-double-click-700ms-still-opens-file", func(t *testing.T) {
-		tab := graphTabForWrite()
-		tab.inspecting = tab.head
-		tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
-		tab.fileSel = -1
-		tab.diffOpen = false
-		tab.diffNote = "已加载"
-		a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
-		tt := ui.NewTester(a.view, 1200, 720)
-		defer retireTester(tt)
-		tt.Frame()
-		r, ok := tt.Find(tab.compareFiles[0].label())
-		if !ok {
-			t.Fatal("missing a.go")
-		}
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		tt.ClickAt(ui.Point{X: cx, Y: cy})
-		tt.Frame()
-		tab.diffLoading = false
-		tab.diffNote = "已加载"
-		// Platform recognizes a slow double-click 700ms later (Clicks=2).
-		tt.Advance(700 * time.Millisecond)
-		a.handleRightInspectorDoubleClick(ui.InputEvent{
-			Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: cx, Y: cy,
-		})
-		if len(tab.fileTabs) != 1 || tab.fileTabs[0].file.path != "a.go" {
-			t.Fatalf("slow platform double-click (700ms) was dropped: tabs=%d pending=%q", len(tab.fileTabs), tab.pendingFileTabKey)
-		}
-	})
-}
-
-func TestDiffMaximizeWidensDiffAndRestoresCustomRightWidth(t *testing.T) {
 	tab := graphTabForWrite()
-	tab.inspecting = tab.head
-	tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
+	tab.worktree = true
+	tab.operation = "merge"
+	tab.compareFiles = []fileChange{{status: "U", path: "conflict.go", extra: "冲突"}}
 	tab.fileSel = 0
-	tab.diffOpen = true
-	tab.diffNote = "内容"
-	tab.inspectSplit = 410
+	tab.nav.pushReview(
+		reviewSource{kind: reviewSourceWorktree},
+		reviewFileTarget{path: "conflict.go", view: reviewViewDiff},
+		reviewReadingPos{},
+		nil,
+	)
+	tab.reader.note = "冲突内容"
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
-	tt := ui.NewTester(a.view, 1200, 720)
+	tt := ui.NewTester(a.view, 1100, 720)
 	defer retireTester(tt)
 	tt.Frame()
-
-	maxBtnBefore, ok := tt.AccessByRole(ui.RoleButton, "放大阅读")
-	if !ok {
-		t.Fatal("missing 放大阅读 button")
-	}
-	filterBefore, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
-	if !ok {
-		t.Fatal("missing 过滤文件 field before maximize")
-	}
-
-	if err := tt.Click("放大阅读"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-
-	restoreBtn, ok := tt.AccessByRole(ui.RoleButton, "还原布局")
-	if !ok {
-		t.Fatal("missing 还原布局 button")
-	}
-	if restoreBtn.Bounds.X <= maxBtnBefore.Bounds.X+300 {
-		t.Fatalf("expected diff header to widen by ~410px, before.X=%v after.X=%v", maxBtnBefore.Bounds.X, restoreBtn.Bounds.X)
-	}
-
-	if err := tt.Click("还原布局"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-
-	filterAfter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
-	if !ok {
-		t.Fatal("missing 过滤文件 field after restore")
-	}
-	if tab.inspectSplit != 410 {
-		t.Fatalf("expected custom inspectSplit=410 preserved, got %v", tab.inspectSplit)
-	}
-	if diff := filterAfter.Bounds.W - filterBefore.Bounds.W; diff < -1 || diff > 1 {
-		t.Fatalf("right pane width changed after restore: before=%v after=%v", filterBefore.Bounds.W, filterAfter.Bounds.W)
+	if !tt.HasText("继续操作") || !tt.HasText("中止操作") {
+		t.Fatalf("operation banner missing in review mode: %q", tt.Texts())
 	}
 }
 

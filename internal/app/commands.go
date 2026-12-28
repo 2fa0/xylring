@@ -53,7 +53,6 @@ func (a *app) appCommands() []appCommand {
 	canToggleSidebar := func(a *app) bool {
 		return a.activeTab() != nil || len(a.found) > 1
 	}
-	canCloseTab := func(a *app) bool { return a.shortcutRepo() != nil }
 
 	return []appCommand{
 		{
@@ -84,8 +83,8 @@ func (a *app) appCommands() []appCommand {
 			enabled:  hasRepo,
 			run: func(a *app) {
 				if t := a.activeTab(); t != nil {
-					if t.contentTab > 0 {
-						t.contentTab = 0
+					if a.isReviewMode(t) {
+						a.exitReviewMode(t)
 					}
 					if a.hasInspectDiff(t) {
 						a.exitInspectDiff(t)
@@ -251,13 +250,13 @@ func (a *app) appCommands() []appCommand {
 			},
 		},
 		{
-			id:       "close-tab",
-			label:    "关闭当前标签页或仓库",
+			id:       "close-window",
+			label:    "关闭窗口",
 			shortcut: "CmdOrCtrl+W",
 			group:    "文件",
-			enabled:  canCloseTab,
+			enabled:  func(*app) bool { return true },
 			run: func(a *app) {
-				a.closeCurrentTab()
+				a.handleReviewCloseWindowShortcut()
 			},
 		},
 		{

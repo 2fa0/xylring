@@ -78,7 +78,6 @@ func (a *app) chromeWorkspaceModeSwitch(tab *repoTab) {
 		if modeSig.Peek() == 1 {
 			a.enterSourceMode(tab)
 		} else {
-			tab.contentTab = 0
 			a.leaveSourceMode(tab)
 		}
 	})
@@ -647,7 +646,6 @@ func (a *app) sourceBlameBody(tab *repoTab, sv *sourceViewState) {
 			a.blameHorizBarWithWidth(p, keyID, c.Size(), panelW)
 			a.blameInspectorBarWithWidth(tab, p, keyID, theme, func() {
 				tab.sourceMode = false
-				tab.contentTab = 0
 				a.updateWindowPage()
 			})
 		})

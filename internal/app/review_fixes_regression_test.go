@@ -405,30 +405,22 @@ func TestFSWatchRetainsPollingForTrackedSkippedDirs(t *testing.T) {
 
 func TestBlameTabReusesOrCreatesPerFileAndTarget(t *testing.T) {
 	a := &app{dispatch: func(func()) {}}
-	repo := &repoTab{id: 1, path: "/tmp/repo-a"}
-	a.openBlameTab(repo, "HEAD", "old.go", 3)
-	if len(repo.fileTabs) != 1 || !repo.fileTabs[0].blameView {
-		t.Fatalf("expected 1 blame tab created, got %d", len(repo.fileTabs))
+	repo := newTab(1, "/tmp/repo-a")
+	if !a.openReviewBlame(repo, "HEAD", "old.go", 3) {
+		t.Fatal("expected openReviewBlame to enter review blame mode")
 	}
-	repo.fileTabs[0].blame.lines.Set([]blameLine{{line: 1, hash: "abcdef12", text: "old"}})
-	repo.fileTabs[0].blame.origin.Set(blameOrigin{repo: "/tmp/repo-a", filePath: "old.go", line: 1})
-
-	// Switching to a different file creates a fresh blame tab with clean state.
-	a.openBlameTab(repo, "HEAD", "new.go", 5)
-	if len(repo.fileTabs) != 2 || repo.contentTab != 2 {
-		t.Fatalf("expected second blame tab active, got len=%d contentTab=%d", len(repo.fileTabs), repo.contentTab)
+	cur, ok := repo.nav.currentEntry()
+	if !ok || cur.mode != workspaceModeReview || cur.target.view != reviewViewBlame || cur.target.path != "old.go" {
+		t.Fatalf("unexpected initial blame target: %+v", cur)
 	}
-	if len(repo.fileTabs[1].blame.lines.Peek()) != 0 {
-		t.Fatalf("expected empty lines on new blame tab, got %d", len(repo.fileTabs[1].blame.lines.Peek()))
+	// Switching to a different file clears the previous reader state and pushes a new navigation entry.
+	a.openReviewBlame(repo, "HEAD", "new.go", 5)
+	cur, ok = repo.nav.currentEntry()
+	if !ok || cur.target.path != "new.go" || cur.pos.line != 5 || repo.reader.blame != nil {
+		t.Fatalf("expected clean switch to new.go: cur=%+v blame=%v", cur, repo.reader.blame)
 	}
-	if repo.fileTabs[1].blame.origin.Peek().filePath != "" {
-		t.Fatalf("expected empty origin on new blame tab, got %+v", repo.fileTabs[1].blame.origin.Peek())
-	}
-
-	// Re-opening an already-open blame tab reuses it instead of duplicating.
-	a.openBlameTab(repo, "HEAD", "old.go", 2)
-	if len(repo.fileTabs) != 2 || repo.contentTab != 1 {
-		t.Fatalf("expected reuse of first blame tab, got len=%d contentTab=%d", len(repo.fileTabs), repo.contentTab)
+	if !repo.nav.canGoBack() {
+		t.Fatal("expected back navigation available after switching blame target")
 	}
 }
 
@@ -490,41 +482,24 @@ func TestRepoSearchClearsStaleResultsAndTracksSearchedState(t *testing.T) {
 }
 
 func TestFileTabPreservesPendingLineUntilBufferReady(t *testing.T) {
-	queue := make(chan func(), 1)
-	a := &app{dispatch: func(fn func()) { queue <- fn }}
-	backing, err := writeFileTabSnapshot(fileTabSnapshot{Full: "line1\nline2\nline3\nline4\n"})
-	if err != nil {
+	dir, git := initTestGitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("line1\nline2\nline3\nline4\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(backing)
-	tab := &fileDiffTab{
-		id:       1,
-		file:     fileChange{path: "main.go"},
-		fullFile: true,
-		fullRev:  "worktree",
-		evicted:  true,
-		backing:  backing,
-	}
-	rt := &repoTab{
-		path:     "/tmp/repo-a",
-		fileTabs: []*fileDiffTab{tab},
-	}
+	git("add", "main.go")
+	git("commit", "-m", "add main.go")
+	queue := make(chan func(), 16)
+	a := &app{dispatch: func(fn func()) { queue <- fn }}
+	rt := newTab(1, dir)
+	a.tabs = []*repoTab{rt}
+	defer rt.cancel()
 
-	// Calling openFullFileTabAtLine on an evicted tab must retain pendingLine.
-	a.openFullFileTabAtLine(rt, "main.go", "worktree", "worktree", 3)
-	if tab.pendingLine != 3 {
-		t.Fatalf("expected pendingLine=3 preserved while evicted, got %d", tab.pendingLine)
+	if !a.openReviewFileAtLine(rt, "main.go", "worktree", "工作区", 3) {
+		t.Fatal("expected openReviewFileAtLine to succeed")
 	}
-
-	// Once buffer is restored, applyPendingLine jumps and clears pendingLine.
-	select {
-	case fn := <-queue:
-		fn()
-	case <-time.After(5 * time.Second):
-		t.Fatal("snapshot restore timed out")
-	}
-	if tab.pendingLine != 0 || tab.fullContent.Buffer == nil || tab.fullContent.CursorPos().Line != 2 {
-		t.Fatal("restored snapshot did not jump to line 3")
+	waitUpdates(t, queue, func() bool { return !rt.reader.loading })
+	if rt.reader.sourceState.Buffer == nil || rt.reader.sourceState.CursorPos().Line != 2 {
+		t.Fatalf("loaded source did not jump to line 3: buf=%v line=%d", rt.reader.sourceState.Buffer != nil, rt.reader.sourceState.CursorPos().Line)
 	}
 }
 

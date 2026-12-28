@@ -90,7 +90,6 @@ func TestQuickOpenRecentFirstAndDeletedPathNotSubstituted(t *testing.T) {
 	}
 
 	a := newApp()
-	a.reviewModeV2 = true
 	tab := newTab(1, dir)
 	tab.loaded = true
 	a.tabs = []*repoTab{tab}

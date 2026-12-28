@@ -1028,7 +1028,9 @@ func (a *app) annualRows() {
 				a.openRoot(c.path)
 				if tab := a.activeTab(); tab != nil {
 					tab.sourceMode = false
-					tab.contentTab = 0
+					if a.isReviewMode(tab) {
+						a.exitReviewMode(tab)
+					}
 					a.locateCommitInGraph(tab, c.hash)
 					a.updateWindowPage()
 				}

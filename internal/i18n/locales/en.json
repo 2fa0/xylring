@@ -1341,5 +1341,6 @@
   "工作区已变化，请刷新后再操作": "Worktree changed; refresh before retrying",
   "文件状态已变化，已自动刷新": "File state changed; refreshed automatically",
   "切换最近两个文件": "Switch Between Recent Two Files",
-  "关闭窗口": "Close Window"
+  "关闭窗口": "Close Window",
+  "在审查模式打开": "Open in Review Mode"
 }

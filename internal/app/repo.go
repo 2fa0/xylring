@@ -799,7 +799,6 @@ func (a *app) closeTab(i int) {
 	a.tabs[i].closed = true
 	a.tabs[i].stopFSWatcher()
 	a.tabs[i].cancel()
-	a.closeAllFileTabs(a.tabs[i])
 	a.tabs = slices.Delete(a.tabs, i, i+1)
 	if a.active > i || a.active >= len(a.tabs) {
 		a.active--

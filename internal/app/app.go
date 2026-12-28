@@ -209,7 +209,6 @@ type app struct {
 	closeTabKeyRepeat      bool
 	blockCloseRepoOnRepeat bool
 	windowCloseRequested   int
-	reviewModeV2           bool // 迁移期内部开关，默认保留旧入口，第 7 批切换并清理
 }
 
 type discardDialog struct {
@@ -400,7 +399,7 @@ func (a *app) view() {
 	}
 	t := c.Theme()
 	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
-	a.observeModelChanges(root, a.handleRightInspectorDoubleClick, a.observeKeyRepeat)
+	a.observeModelChanges(root, a.observeKeyRepeat)
 	fileDragOver := ui.NewSignal(false)
 	dataDragOver := ui.NewSignal(false)
 	openDroppedFiles := func(files []string) {
@@ -717,46 +716,6 @@ func (a *app) updateWindowPage() {
 	}
 }
 
-func (a *app) handleRightInspectorDoubleClick(ev ui.InputEvent) {
-	if a.reviewModeV2 {
-		return
-	}
-	tab := a.activeTab()
-	if tab == nil {
-		return
-	}
-	if tab.contentTab != 0 || !a.hasInspectDiff(tab) {
-		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
-			tab.rightInspectorClickFile = ""
-		}
-		return
-	}
-	if tab.rightInspectorClickFile == "" {
-		return
-	}
-	switch ev.Kind {
-	case ui.InputKeyDown:
-		tab.rightInspectorClickFile = ""
-	case ui.InputPointerDown:
-		if ev.Button != 0 || ev.Mods != 0 || ev.Clicks != 2 {
-			tab.rightInspectorClickFile = ""
-			return
-		}
-		r := tab.rightInspectorClickRect
-		if ev.X < r.X || ev.X > r.X+r.W || ev.Y < r.Y || ev.Y > r.Y+r.H {
-			tab.rightInspectorClickFile = ""
-			return
-		}
-		key := tab.rightInspectorClickFile
-		tab.rightInspectorClickFile = ""
-		for i, f := range tab.compareFiles {
-			if f.rowKey() == key {
-				a.openFileTabAt(tab, i)
-				return
-			}
-		}
-	}
-}
 
 func (a *app) observeKeyRepeat(ev ui.InputEvent) {
 	switch ev.Kind {
@@ -819,18 +778,6 @@ func (a *app) hasBlockingModalOpen() bool {
 	return false
 }
 
-func (a *app) handleCloseTabShortcut() {
-	if a.reviewModeV2 {
-		a.handleReviewCloseWindowShortcut()
-		return
-	}
-	if a.hasBlockingModalOpen() {
-		return
-	}
-	if !a.showBoard && !a.annual.open && !a.isHomeScreen() && a.activeTab() != nil {
-		a.closeCurrentTab()
-	}
-}
 
 func (a *app) handleRefreshShortcut() {
 	if a.hasBlockingModalOpen() {
@@ -862,7 +809,7 @@ func (a *app) handleShortcuts() {
 				a.toggleSidebar()
 			}
 		})
-		ui.Shortcut(command, ui.KeyW, a.handleCloseTabShortcut)
+		ui.Shortcut(command, ui.KeyW, func() { a.handleReviewCloseWindowShortcut() })
 		ui.Shortcut(command, ui.KeyR, a.handleRefreshShortcut)
 		ui.Shortcut(command, ui.KeyEnter, a.handleCommitShortcut)
 		ui.Shortcut(command, ui.KeyD, func() {
@@ -886,41 +833,45 @@ func (a *app) handleShortcuts() {
 		})
 	}
 	ui.Shortcut(command, ui.KeyF, func() { a.handleFindShortcut(ui.KeyF) })
-	if a.reviewModeV2 {
-		ui.Shortcut(command, ui.KeyBracketLeft, func() {
-			if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
-				a.reviewGoBack(tab)
-			}
-		})
-		ui.Shortcut(command, ui.KeyBracketRight, func() {
-			if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
-				a.reviewGoForward(tab)
-			}
-		})
-		ui.Shortcut(ui.Ctrl, ui.KeyTab, func() {
-			if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
-				a.reviewSwapRecentFile(tab)
-			}
-		})
-		for key, step := range map[ui.Key]int{ui.KeyJ: 1, ui.KeyK: -1} {
-			k, st := key, step
-			ui.Shortcut(0, k, func() {
-				tab := a.shortcutRepo()
-				if tab == nil || a.hasBlockingModalOpen() || c.FocusTakesText() || !a.isReviewMode(tab) {
-					return
-				}
-				a.stepReviewList(tab, st)
-			})
+	ui.Shortcut(command, ui.KeyBracketLeft, func() {
+		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+			a.reviewGoBack(tab)
 		}
-	}
-	for key, step := range map[ui.Key]int{ui.KeyBracketLeft: -1, ui.KeyBracketRight: 1} {
-		ui.Shortcut(0, key, func() {
+	})
+	ui.Shortcut(command, ui.KeyBracketRight, func() {
+		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+			a.reviewGoForward(tab)
+		}
+	})
+	ui.Shortcut(ui.Ctrl, ui.KeyTab, func() {
+		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+			a.reviewSwapRecentFile(tab)
+		}
+	})
+	for key, step := range map[ui.Key]int{ui.KeyJ: 1, ui.KeyK: -1} {
+		k, st := key, step
+		ui.Shortcut(0, k, func() {
 			tab := a.shortcutRepo()
-			if tab == nil || tab.contentTab != 0 || a.hasBlockingModalOpen() ||
-				a.annual.open || c.FocusTakesText() || !a.hasInspectDiff(tab) {
+			if tab == nil || a.hasBlockingModalOpen() || c.FocusTakesText() || !a.isReviewMode(tab) {
 				return
 			}
-			a.stepInspectFile(tab, step)
+			a.stepReviewList(tab, st)
+		})
+	}
+	for key, step := range map[ui.Key]int{ui.KeyBracketLeft: -1, ui.KeyBracketRight: 1} {
+		k, st := key, step
+		ui.Shortcut(0, k, func() {
+			tab := a.shortcutRepo()
+			if tab == nil || a.hasBlockingModalOpen() || a.annual.open || c.FocusTakesText() {
+				return
+			}
+			if a.isReviewMode(tab) {
+				a.stepReviewList(tab, st)
+				return
+			}
+			if a.hasInspectDiff(tab) {
+				a.stepInspectFile(tab, st)
+			}
 		})
 	}
 	ui.Shortcut(0, ui.KeyEscape, a.handleEscapeShortcut)
@@ -978,10 +929,6 @@ func (a *app) handleFindShortcut(key ui.Key) {
 			a.handleReviewFind(tab)
 			return
 		}
-		if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
-			a.openFileTabFind(tab.fileTabs[tab.contentTab-1])
-			return
-		}
 		if tab.sourceMode {
 			a.handleSourceFind(tab)
 			return
@@ -990,8 +937,6 @@ func (a *app) handleFindShortcut(key ui.Key) {
 			a.openDiffFind(tab)
 			return
 		}
-	} else if tab.contentTab > 0 {
-		a.returnToPrimaryContent(tab)
 	}
 	if a.hasInspectDiff(tab) {
 		a.exitInspectDiff(tab)
@@ -1054,16 +999,6 @@ func (a *app) handleEscapeShortcut() {
 	}
 	if a.isReviewMode(tab) {
 		a.handleReviewEscape(tab)
-		return
-	}
-	if tab.contentTab > 0 {
-		if idx := tab.contentTab - 1; idx >= 0 && idx < len(tab.fileTabs) {
-			ft := tab.fileTabs[idx]
-			if a.closeFileTabFind(ft) {
-				return
-			}
-		}
-		a.returnToPrimaryContent(tab)
 		return
 	}
 	if tab.sourceMode {
@@ -1159,7 +1094,7 @@ func (a *app) chromeMetrics() (h, padL, padR float32, empty, sidebarOpen bool, r
 }
 
 func (a *app) unifiedTopToolbar(tab *repoTab) bool {
-	if tab == nil || tab.unavailable || tab.contentTab != 0 || tab.sourceMode || tab.query.filePath != "" || a.isReviewMode(tab) {
+	if tab == nil || tab.unavailable || tab.sourceMode || tab.query.filePath != "" || a.isReviewMode(tab) {
 		return false
 	}
 	_, _, _, empty, _, _, rightW := a.chromeMetrics()
@@ -1412,7 +1347,7 @@ func (a *app) chrome() {
 					a.openCompareModal(tab)
 				})
 			} else {
-				if tab.sourceMode && tab.contentTab == 0 {
+				if tab.sourceMode {
 					a.sourceRevSelector(tab)
 				}
 				ui.Box().Style(s.Grow(1), s.MinWidth(8))
@@ -1716,7 +1651,6 @@ func Run(assets Assets) {
 				tab.closed = true
 				tab.stopFSWatcher()
 				tab.cancel()
-				a.closeAllFileTabs(tab)
 			}
 		})
 	})

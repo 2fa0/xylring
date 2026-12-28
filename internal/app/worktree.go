@@ -163,7 +163,7 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	if count == 0 {
 		a.closeWorktree(t)
 		if a.isReviewMode(t) {
-			a.syncReviewWorktreeAfterRefresh(t, prevWorktree, nil)
+			a.syncReviewWorktreeAfterRefresh(t, expandWorktreeRows(prevWorktree), nil)
 		}
 		t.notice = "工作区已没有未提交的改动"
 		return
@@ -181,7 +181,7 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	}
 	a.fillWorktree(t, files)
 	if a.isReviewMode(t) {
-		a.syncReviewWorktreeAfterRefresh(t, prevWorktree, files)
+		a.syncReviewWorktreeAfterRefresh(t, expandWorktreeRows(prevWorktree), expandWorktreeRows(files))
 	}
 }
 
@@ -376,7 +376,7 @@ func (a *app) stageWorktreeFile(t *repoTab, path string) {
 	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy || t.stageInFlightKey != "")) {
 		return
 	}
-	if t == nil || path == "" {
+	if t == nil || path == "" || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
 		return
 	}
 	actedKey := fileChange{path: path, side: sideUnstaged}.rowKey()
@@ -425,7 +425,7 @@ func (a *app) unstageWorktreeFile(t *repoTab, f fileChange) {
 	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy || t.stageInFlightKey != "")) {
 		return
 	}
-	if t == nil || f.path == "" {
+	if t == nil || f.path == "" || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
 		return
 	}
 	paths := []string{f.path}
@@ -478,7 +478,7 @@ func (a *app) stageAllWorktree(t *repoTab) {
 	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy)) {
 		return
 	}
-	if t == nil {
+	if t == nil || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
 		return
 	}
 	t.commitBusy = true
@@ -517,7 +517,7 @@ func (a *app) unstageAllWorktree(t *repoTab) {
 	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy)) {
 		return
 	}
-	if t == nil {
+	if t == nil || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
 		return
 	}
 	t.commitBusy = true
@@ -606,7 +606,7 @@ func (a *app) promptDiscardWorktreeFile(t *repoTab, f fileChange) {
 }
 
 func (a *app) runDiscardWorktreeFile(t *repoTab, f fileChange) {
-	if t == nil || t.unavailable {
+	if t == nil || t.unavailable || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
 		return
 	}
 	if a.write.busy || t.commitBusy || t.pullBusy {
@@ -657,7 +657,7 @@ func (a *app) runDiscardWorktreeFile(t *repoTab, f fileChange) {
 }
 
 func (a *app) runCommitWorktree(t *repoTab) {
-	if t == nil || t.unavailable {
+	if t == nil || t.unavailable || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
 		return
 	}
 	if a.write.busy || t.commitBusy || t.pullBusy || (t.commitAmend && t.pushBusy) {
@@ -769,7 +769,10 @@ func (a *app) canCommitWorktree(t *repoTab) bool {
 	if t == nil || t.unavailable || a.hasBlockingModalOpen() {
 		return false
 	}
-	if t.contentTab != 0 || t.sourceMode || !t.worktree || t.comparison != nil || t.inspecting != zeroHash {
+	if a.isReviewMode(t) && !a.canWriteInReview(t) {
+		return false
+	}
+	if t.sourceMode || !t.worktree || t.comparison != nil || t.inspecting != zeroHash {
 		return false
 	}
 	if a.write.busy || t.commitBusy || t.pullBusy || (t.commitAmend && t.pushBusy) {
