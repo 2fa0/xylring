@@ -87,6 +87,12 @@ type repoTab struct {
 	metaKey           string
 	refWatch          *refWatch
 	refsChecked       time.Time
+	fsWatcher         *localRepoWatcher
+	fsWatchDisabled   bool
+	fsWatchInit       bool
+	fsWatchGen        int
+	fsWatchDirty      bool
+	fsWatchGitMeta    bool
 	usedAt            time.Time
 	notice            string
 	lastFetch         time.Time

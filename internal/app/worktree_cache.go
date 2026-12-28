@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// Safety-net interval for re-hashing unchanged dirty files in case an external
+// tool restored file timestamps.
+const worktreeFullCheckInterval = 5 * time.Minute
+
 type worktreeStatusCache struct {
 	raw       string
 	files     []fileChange
@@ -51,7 +55,7 @@ func pollWorktreeStatus(ctx context.Context, dir string, previous *worktreeStatu
 		next.indexPath = resolveRepoGitPath(dir, string(path))
 	}
 	next.index, _ = os.Stat(next.indexPath)
-	if previous != nil && next.raw == previous.raw && time.Since(previous.checked) < 30*time.Second && sameFileVersion(previous.index, next.index) {
+	if previous != nil && next.raw == previous.raw && time.Since(previous.checked) < worktreeFullCheckInterval && sameFileVersion(previous.index, next.index) {
 		unchanged := true
 		for i, f := range previous.files {
 			if err := ctx.Err(); err != nil {

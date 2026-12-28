@@ -50,7 +50,8 @@ func (a *app) startAutoRefresh() {
 				a.onMain(func() {
 					a.recheckGit()
 					if a.win == nil || a.win.IsFocused() && !a.win.IsMinimized() {
-						if t := a.activeTab(); t != nil && !time.Now().Before(t.nextRepoCheck) {
+						a.syncActiveWatcher()
+						if t := a.activeTab(); t != nil && a.shouldCheckActiveRepo(t, time.Now()) {
 							a.checkActiveRepo()
 						}
 						a.maybeAutoFetch()
@@ -67,6 +68,108 @@ func (a *app) startAutoRefresh() {
 	}()
 }
 
+func (t *repoTab) stopFSWatcher() {
+	if t == nil {
+		return
+	}
+	t.fsWatchGen++
+	t.fsWatchInit = false
+	if t.fsWatcher == nil {
+		return
+	}
+	w := t.fsWatcher
+	t.fsWatcher = nil
+	w.close()
+}
+
+func (a *app) syncActiveWatcher() {
+	active := a.activeTab()
+	for _, t := range a.tabs {
+		if t != active || t.closed || t.unavailable || a.closed {
+			t.stopFSWatcher()
+		}
+	}
+	if a.closed || active == nil || active.closed || active.unavailable || active.fsWatchDisabled {
+		return
+	}
+	if active.fsWatcher != nil {
+		if active.fsWatcher.active() {
+			return
+		}
+		active.stopFSWatcher()
+		active.fsWatchDisabled = true
+		active.nextRepoCheck = time.Time{}
+		return
+	}
+	if active.fsWatchInit {
+		return
+	}
+	if isDockerRepoPath(active.path) {
+		active.fsWatchDisabled = true
+		return
+	}
+	if _, _, isWSL := parseWSLUNCPath(active.path); isWSL {
+		active.fsWatchDisabled = true
+		return
+	}
+	t := active
+	t.fsWatchInit = true
+	t.fsWatchGen++
+	gen, path := t.fsWatchGen, t.path
+	go func() {
+		w, err := newLocalRepoWatcher(path, fsWatchDebounce, func(gitMetaChanged bool) {
+			a.onMain(func() {
+				if a.closed || t.closed || a.activeTab() != t || t.fsWatchGen != gen {
+					return
+				}
+				t.fsWatchDirty = true
+				if gitMetaChanged {
+					t.fsWatchGitMeta = true
+					t.refsChecked = time.Time{}
+				}
+				t.nextRepoCheck = time.Time{}
+				t.repoCheckDelay = 2 * time.Second
+				if a.win == nil || (a.win.IsFocused() && !a.win.IsMinimized()) {
+					a.checkActiveRepo()
+				}
+			})
+		})
+		a.onMain(func() {
+			if a.closed || t.closed || t.unavailable || a.activeTab() != t || t.fsWatchGen != gen || t.path != path {
+				if w != nil {
+					w.close()
+				}
+				return
+			}
+			t.fsWatchInit = false
+			if err != nil || w == nil {
+				t.fsWatchDisabled = true
+				return
+			}
+			t.fsWatcher = w
+		})
+	}()
+}
+
+func (a *app) shouldCheckActiveRepo(t *repoTab, now time.Time) bool {
+	if t.fsWatcher != nil && t.fsWatcher.active() {
+		if t.unavailable || t.fsWatchDirty || t.fsWatchGitMeta {
+			return true
+		}
+		if t.fsWatcher.hasSkippedTrackedFiles() && !now.Before(t.nextRepoCheck) {
+			return true
+		}
+		if t.refsChecked.IsZero() || now.Sub(t.refsChecked) >= fullCheckInterval {
+			return true
+		}
+		if t.worktreeCache == nil || now.Sub(t.worktreeCache.checked) >= worktreeFullCheckInterval {
+			return true
+		}
+		return false
+	}
+	return !now.Before(t.nextRepoCheck)
+}
+
 func (a *app) checkActiveRepo() {
 	t := a.activeTab()
 	if a.closed || t == nil || t.closed || t.loading || t.checking || !t.loaded || a.showCompare || a.write.busy || t.commitBusy || t.pullBusy {
@@ -77,16 +180,23 @@ func (a *app) checkActiveRepo() {
 	if !a.gitReady() && !isDockerRepoPath(t.path) {
 		return
 	}
+	fsGitMeta := t.fsWatchGitMeta
+	t.fsWatchDirty = false
+	t.fsWatchGitMeta = false
 	t.checking = true
 	t.worktreeRefreshGen++
 	gen, path := t.generation, t.path
 	watch, lastCheck := t.refWatch, t.refsChecked
 	unavailable := t.unavailable
 	cachedStatus := t.worktreeCache
+	fullInterval := fullCheckInterval
+	if isDockerRepoPath(path) {
+		fullInterval = dockerFullCheckTime
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		full := unavailable || watch.changed(ctx) || time.Since(lastCheck) >= 30*time.Second
+		full := unavailable || fsGitMeta || watch.changed(ctx) || time.Since(lastCheck) >= fullInterval
 		var meta repoMeta
 		var err error
 		var key string
@@ -217,6 +327,8 @@ func (a *app) onMain(fn func()) {
 
 // Discard repository-derived state, keeping the path and the user's draft message.
 func (a *app) resetRepoHistory(t *repoTab) {
+	t.stopFSWatcher()
+	t.fsWatchDisabled, t.fsWatchDirty, t.fsWatchGitMeta = false, false, false
 	t.evictHistory()
 	t.refWatch = nil
 	a.closeAllFileTabs(t)

@@ -149,7 +149,11 @@ func (a *app) repoStatus(path string) (branch string, dirty bool, ahead, behind 
 	return "", false, 0, 0
 }
 
-const repoSummaryInterval = 10 * time.Second
+const (
+	repoSummaryInterval          = 30 * time.Second
+	repoSummaryWorktreesInterval = 2 * time.Minute
+	maxSummaryWorkers            = 2 // Keep at least half of gitSlots (4) free for active repo & foreground calls.
+)
 
 func (a *app) isRepoSummaryFresh(path string) bool {
 	a.summaryMu.Lock()
@@ -219,7 +223,7 @@ func (a *app) refreshSummaryBatch(paths []string) {
 			continue
 		}
 		pending[path] = true
-		jobs <- request{path, topLevelPaths[path] && time.Since(s.worktreesChecked) >= 30*time.Second}
+		jobs <- request{path, topLevelPaths[path] && time.Since(s.worktreesChecked) >= repoSummaryWorktreesInterval}
 	}
 	close(jobs)
 	if len(pending) == 0 {
@@ -238,7 +242,7 @@ func (a *app) refreshSummaryBatch(paths []string) {
 		}
 		results := make(chan result)
 		var workers sync.WaitGroup
-		for range min(3, len(pending)) {
+		for range min(maxSummaryWorkers, len(pending)) {
 			workers.Go(func() {
 				for req := range jobs {
 					if batchCtx.Err() != nil {

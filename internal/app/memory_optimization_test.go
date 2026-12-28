@@ -169,7 +169,7 @@ func TestWorktreePollCachesUnchangedContentAndChecksIndex(t *testing.T) {
 	info, _ := os.Stat(path)
 	os.WriteFile(path, []byte("other\n"), 0600)
 	os.Chtimes(path, info.ModTime(), info.ModTime())
-	cache.checked = time.Now().Add(-31 * time.Second)
+	cache.checked = time.Now().Add(-(worktreeFullCheckInterval + time.Second))
 	changed, cache, err := pollWorktreeStatus(ctx, dir, cache)
 	if err != nil || changed[0].worktreeVersion == files[0].worktreeVersion {
 		t.Fatal("periodic check missed preserved timestamps", err)
