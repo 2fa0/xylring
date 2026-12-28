@@ -68,8 +68,7 @@ func TestSearchEntireHistory(t *testing.T) {
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	a.loadMore(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.openCommitDiff(tab, len(tab.commits)-1)
-	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	selectTimelineFileForTest(t, a, tab, len(tab.commits)-1, updates)
 	originalHash, originalDiff := tab.inspecting, tab.diff
 	tab.searchText = "later 0"
 	a.searchHistory(tab)
@@ -136,6 +135,23 @@ func drainUpdates(updates <-chan func()) {
 		default:
 			return
 		}
+	}
+}
+
+// Set up the timeline Inspector with an existing cached diff. Activating a
+// commit instead would navigate away from the timeline into full-width review.
+func selectTimelineFileForTest(t *testing.T, a *app, tab *repoTab, row int, updates <-chan func()) {
+	t.Helper()
+	a.selectCommit(tab, row)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
+	if len(tab.compareFiles) == 0 {
+		t.Fatalf("expected changed files for row %d: %s", row, tab.compareErr)
+	}
+	tab.fileSel = 0
+	a.loadFileDiff(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
+	if tab.nav.mode != workspaceModeTimeline {
+		t.Fatal("unexpected review activation")
 	}
 }
 

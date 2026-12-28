@@ -824,6 +824,7 @@ func (a *app) diffIgnoreWhitespaceToggle(t *repoTab) {
 	btn.OnClick(func() {
 		a.diffIgnoreWhitespace = !a.diffIgnoreWhitespace
 		if a.isReviewMode(t) {
+			a.checkpointReview(t)
 			a.loadReviewTarget(t)
 			return
 		}

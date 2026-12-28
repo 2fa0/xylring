@@ -330,6 +330,8 @@ func (a *app) resetRepoHistory(t *repoTab) {
 	t.stopFSWatcher()
 	t.fsWatchDisabled, t.fsWatchDirty, t.fsWatchGitMeta = false, false, false
 	t.evictHistory()
+	t.history.cancelLoad()
+	t.history = reviewHistoryState{gen: t.history.gen + 1}
 	t.reader.cancelLoad()
 	t.reader.clearContent()
 	t.reader.loading = false

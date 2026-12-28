@@ -76,8 +76,7 @@ func TestHistoryControlsStayVisible(t *testing.T) {
 			if !ok || back.W <= 0 || back.X+back.W > float32(size.w) || search.X+search.W > back.X {
 				t.Fatalf("search controls overlap: search=%+v back=%+v", search, back)
 			}
-			a.openCommitDiff(tab, 0)
-			waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+			selectTimelineFileForTest(t, a, tab, 0, updates)
 			a.openFileHistory(tab)
 			waitUpdates(t, updates, func() bool { return !tab.loading })
 			tt.Frame()

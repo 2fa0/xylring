@@ -139,6 +139,7 @@ func (a *app) captureTimelineReturnPoint(tab *repoTab) timelineReturnPoint {
 		valid:         true,
 		query:         tab.query,
 		selectedHash:  tab.inspecting,
+		inspectParent: tab.inspectParent,
 		worktree:      tab.worktree,
 		inspectorOpen: a.hasInspectBottom(tab),
 		focus:         reviewFocusTimeline,
@@ -185,7 +186,7 @@ func (a *app) buildReviewSource(tab *repoTab) reviewSource {
 		return reviewSource{kind: reviewSourceWorktree}
 	}
 	if tab.inspecting != zeroHash {
-		var parentHash [20]byte
+		parentHash := tab.diffFrom
 		if idx := tab.indexOf(tab.inspecting); idx >= 0 {
 			parents := tab.commits[idx].parents
 			if tab.inspectParent >= 0 && tab.inspectParent < len(parents) {
@@ -265,6 +266,9 @@ func (a *app) buildReviewTargetForChange(tab *repoTab, source reviewSource, fc f
 	if remembered, ok := tab.nav.lastViewFor(source, target.fileIdentityKey()); ok {
 		target.view = remembered
 	}
+	if !target.allowsView(target.view) {
+		target.view = reviewViewSource
+	}
 	return target
 }
 
@@ -286,6 +290,7 @@ func (a *app) openReviewFromInspectFile(tab *repoTab, idx int) {
 		cur.source.key() == source.key() && cur.target.fileIdentityKey() == target.fileIdentityKey() &&
 		!cur.target.compareActive && cur.target.leftPane == reviewLeftFiles {
 		tab.fileSel = idx
+		tab.nav.fileDrawerOpen = false
 		return
 	}
 
@@ -294,18 +299,15 @@ func (a *app) openReviewFromInspectFile(tab *repoTab, idx int) {
 		rp := a.captureTimelineReturnPoint(tab)
 		tab.nav.updateTimeline(rp, false)
 		tab.nav.pushReview(source, target, pos, &rp)
+		tab.focusFileList = true
 		tab.nav.sidebarDrawerOpen = false
 		tab.nav.fileDrawerOpen = false
 	} else if cur, ok := tab.nav.currentEntry(); ok && cur.source.key() == source.key() {
-		curPos := a.captureReviewReadingPos(tab)
-		tab.nav.saveReadingPos(cur.source, cur.target, curPos)
+		a.checkpointReview(tab)
 		target.leftPane = cur.target.leftPane
 		tab.nav.updateReviewInPlace(target, pos, true)
 	} else {
-		curPos := a.captureReviewReadingPos(tab)
-		if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview {
-			tab.nav.saveReadingPos(cur.source, cur.target, curPos)
-		}
+		a.checkpointReview(tab)
 		tab.nav.pushReview(source, target, pos, nil)
 	}
 
@@ -331,10 +333,12 @@ func (a *app) exitReviewMode(tab *repoTab) {
 	if tab == nil {
 		return
 	}
+	a.checkpointReview(tab)
 	rp, ok := tab.nav.exitReviewToTimeline()
 	if !ok {
 		return
 	}
+	tab.reader.cancelLoad()
 	a.restoreTimelineReturnPoint(tab, rp)
 }
 
@@ -344,14 +348,27 @@ func (a *app) restoreTimelineReturnPoint(tab *repoTab, rp timelineReturnPoint) {
 	}
 	tab.nav.restoring = true
 	defer func() { tab.nav.restoring = false }()
+	if tab.list.scroll != nil && rp.query == tab.query {
+		y := rp.scrollY
+		if n := tab.rows(); n > 0 && rp.topHash != zeroHash && tab.list.rows != nil {
+			if i := tab.rowIndex(rp.topHash); i >= 0 {
+				y += float32(i-rp.topIdx) * tab.list.rows.ContentHeight() / float32(n)
+			}
+		}
+		tab.list.scroll.ScrollTo(0, max(float32(0), y))
+	}
 	if rp.worktree {
 		if !tab.worktree && len(tab.worktreeFiles) > 0 {
 			a.showWorktree(tab)
 		}
 	} else if rp.selectedHash != zeroHash {
-		if tab.inspecting != rp.selectedHash {
+		if tab.inspecting != rp.selectedHash || tab.inspectParent != rp.inspectParent {
 			if idx := tab.indexOf(rp.selectedHash); idx >= 0 {
-				a.startCommitDiff(tab, &tab.commits[idx], tab.inspectParent)
+				tab.worktree, tab.comparison, tab.inspecting = false, nil, rp.selectedHash
+				a.clearDetails(tab)
+				tab.restoreFile = rp.inspectorFileKey
+				a.startCommitDiff(tab, &tab.commits[idx], rp.inspectParent)
+				a.ensureDetails(tab)
 			}
 		}
 	}
@@ -367,6 +384,23 @@ func (a *app) restoreTimelineReturnPoint(tab *repoTab, rp timelineReturnPoint) {
 	tab.diffMaximized = false
 }
 
+// Keep the file list on the same revision as the reader, including commits outside the loaded page.
+func (a *app) syncReviewCommit(tab *repoTab, src reviewSource) {
+	if tab.inspecting == src.to && tab.inspectParent == src.parentIdx && !tab.worktree && tab.comparison == nil {
+		return
+	}
+	tab.worktree, tab.comparison, tab.inspecting = false, nil, src.to
+	tab.inspectParent = src.parentIdx
+	a.clearDetails(tab)
+	item := commit{hash: src.to}
+	if i := tab.indexOf(src.to); i >= 0 {
+		item = tab.commits[i]
+	} else if src.from != zeroHash {
+		item.parents = [][20]byte{src.from}
+	}
+	a.startCommitDiff(tab, &item, src.parentIdx)
+}
+
 func (a *app) applyReviewNavEntry(tab *repoTab, entry reviewNavEntry) {
 	if tab == nil {
 		return
@@ -374,10 +408,20 @@ func (a *app) applyReviewNavEntry(tab *repoTab, entry reviewNavEntry) {
 	tab.nav.restoring = true
 	defer func() { tab.nav.restoring = false }()
 	if entry.mode == workspaceModeTimeline {
+		tab.reader.cancelLoad()
 		tab.nav.fileDrawerOpen = false
 		tab.nav.sidebarDrawerOpen = false
 		a.restoreTimelineReturnPoint(tab, entry.returnPoint)
 		return
+	}
+	// Restore the file behind a historical preview, even after visiting another history.
+	tab.history.compareOrder = nil
+	if entry.target.leftPane == reviewLeftHistory {
+		a.loadReviewFileHistory(tab, false)
+		tab.history.selectedKey = reviewHistoryVersionKey(entry.target.targetRev)
+		if entry.target.compareActive {
+			tab.history.compareOrder = []string{reviewHistoryVersionKey(entry.target.compareBase), reviewHistoryVersionKey(entry.target.compareTarget)}
+		}
 	}
 	// Restore review source & target.
 	switch entry.source.kind {
@@ -386,11 +430,7 @@ func (a *app) applyReviewNavEntry(tab *repoTab, entry reviewNavEntry) {
 			a.showWorktree(tab)
 		}
 	case reviewSourceCommit:
-		if tab.inspecting != entry.source.to || tab.inspectParent != entry.source.parentIdx {
-			if idx := tab.indexOf(entry.source.to); idx >= 0 {
-				a.startCommitDiff(tab, &tab.commits[idx], entry.source.parentIdx)
-			}
-		}
+		a.syncReviewCommit(tab, entry.source)
 	case reviewSourceCompare:
 		if tab.comparison == nil || tab.comparison.from != entry.source.from || tab.comparison.to != entry.source.to {
 			a.showComparison(tab, entry.source.from, entry.source.to, entry.source.fromLabel, entry.source.toLabel, entry.source.threeDot)
@@ -409,6 +449,7 @@ func (a *app) reviewGoBack(tab *repoTab) bool {
 	if tab == nil {
 		return false
 	}
+	a.checkpointReview(tab)
 	entry, ok := tab.nav.goBack(nil)
 	if !ok {
 		return false
@@ -422,6 +463,7 @@ func (a *app) reviewGoForward(tab *repoTab) bool {
 	if tab == nil {
 		return false
 	}
+	a.checkpointReview(tab)
 	entry, ok := tab.nav.goForward(nil)
 	if !ok {
 		return false
@@ -473,13 +515,14 @@ func (a *app) reviewSetView(tab *repoTab, view reviewViewKind) {
 	if !ok || cur.mode != workspaceModeReview {
 		return
 	}
-	if cur.target.compareActive && view != reviewViewDiff {
+	if !cur.target.allowsView(view) {
 		return
 	}
 	if cur.target.view == view {
 		return
 	}
-	pos := a.captureReviewReadingPos(tab)
+	a.checkpointReview(tab)
+	pos := cur.pos.clone()
 	next := cur.target
 	next.view = view
 	tab.nav.updateReviewInPlace(next, pos, true)
@@ -497,21 +540,18 @@ func (a *app) reviewSetLeftPane(tab *repoTab, mode reviewLeftPaneMode) {
 	}
 	if cur.target.leftPane != mode {
 		if mode == reviewLeftHistory {
-			tab.nav.preHistoryValid = true
-			tab.nav.preHistoryTarget = cur.target
-			tab.nav.preHistoryPos = a.captureReviewReadingPos(tab)
-			tab.nav.preHistoryFileSel = tab.fileSel
+			a.checkpointReview(tab)
+			cur.historyOrigin, cur.historyPos = cur.target, cur.pos.clone()
 			next := cur.target
 			next.leftPane = reviewLeftHistory
 			tab.nav.updateReviewInPlace(next, cur.pos, false)
 			a.loadReviewFileHistory(tab, false)
 		} else {
 			tab.history.compareOrder = nil
-			if tab.nav.preHistoryValid {
-				restored := tab.nav.preHistoryTarget
+			if cur.historyOrigin.path != "" {
+				restored := cur.historyOrigin
 				restored.leftPane = reviewLeftFiles
-				pos := tab.nav.preHistoryPos
-				tab.nav.preHistoryValid = false
+				pos := cur.historyPos
 				tab.nav.updateReviewInPlace(restored, pos, false)
 				a.loadReviewTarget(tab)
 			} else {
@@ -659,6 +699,9 @@ func (a *app) reviewTopBar(tab *repoTab, layout reviewLayoutPlan) {
 		pathLabel = middleTruncatePath(target.path, 26)
 	}
 	snapBadge := reviewSnapshotBadge(target)
+	if snapBadge == versionLabel {
+		snapBadge = ""
+	}
 
 	ui.Row().Key("review-top-bar").Style(
 		style.Width(style.Fill), style.Height(38), style.Padding(0, 10), style.Gap(6),
@@ -763,7 +806,7 @@ func (a *app) reviewViewSwitch(tab *repoTab, target reviewFileTarget) {
 		for _, it := range items {
 			v := it.view
 			active := target.view == v
-			disabled := target.compareActive && v != reviewViewDiff
+			disabled := !target.allowsView(v)
 			btn := ui.ButtonBase().Key(it.key).
 				Role(ui.RoleRadio).Checked(active).Disabled(disabled).
 				Label(it.label).
@@ -813,12 +856,16 @@ func (a *app) reviewLeftPane(tab *repoTab, layout reviewLayoutPlan) {
 			style.Align(style.Center), style.NoShrink(true),
 			style.BorderWidth(0, 0, 1, 0), style.BorderColor(style.Palette.Border),
 		).Children(func() {
+			filesLabel := tr("改动文件")
+			if hasCur && cur.source.kind == reviewSourceRepoTree {
+				filesLabel = tr("源码")
+			}
 			modes := []struct {
 				m     reviewLeftPaneMode
 				key   string
 				label string
 			}{
-				{reviewLeftFiles, "review-left-files-tab", tr("改动文件")},
+				{reviewLeftFiles, "review-left-files-tab", filesLabel},
 				{reviewLeftHistory, "review-left-history-tab", tr("历史")},
 			}
 			for _, it := range modes {
@@ -854,6 +901,10 @@ func (a *app) reviewLeftPane(tab *repoTab, layout reviewLayoutPlan) {
 
 		if mode == reviewLeftHistory {
 			a.reviewHistoryPane(tab)
+			return
+		}
+		if hasCur && cur.source.kind == reviewSourceRepoTree {
+			a.sourceTreePane(tab, a.ensureReviewTree(tab, *cur))
 			return
 		}
 		a.inspectFilesPane(tab)

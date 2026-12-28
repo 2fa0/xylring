@@ -28,8 +28,7 @@ func TestCommitDetailsAndClipboard(t *testing.T) {
 	defer tab.cancel()
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.openCommitDiff(tab, 0)
-	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	selectTimelineFileForTest(t, a, tab, 0, updates)
 	tt := ui.NewTester(a.view, 1100, 900)
 	tt.Frame()
 	if err := tt.Click("复制哈希"); err != nil {

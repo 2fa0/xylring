@@ -163,6 +163,7 @@ type repoTab struct {
 	diffTo            [20]byte
 
 	focusFileList           bool
+	pendingReviewGen        int
 	rightInspectorClickFile string
 	rightInspectorClickRect ui.Rect
 	suppressFileRowOpen     bool

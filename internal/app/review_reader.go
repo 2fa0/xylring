@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -154,6 +155,7 @@ func (r *reviewReaderState) cancelLoad() {
 }
 
 func (r *reviewReaderState) clearContent() {
+	r.lastLine = 0
 	r.diff = nil
 	r.simpleDiff = nil
 	r.imageDiff = nil
@@ -211,15 +213,42 @@ func (a *app) captureReviewReadingPos(tab *repoTab) reviewReadingPos {
 	if tab == nil {
 		return reviewReadingPos{}
 	}
-	pos := reviewReadingPos{line: tab.reader.lastLine}
+	pos := reviewReadingPos{}
 	cur, ok := tab.nav.currentEntry()
 	if !ok || cur.mode != workspaceModeReview {
 		return pos
 	}
+	if tab.reader.loading || tab.reader.errText != "" {
+		return cur.pos.clone()
+	}
+	pos = cur.pos.clone()
+	if tab.reader.lastLine > 0 {
+		pos.line = tab.reader.lastLine
+	}
 	switch cur.target.view {
+	case reviewViewDiff:
+		if d := tab.reader.diff; d != nil && d.ViewportHeight() > 0 {
+			side, buf := editor.DiffNew, d.New
+			if cur.target.currentSide == reviewSideOld {
+				side, buf = editor.DiffOld, d.Old
+			}
+			y := d.ScrollY()
+			line := sort.Search(buf.LineCount(), func(i int) bool { return d.LineTop(side, i+1) > y })
+			if line < buf.LineCount() {
+				pos.line = line + 1
+				pos.pixelOffset = float32(y)
+			}
+		}
 	case reviewViewSource:
 		if tab.reader.sourceState.Buffer != nil {
-			pos.line = tab.reader.sourceState.Buffer.Pos(tab.reader.sourceState.Cursor()).Line + 1
+			st := &tab.reader.sourceState
+			pos.line = st.Buffer.Pos(st.Cursor()).Line + 1
+			if y, h := st.ScrollY(), st.ViewportHeight(); h > 0 {
+				top := st.LineTop(pos.line - 1)
+				if top < y || top >= y+h {
+					pos.line = min(st.Buffer.LineCount(), 1+sort.Search(st.Buffer.LineCount(), func(i int) bool { return st.LineTop(i) >= y }))
+				}
+			}
 		}
 	case reviewViewBlame:
 		if tab.reader.blame != nil && tab.reader.blame.focusLine != nil {
@@ -234,11 +263,22 @@ func (a *app) captureReviewReadingPos(tab *repoTab) reviewReadingPos {
 	return pos
 }
 
+// Persist the live cursor in the entry before navigation saves or replaces it.
+func (a *app) checkpointReview(tab *repoTab) {
+	if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview {
+		cur.pos = a.captureReviewReadingPos(tab)
+		tab.nav.saveReadingPos(cur.source, cur.target, cur.pos)
+	}
+}
+
 func (a *app) applyReviewReadingPos(tab *repoTab, pos reviewReadingPos) {
 	if tab == nil || pos.line <= 0 {
 		return
 	}
 	tab.reader.lastLine = pos.line
+	if d := tab.reader.diff; d != nil && pos.pixelOffset > 0 {
+		d.SetScrollY(float64(pos.pixelOffset))
+	}
 	targetLine := pos.line - 1
 	if tab.reader.sourceState.Buffer != nil {
 		tab.reader.sourceState.GoTo(editor.Pos{Line: targetLine})
@@ -294,7 +334,7 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 		defer cancel()
 		entry := a.fetchReviewCacheEntry(ctx, repoPath, target, cacheKey, ignoreWS, diffLayout)
 		a.post(func() {
-			if tab.closed || !tab.nav.matchesLoad(req) {
+			if tab.closed || !tab.nav.matchesLoad(req) || tab.nav.mode != workspaceModeReview {
 				return
 			}
 			tab.reader.loading = false
@@ -437,6 +477,10 @@ func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry
 		}
 		if d != nil {
 			a.prepareDiffState(d)
+			// Plain j/k belong to the review file list. Keep platform hunk shortcuts.
+			d.Bindings = slices.DeleteFunc(d.Bindings, func(b editor.Binding) bool {
+				return b.Mods == 0 && (b.Key == ui.KeyJ || b.Key == ui.KeyK)
+			})
 			if layout.effectiveDiffLayout == 1 {
 				d.Layout = editor.DiffUnified
 			} else {
@@ -456,6 +500,7 @@ func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry
 		buf.SetLanguage(editor.LanguageFor(ver.path))
 		tab.reader.sourceState = editor.State{
 			Buffer:        buf,
+			Bindings:      []editor.Binding{{Key: ui.KeyEscape, Command: editor.NoCommand}},
 			ReadOnly:      true,
 			Label:         ver.path,
 			RenderFindBar: renderFindBar,
@@ -479,7 +524,7 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 	c := ui.Current()
 	th := c.Theme()
 	cur, hasCur := tab.nav.currentEntry()
-	if !hasCur || cur.mode != workspaceModeReview {
+	if !hasCur || cur.mode != workspaceModeReview || cur.target.path == "" {
 		emptyHint("review-reader-empty", emptyHintProps{
 			Icon:  iconFileText,
 			Title: tr("选择一个文件开始审查"),
@@ -658,10 +703,7 @@ func (a *app) openQuickOpenFileInReview(tab *repoTab, filePath string, line int)
 		tab.nav.sidebarDrawerOpen = false
 		tab.nav.fileDrawerOpen = false
 	} else {
-		curPos := a.captureReviewReadingPos(tab)
-		if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview {
-			tab.nav.saveReadingPos(cur.source, cur.target, curPos)
-		}
+		a.checkpointReview(tab)
 		tab.nav.pushReview(src, target, pos, nil)
 	}
 	a.loadReviewTarget(tab)
@@ -697,10 +739,7 @@ func (a *app) openReviewFileAtLine(tab *repoTab, filePath, rev, revLabel string,
 		tab.nav.sidebarDrawerOpen = false
 		tab.nav.fileDrawerOpen = false
 	} else {
-		curPos := a.captureReviewReadingPos(tab)
-		if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview {
-			tab.nav.saveReadingPos(cur.source, cur.target, curPos)
-		}
+		a.checkpointReview(tab)
 		tab.nav.pushReview(src, target, pos, nil)
 	}
 	a.loadReviewTarget(tab)
@@ -750,10 +789,7 @@ func (a *app) openReviewBlame(tab *repoTab, targetRev, filePath string, line int
 		tab.nav.sidebarDrawerOpen = false
 		tab.nav.fileDrawerOpen = false
 	} else {
-		curPos := a.captureReviewReadingPos(tab)
-		if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview {
-			tab.nav.saveReadingPos(cur.source, cur.target, curPos)
-		}
+		a.checkpointReview(tab)
 		tab.nav.pushReview(src, target, pos, nil)
 	}
 	a.loadReviewTarget(tab)
@@ -773,6 +809,66 @@ func (a *app) reviewSwapRecentFile(tab *repoTab) bool {
 		a.applyReviewNavEntry(tab, *entry)
 	}
 	_ = chosen
+	a.updateWindowPage()
+	return true
+}
+
+func (t reviewFileTarget) allowsView(view reviewViewKind) bool {
+	if t.compareActive {
+		return view == reviewViewDiff
+	}
+	if view == reviewViewDiff {
+		return t.baseRev.kind != ""
+	}
+	// Git blame without a revision reads the working copy, not the index.
+	return view != reviewViewBlame || resolveReviewSourceVersion(t).kind != "index"
+}
+
+func (a *app) ensureReviewTree(tab *repoTab, entry reviewNavEntry) *sourceViewState {
+	sv := tab.ensureSourceView()
+	rev := entry.target.targetRev.rev
+	if entry.source.to != zeroHash {
+		rev = hashHex(entry.source.to)
+	}
+	if sv.rev != rev {
+		sv.rev, sv.revLabel = rev, entry.source.toLabel
+		sv.files, sv.filesLoaded, sv.filesLoading, sv.filesErr = nil, false, false, ""
+		sv.treeKey = ""
+	}
+	if sv.selectedPath != entry.target.path {
+		sv.selectedPath = entry.target.path
+		sv.revealPathInTree(sv.selectedPath)
+	}
+	if !sv.filesLoaded && !sv.filesLoading && sv.filesErr == "" {
+		a.loadSourceFiles(tab)
+	}
+	return sv
+}
+
+func (a *app) selectReviewTreeFile(tab *repoTab, path string, mode sourceSubMode) bool {
+	cur, ok := tab.nav.currentEntry()
+	if !ok || cur.mode != workspaceModeReview || cur.source.kind != reviewSourceRepoTree {
+		return false
+	}
+	a.checkpointReview(tab)
+	target := a.buildReviewTargetForChange(tab, cur.source, fileChange{path: path})
+	if cur.target.targetRev.rev != "" && cur.source.to == zeroHash {
+		target.targetRev = cur.target.targetRev
+		target.targetRev.path = path
+	}
+	if mode == sourceSubBlame {
+		target.view = reviewViewBlame
+	}
+	if !target.allowsView(target.view) {
+		target.view = reviewViewSource
+	}
+	pos, _ := tab.nav.readingPosFor(cur.source, target)
+	tab.nav.updateReviewInPlace(target, pos, true)
+	tab.nav.fileDrawerOpen = false
+	a.loadReviewTarget(tab)
+	if mode == sourceSubHistory {
+		a.reviewSetLeftPane(tab, reviewLeftHistory)
+	}
 	a.updateWindowPage()
 	return true
 }
@@ -803,6 +899,7 @@ func (a *app) toggleReviewSourceTree(tab *repoTab) {
 		tab.nav.sidebarDrawerOpen = false
 		tab.nav.fileDrawerOpen = false
 	} else {
+		a.checkpointReview(tab)
 		tab.nav.pushReview(src, target, reviewReadingPos{}, nil)
 	}
 	if target.path != "" {

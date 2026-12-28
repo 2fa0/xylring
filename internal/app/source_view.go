@@ -523,6 +523,9 @@ func (a *app) selectSourceFile(t *repoTab, filePath string, line int) {
 	if t == nil || filePath == "" {
 		return
 	}
+	if a.selectReviewTreeFile(t, filePath, sourceSubCode) {
+		return
+	}
 	sv := t.ensureSourceView()
 	sv.selectedPath = filePath
 	sv.revealPathInTree(filePath)
@@ -532,6 +535,9 @@ func (a *app) selectSourceFile(t *repoTab, filePath string, line int) {
 
 func (a *app) selectSourceFileWithMode(t *repoTab, filePath string, mode sourceSubMode) {
 	if t == nil || filePath == "" {
+		return
+	}
+	if a.selectReviewTreeFile(t, filePath, mode) {
 		return
 	}
 	sv := t.ensureSourceView()

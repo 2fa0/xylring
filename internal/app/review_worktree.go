@@ -43,7 +43,7 @@ func (a *app) canWriteInReview(tab *repoTab) bool {
 	if cur.target.compareActive {
 		return false
 	}
-	if cur.target.historySnapshotKind == "commit" {
+	if cur.target.leftPane == reviewLeftHistory || cur.target.historySnapshotKind != "" {
 		return false
 	}
 	return true
@@ -165,13 +165,12 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 	tab.reader.ensureCache().invalidateRepo(tab.nav.repoKey)
 	tab.nav.bumpContentRev()
 
-	if len(nextFiles) == 0 {
-		a.exitReviewMode(tab)
+	// A background refresh must not dismiss a snapshot when the worktree becomes clean.
+	if cur.target.compareActive || cur.target.historySnapshotKind != "" {
 		return
 	}
-
-	// If user is inspecting a historical snapshot or dual compare, do not hijack their view.
-	if cur.target.compareActive || cur.target.historySnapshotKind == "commit" {
+	if len(nextFiles) == 0 {
+		a.exitReviewMode(tab)
 		return
 	}
 

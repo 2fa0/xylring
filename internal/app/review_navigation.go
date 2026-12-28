@@ -74,6 +74,7 @@ type timelineReturnPoint struct {
 	topHash          [20]byte
 	topIdx           int
 	scrollY          float32
+	inspectParent    int
 	inspectorOpen    bool
 	inspectorFileKey string
 	focus            reviewFocusArea
@@ -208,6 +209,9 @@ func (p reviewReadingPos) clone() reviewReadingPos {
 }
 
 type reviewNavEntry struct {
+	historyOrigin reviewFileTarget
+	historyPos    reviewReadingPos
+
 	mode        workspaceMode
 	returnPoint timelineReturnPoint
 	source      reviewSource
@@ -272,12 +276,6 @@ type reviewNavState struct {
 	leftPaneCollapsed bool
 	fileDrawerOpen    bool
 	sidebarDrawerOpen bool
-
-	preHistoryValid   bool
-	preHistoryTarget  reviewFileTarget
-	preHistoryPos     reviewReadingPos
-	preHistoryFileSel int
-	preHistoryScrollY float32
 }
 
 func canonicalWorktreeKey(path string) string {
@@ -541,7 +539,9 @@ func (s *reviewNavState) enterDualCompare(base, target reviewVersionRef, pos rev
 		s.updateReviewInPlace(nextTarget, pos, true)
 		return
 	}
+	origin, originPos := cur.historyOrigin, cur.historyPos.clone()
 	s.pushReview(cur.source, nextTarget, pos, nil)
+	s.entries[s.cursor].historyOrigin, s.entries[s.cursor].historyPos = origin, originPos
 }
 
 func (s *reviewNavState) swapDualCompare() bool {

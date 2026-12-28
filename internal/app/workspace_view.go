@@ -61,6 +61,7 @@ type workspaceView struct {
 	reviewReaderVer     uint64
 	reviewImageMode     int
 	reviewImageActual   bool
+	reviewHistStats     uint64
 	reviewHistLoading   bool
 	reviewHistCount     int
 	reviewHistSel       string
@@ -121,6 +122,7 @@ func (a *app) workspaceSnapshot() workspaceView {
 	state.reviewReaderVer = tab.reader.contentVer
 	state.reviewImageMode = tab.reader.imageMode
 	state.reviewImageActual = tab.reader.imageActual
+	state.reviewHistStats = tab.history.statsRevision
 	state.reviewHistLoading = tab.history.loading
 	state.reviewHistCount = len(tab.history.items)
 	state.reviewHistSel = tab.history.selectedKey

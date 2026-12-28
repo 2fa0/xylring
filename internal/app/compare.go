@@ -431,15 +431,23 @@ func (a *app) openCommitDiff(t *repoTab, i int) {
 	if !a.hasInspectBottom(t) {
 		return
 	}
-	wasDiffOpen := a.hasInspectDiff(t)
-	t.diffOpen = true
-	if !wasDiffOpen {
-		t.focusFileList = true
+	if t.compareLoading {
+		t.pendingReviewGen = t.compareGen
+		return
 	}
-	if t.compareLoading || len(t.compareFiles) == 0 {
+	a.openSelectedReviewFile(t)
+}
+
+func (a *app) openSelectedReviewFile(t *repoTab) {
+	if len(t.compareFiles) == 0 {
 		return
 	}
 	idx := t.fileSel
+	if key := t.nav.lastFileForSource(a.buildReviewSource(t)); key != "" {
+		if i, _, ok := t.findCompareFileByKey(key); ok {
+			idx = i
+		}
+	}
 	if idx < 0 || idx >= len(t.compareFiles) {
 		idx = 0
 	}
@@ -643,9 +651,24 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 				return
 			}
 			t.setCompareFiles(files)
+			if t.pendingReviewGen == gen && gen != 0 && t.inspecting == to && t.nav.mode == workspaceModeTimeline {
+				t.pendingReviewGen = 0
+				if len(files) > 0 {
+					a.openSelectedReviewFile(t)
+					return
+				}
+			}
 			if len(files) == 0 {
 				t.restoreDiff, t.restoreFile = nil, ""
 				t.diffNote = "没有文件变化"
+				return
+			}
+			if cur, ok := t.nav.currentEntry(); ok && cur.mode == workspaceModeReview && cur.source.kind == reviewSourceCommit && cur.source.to == to {
+				t.fileSel = restoreFileIndex(files, cur.target.fileIdentityKey())
+				if t.fileSel >= 0 && t.fileList.selected != nil {
+					t.fileList.selected.Set(files[t.fileSel].rowKey())
+				}
+				t.resetFileTree()
 				return
 			}
 			autoLoad := t.diffOpen || t.comparison != nil || t.restoreDiff != nil || t.restoreFile != ""
@@ -1442,7 +1465,7 @@ func (a *app) mountFileFlatList(t *repoTab) {
 				a.openInspectFile(t, idx)
 			}
 		})
-	if t.focusFileList && a.hasInspectDiff(t) {
+	if t.focusFileList && a.isReviewMode(t) {
 		t.focusFileList = false
 		list.Focus()
 	}
@@ -1567,7 +1590,7 @@ func (a *app) mountFileTreeList(t *repoTab) {
 				a.openInspectFile(t, n.file)
 			}
 		})
-	if t.focusFileList && a.hasInspectDiff(t) {
+	if t.focusFileList && a.isReviewMode(t) {
 		t.focusFileList = false
 		outline.Focus()
 	}

@@ -38,8 +38,13 @@ func (a *app) handleReviewEscape(tab *repoTab) bool {
 			return true
 		}
 	case reviewViewSource:
-		if tab.reader.sourceState.Buffer != nil && tab.reader.sourceState.Run(editor.Cancel) {
-			return true
+		if st := &tab.reader.sourceState; st.Buffer != nil {
+			if sel := st.Selection(); sel.Head != sel.Anchor {
+				st.Select(sel.Head, sel.Head)
+			}
+			if st.Run(editor.Cancel) {
+				return true
+			}
 		}
 	case reviewViewBlame:
 		if tab.reader.blame != nil && tab.reader.blame.findOpen != nil && tab.reader.blame.findOpen.Peek() {
@@ -146,6 +151,33 @@ func (a *app) stepReviewList(tab *repoTab, delta int) bool {
 		return true
 	}
 
+	if cur.source.kind == reviewSourceRepoTree {
+		sv := a.ensureReviewTree(tab, *cur)
+		tree := sv.prepareTree()
+		var paths []string
+		var walk func([]string)
+		walk = func(keys []string) {
+			for _, key := range keys {
+				n := tree.nodes[key]
+				if n.dir {
+					if sv.outline.Open.Has(key) {
+						walk(tree.children(key))
+					}
+					continue
+				}
+				if n.file >= 0 && n.file < len(sv.treeFiles) {
+					paths = append(paths, sv.treeFiles[n.file].path)
+				}
+			}
+		}
+		walk(tree.roots)
+		i := slices.Index(paths, cur.target.path)
+		if i < 0 && delta < 0 {
+			i = len(paths)
+		}
+		next := i + delta
+		return next >= 0 && next < len(paths) && a.selectReviewTreeFile(tab, paths[next], sourceSubCode)
+	}
 	order := a.visibleFileOrder(tab)
 	if len(order) == 0 {
 		return false

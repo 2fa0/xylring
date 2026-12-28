@@ -15,19 +15,20 @@ import (
 const reviewHistoryPageSize = 50
 
 type reviewHistoryItem struct {
-	key         string
-	kind        string // "worktree", "index", "commit"
-	hash        [20]byte
-	parents     [][20]byte
-	path        string
-	oldPath     string
-	status      string
-	subject     string
-	author      string
-	when        string
-	statsLoaded bool
-	additions   int
-	deletions   int
+	key              string
+	kind             string // "worktree", "index", "commit"
+	hash             [20]byte
+	parents          [][20]byte
+	path             string
+	oldPath          string
+	status           string
+	subject          string
+	author           string
+	when             string
+	statsLoaded      bool
+	statsUnavailable bool
+	additions        int
+	deletions        int
 }
 
 func (it reviewHistoryItem) versionRef() reviewVersionRef {
@@ -56,6 +57,7 @@ type reviewHistoryState struct {
 	cancel        context.CancelFunc
 	selectedKey   string
 	compareOrder  []string
+	statsRevision uint64
 	statsInFlight map[string]bool
 	scroll        *ui.ScrollState
 }
@@ -110,7 +112,18 @@ func (a *app) reviewHistoryKeyFor(tab *repoTab, src reviewSource, target reviewF
 	return fmt.Sprintf("%d|%s|%s", src.kind, hashHex(startHash), startPath), startHash, startPath
 }
 
+func reviewHistoryVersionKey(ref reviewVersionRef) string {
+	if ref.kind == "commit" {
+		return "commit:" + hashHex(ref.hash)
+	}
+	return ref.kind
+}
+
 func (a *app) loadReviewFileHistory(tab *repoTab, reset bool) {
+	a.requestReviewHistory(tab, reset, false)
+}
+
+func (a *app) requestReviewHistory(tab *repoTab, reset, more bool) {
 	if tab == nil {
 		return
 	}
@@ -118,16 +131,24 @@ func (a *app) loadReviewFileHistory(tab *repoTab, reset bool) {
 	if !ok || cur.mode != workspaceModeReview {
 		return
 	}
-	key, startHash, startPath := a.reviewHistoryKeyFor(tab, cur.source, cur.target)
+	target := cur.target
+	if target.leftPane == reviewLeftHistory && cur.historyOrigin.path != "" {
+		target = cur.historyOrigin
+	}
+	key, startHash, startPath := a.reviewHistoryKeyFor(tab, cur.source, target)
+	if more && (tab.history.fileKey != key || !tab.history.hasMore) {
+		return
+	}
 	if startPath == "" {
 		return
 	}
-	if !reset && tab.history.fileKey == key && (tab.history.loading || len(tab.history.items) > 0) {
+	if !reset && tab.history.fileKey == key && (tab.history.loading || (!more && len(tab.history.items) > 0)) {
 		return
 	}
 
 	tab.history.cancelLoad()
 	tab.history.gen++
+	tab.history.statsInFlight = map[string]bool{}
 	gen := tab.history.gen
 
 	if reset || tab.history.fileKey != key {
@@ -142,7 +163,6 @@ func (a *app) loadReviewFileHistory(tab *repoTab, reset bool) {
 		tab.history.errText = ""
 		tab.history.selectedKey = ""
 		tab.history.compareOrder = nil
-		tab.history.statsInFlight = map[string]bool{}
 
 		// Worktree source prepends distinct uncommitted versions (Worktree / Index).
 		if cur.source.kind == reviewSourceWorktree {
@@ -190,6 +210,7 @@ func (a *app) loadReviewFileHistory(tab *repoTab, reset bool) {
 		return
 	}
 
+	tab.history.errText = ""
 	tab.history.loading = true
 	skip := tab.history.commitCount
 	repoPath := tab.path
@@ -260,7 +281,7 @@ func (a *app) loadReviewFileHistory(tab *repoTab, reset bool) {
 }
 
 func (a *app) loadReviewHistoryRowStat(tab *repoTab, item reviewHistoryItem) {
-	if tab == nil || item.statsLoaded || item.kind != "commit" {
+	if tab == nil || item.statsLoaded || item.statsUnavailable || item.kind != "commit" {
 		return
 	}
 	if tab.history.statsInFlight == nil {
@@ -286,11 +307,13 @@ func (a *app) loadReviewHistoryRowStat(tab *repoTab, item reviewHistoryItem) {
 				return
 			}
 			delete(tab.history.statsInFlight, itemKey)
-			if err != nil || !ok {
-				return
-			}
 			for i := range tab.history.items {
 				if tab.history.items[i].key == itemKey {
+					if err != nil || !ok {
+						tab.history.items[i].statsUnavailable = true
+						return
+					}
+					tab.history.statsRevision++
 					tab.history.items[i].statsLoaded = true
 					tab.history.items[i].additions = add
 					tab.history.items[i].deletions = del
@@ -322,7 +345,7 @@ func parseNumstatSingle(raw string) (add, del int, ok bool) {
 }
 
 // previewReviewHistoryItem updates only the right reader for the clicked history snapshot
-// without pushing a new source. Switching back to 改动文件 restores preHistoryTarget.
+// without pushing a new source. Switching back to 改动文件 restores the original file.
 func (a *app) previewReviewHistoryItem(tab *repoTab, item reviewHistoryItem) {
 	defer a.updateWindowPage()
 	if tab == nil {
@@ -332,6 +355,10 @@ func (a *app) previewReviewHistoryItem(tab *repoTab, item reviewHistoryItem) {
 	if !ok || cur.mode != workspaceModeReview {
 		return
 	}
+	if cur.target.compareActive {
+		tab.history.compareOrder = nil
+	}
+	a.checkpointReview(tab)
 	tab.history.selectedKey = item.key
 	next := cur.target
 	next.compareActive = false
@@ -345,6 +372,10 @@ func (a *app) previewReviewHistoryItem(tab *repoTab, item reviewHistoryItem) {
 		next.oldPath = item.path
 	}
 	next.status = item.status
+	next.currentSide = reviewSideAuto
+	if item.status == "D" {
+		next.currentSide = reviewSideOld
+	}
 	next.historySnapshotKind = item.kind
 	next.historySnapshot = item.hash
 
@@ -367,6 +398,9 @@ func (a *app) previewReviewHistoryItem(tab *repoTab, item reviewHistoryItem) {
 		}
 		next.targetRev = reviewVersionRef{kind: "commit", hash: item.hash, path: item.path, label: shortHash(item.hash)}
 	}
+	if !next.allowsView(next.view) {
+		next.view = reviewViewSource
+	}
 	tab.nav.updateReviewInPlace(next, cur.pos, true)
 	a.loadReviewTarget(tab)
 }
@@ -382,7 +416,6 @@ func (a *app) reviewOpenHistoryCommit(tab *repoTab, hash [20]byte, filePath stri
 		if len(tab.commits[idx].parents) > 0 {
 			parentHash = tab.commits[idx].parents[0]
 		}
-		a.startCommitDiff(tab, &tab.commits[idx], 0)
 	} else {
 		// Commit not yet loaded in timeline commits: resolve parent synchronously via git if local.
 		if parents := a.lookupCommitParents(tab.path, hash); len(parents) > 0 {
@@ -407,9 +440,10 @@ func (a *app) reviewOpenHistoryCommit(tab *repoTab, hash [20]byte, filePath stri
 	} else {
 		target.baseRev = reviewVersionRef{kind: "empty", path: filePath}
 	}
-	tab.nav.preHistoryValid = false
 	tab.history.compareOrder = nil
+	a.checkpointReview(tab)
 	tab.nav.pushReview(src, target, reviewReadingPos{line: line}, nil)
+	a.syncReviewCommit(tab, src)
 	a.loadReviewTarget(tab)
 }
 
@@ -559,7 +593,7 @@ func (a *app) reviewBlameTraceParent(tab *repoTab, commitHex, filePath string, l
 	// Verify file exists in the parent commit (check oldPath or filePath).
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, _, err := readBlob(ctx, tab.path, hashHex(parentHash), filePath); err != nil {
+	if _, err := runGit(ctx, tab.path, "cat-file", "-e", hashHex(parentHash)+":"+filePath); err != nil {
 		tab.notice = tr("该文件在上一版中尚不存在")
 		a.pendingToast = tab.notice
 		return false
@@ -582,7 +616,9 @@ func (a *app) reviewBlameTraceParent(tab *repoTab, commitHex, filePath string, l
 	if src.from != zeroHash {
 		target.baseRev = reviewVersionRef{kind: "commit", hash: src.from, path: filePath, label: shortHash(src.from)}
 	}
+	a.checkpointReview(tab)
 	tab.nav.pushReview(src, target, reviewReadingPos{line: line}, nil)
+	a.syncReviewCommit(tab, src)
 	a.loadReviewTarget(tab)
 	return true
 }
@@ -630,7 +666,7 @@ func (a *app) renderReviewHistoryPane(tab *repoTab) {
 		if tab.history.hasMore {
 			ui.Row().Style(style.Width(style.Fill), style.Padding(8, 0), style.Justify(style.Center)).Children(func() {
 				ui.Button(tr("加载更多")).Key("review-history-load-more").Disabled(tab.history.loading).OnClick(func() {
-					a.loadReviewFileHistory(tab, false)
+					a.requestReviewHistory(tab, false, true)
 				})
 			})
 		}
@@ -646,7 +682,7 @@ func (a *app) renderReviewHistoryCompareBar(tab *repoTab) {
 		if len(tab.history.compareOrder) == 1 {
 			baseItem, _ := tab.history.findItem(tab.history.compareOrder[0])
 			label := baseItem.versionRef().label
-			ui.Text(label + " → ?").Style(style.FontSize(11.5), style.Font(currentMonoFont()), style.TextColor(style.Palette.Accent), style.Grow(1), style.SingleLine(true))
+			ui.Text(label+" → ?").Style(style.FontSize(11.5), style.Font(currentMonoFont()), style.TextColor(style.Palette.Accent), style.Grow(1), style.SingleLine(true))
 		} else {
 			baseItem, _ := tab.history.findItem(tab.history.compareOrder[0])
 			targetItem, _ := tab.history.findItem(tab.history.compareOrder[1])

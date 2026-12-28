@@ -190,3 +190,119 @@ func gitCommitAll(t *testing.T, dir, msg string) string {
 	}
 	return string(out[:40])
 }
+
+func TestReviewHistoryNextPageKeepsOriginalPath(t *testing.T) {
+	dir := initTempGitRepo(t)
+	writeRepoFile(t, dir, "main.go", "package main\n")
+	hash, _ := parseHashHex(gitCommitAll(t, dir, "init"))
+	tab := newTab(1, dir)
+	a := newApp()
+	updates := make(chan func(), 16)
+	a.dispatch = func(fn func()) { updates <- fn }
+	a.tabs = []*repoTab{tab}
+	src := reviewSource{kind: reviewSourceCommit, to: hash}
+	orig := a.buildReviewTargetForChange(tab, src, fileChange{path: "main.go"})
+	preview := orig
+	preview.leftPane = reviewLeftHistory
+	preview.path, preview.targetRev.path = "old.go", "old.go"
+	tab.nav.pushReview(src, preview, reviewReadingPos{}, nil)
+	cur, _ := tab.nav.currentEntry()
+	cur.historyOrigin = orig
+	key, _, _ := a.reviewHistoryKeyFor(tab, src, orig)
+	tab.history = reviewHistoryState{fileKey: key, hasMore: true, seen: map[string]bool{}, items: []reviewHistoryItem{{key: "worktree"}}}
+	a.requestReviewHistory(tab, false, true)
+	if !tab.history.loading {
+		t.Fatal("existing rows blocked next page")
+	}
+	waitUpdates(t, updates, func() bool { return !tab.history.loading })
+	if len(tab.history.items) != 2 || tab.history.items[1].hash != hash || tab.history.hasMore {
+		t.Fatalf("history = %+v", tab.history)
+	}
+}
+
+func TestReviewTreeSwitchRetainsPositionAndSource(t *testing.T) {
+	dir := t.TempDir()
+	a := newApp()
+	tab := newTab(1, dir)
+	a.tabs = []*repoTab{tab}
+	updates := make(chan func(), 16)
+	a.dispatch = func(fn func()) { updates <- fn }
+	for _, name := range []string{"a.go", "b.go"} {
+		writeRepoFile(t, dir, name, "one\ntwo\nthree\n")
+	}
+	tab.compareFiles = []fileChange{{path: "unrelated.go"}}
+	sv := tab.ensureSourceView()
+	sv.filesLoaded = true
+	sv.files = []string{"a.go", "b.go"}
+	if !a.openQuickOpenFileInReview(tab, "a.go", 3) {
+		t.Fatal("open failed")
+	}
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
+	a.applyReviewReadingPos(tab, reviewReadingPos{line: 2})
+	n := len(tab.nav.entries)
+	for _, step := range []int{1, -1} {
+		if !a.stepReviewList(tab, step) {
+			t.Fatalf("step %d failed", step)
+		}
+		waitUpdates(t, updates, func() bool { return !tab.reader.loading })
+	}
+	cur, _ := tab.nav.currentEntry()
+	if cur.target.path != "a.go" || cur.pos.line != 2 || len(tab.nav.entries) != n || cur.target.allowsView(reviewViewDiff) {
+		t.Fatalf("unexpected destination %+v", cur)
+	}
+}
+
+func TestReviewHistoricalWorktreeIsReadOnly(t *testing.T) {
+	a := newApp()
+	tab := newTab(1, t.TempDir())
+	tab.worktree = true
+	src := reviewSource{kind: reviewSourceWorktree}
+	for _, kind := range []string{"index", "worktree", "commit"} {
+		target := reviewFileTarget{path: "a.go", leftPane: reviewLeftHistory, historySnapshotKind: kind, targetRev: reviewVersionRef{kind: kind}}
+		tab.nav.pushReview(src, target, reviewReadingPos{}, nil)
+		if a.canWriteInReview(tab) {
+			t.Fatalf("writable %s snapshot", kind)
+		}
+		if kind == "index" && target.allowsView(reviewViewBlame) {
+			t.Fatal("index cannot use disk blame")
+		}
+		a.syncReviewWorktreeAfterRefresh(tab, nil, nil)
+		if !a.isReviewMode(tab) {
+			t.Fatal("clean worktree closed snapshot")
+		}
+	}
+}
+
+func TestReviewCommitActivationWaitsForFilesAndRestoresSource(t *testing.T) {
+	dir := initTempGitRepo(t)
+	writeRepoFile(t, dir, "a.go", "one\n")
+	first, _ := parseHashHex(gitCommitAll(t, dir, "first"))
+	writeRepoFile(t, dir, "b.go", "two\n")
+	second, _ := parseHashHex(gitCommitAll(t, dir, "second"))
+	tab := newTab(1, dir)
+	tab.loaded = true
+	tab.head = second
+	tab.commits = []commit{{hash: second, parents: [][20]byte{first}}}
+	a := newApp()
+	updates := make(chan func(), 64)
+	a.dispatch = func(fn func()) { updates <- fn }
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+	a.openCommitDiff(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.reader.loading })
+	cur, ok := tab.nav.currentEntry()
+	if !ok || cur.mode != workspaceModeReview || cur.target.path != "b.go" {
+		t.Fatalf("activation did not open b.go: %+v", cur)
+	}
+	// The first commit is outside the loaded timeline page.
+	a.reviewOpenHistoryCommit(tab, first, "a.go", 1)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.reader.loading })
+	if tab.inspecting != first || tab.fileSel != 0 || tab.compareFiles[0].path != "a.go" {
+		t.Fatal("commit list did not follow the reader")
+	}
+	a.exitReviewMode(tab)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
+	if tab.inspecting != second || len(tab.compareFiles) != 1 || tab.compareFiles[0].path != "b.go" {
+		t.Fatal("timeline retained the drilled-down commit")
+	}
+}

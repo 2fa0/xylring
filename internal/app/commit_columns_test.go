@@ -63,7 +63,7 @@ func TestCommitTableHeaderMenuTogglesAndResetsColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tt.HasText("年轮") || tt.HasText("◎ Codex · GPT-5 Codex") || tt.HasText("◎ Codex") {
+	if slices.Contains(tt.Texts(), "年轮") || tt.HasText("◎ Codex · GPT-5 Codex") || tt.HasText("◎ Codex") {
 		t.Fatalf("expected provenance column and inline pill hidden, got %q", tt.Texts())
 	}
 
@@ -73,7 +73,7 @@ func TestCommitTableHeaderMenuTogglesAndResetsColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("作者") || !tt.HasText("alice") || !tt.HasText("年轮") {
+	if !tt.HasText("作者") || !tt.HasText("alice") || !slices.Contains(tt.Texts(), "年轮") {
 		t.Fatalf("expected reset to restore author and provenance columns, got %q", tt.Texts())
 	}
 }
@@ -182,7 +182,7 @@ func TestProvenanceColumnHiddenWhenNoCommitHasProvenanceAndToggleable(t *testing
 	defer retireTester(tt)
 	tt.Frame()
 
-	if tt.HasText("年轮") {
+	if slices.Contains(tt.Texts(), "年轮") {
 		t.Fatalf("expected provenance column hidden when no commit has provenance, got %q", tt.Texts())
 	}
 
@@ -195,7 +195,7 @@ func TestProvenanceColumnHiddenWhenNoCommitHasProvenanceAndToggleable(t *testing
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("年轮") {
+	if !slices.Contains(tt.Texts(), "年轮") {
 		t.Fatalf("expected manually enabled provenance column visible, got %q", tt.Texts())
 	}
 
@@ -205,7 +205,7 @@ func TestProvenanceColumnHiddenWhenNoCommitHasProvenanceAndToggleable(t *testing
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tt.HasText("年轮") {
+	if slices.Contains(tt.Texts(), "年轮") {
 		t.Fatalf("expected reset to hide provenance column again, got %q", tt.Texts())
 	}
 }
