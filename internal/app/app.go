@@ -848,17 +848,6 @@ func (a *app) handleFindShortcut(key ui.Key) {
 		}
 		return
 	}
-	if a.annual.open {
-		if a.annual.month != 0 {
-			a.annual.filter(0)
-			a.updateWindowPage()
-		} else if len(a.tabs) > 0 || len(a.found) > 0 {
-			a.leaveAnnual()
-		} else {
-			a.goHome()
-		}
-		return
-	}
 	if a.showCompare {
 		return
 	}
