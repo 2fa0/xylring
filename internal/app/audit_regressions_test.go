@@ -437,43 +437,65 @@ func TestRightInspectorDoubleClickOpensFileTabAndFocusesList(t *testing.T) {
 }
 
 func TestGlobalSearchShortcutsExitDiffReview(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		key  ui.Key
-	}{
-		{"cmd-k", ui.KeyK},
-		{"cmd-p", ui.KeyP},
-		{"cmd-f-no-diff", ui.KeyF},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tab := graphTabForWrite()
-			tab.inspecting = tab.head
-			tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
-			tab.fileSel = 0
-			tab.diffOpen = true
-			a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
-			// Narrow window so historyToolbar renders search input instead of unifiedTopToolbar.
-			tt := ui.NewTester(a.view, 900, 700)
-			defer retireTester(tt)
-			tt.Frame()
-			tt.Key(commandModifier(), tc.key)
-			tt.Frame()
-			if tab.diffOpen {
-				t.Fatalf("%s did not exit diff review", tc.name)
-			}
-			if !tab.searchSuggestOpen {
-				t.Fatalf("%s did not open search suggestions", tc.name)
-			}
-			if _, ok := tt.Find("搜索提交、代码、分支、作者或路径"); !ok {
-				t.Fatalf("%s did not reveal search input in graph toolbar", tc.name)
-			}
-			tt.Type("abc")
-			tt.Frame()
-			if tab.searchText != "abc" {
-				t.Fatalf("%s did not focus search input: searchText=%q", tc.name, tab.searchText)
-			}
-		})
-	}
+	t.Run("cmd-k-command-palette", func(t *testing.T) {
+		tab := graphTabForWrite()
+		tab.inspecting = tab.head
+		tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
+		tab.fileSel = 0
+		tab.diffOpen = true
+		a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
+		tt := ui.NewTester(a.view, 900, 700)
+		defer retireTester(tt)
+		tt.Frame()
+		tt.Key(commandModifier(), ui.KeyK)
+		tt.Frame()
+		if !a.ensureCommandPalette().open.Peek() {
+			t.Fatal("cmd-k did not open command palette")
+		}
+	})
+	t.Run("cmd-p-quick-open", func(t *testing.T) {
+		tab := graphTabForWrite()
+		tab.inspecting = tab.head
+		tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
+		tab.fileSel = 0
+		tab.diffOpen = true
+		a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
+		tt := ui.NewTester(a.view, 900, 700)
+		defer retireTester(tt)
+		tt.Frame()
+		tt.Key(commandModifier(), ui.KeyP)
+		tt.Frame()
+		if !a.ensureQuickOpen().open.Peek() {
+			t.Fatal("cmd-p did not open quick-open file jump")
+		}
+	})
+	t.Run("cmd-f-no-diff", func(t *testing.T) {
+		tab := graphTabForWrite()
+		tab.inspecting = tab.head
+		tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
+		tab.fileSel = 0
+		tab.diffOpen = true
+		a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
+		tt := ui.NewTester(a.view, 900, 700)
+		defer retireTester(tt)
+		tt.Frame()
+		tt.Key(commandModifier(), ui.KeyF)
+		tt.Frame()
+		if tab.diffOpen {
+			t.Fatal("cmd-f-no-diff did not exit diff review")
+		}
+		if !tab.searchSuggestOpen {
+			t.Fatal("cmd-f-no-diff did not open search suggestions")
+		}
+		if _, ok := tt.Find("搜索提交、代码、分支、作者或路径"); !ok {
+			t.Fatal("cmd-f-no-diff did not reveal search input in graph toolbar")
+		}
+		tt.Type("abc")
+		tt.Frame()
+		if tab.searchText != "abc" {
+			t.Fatalf("cmd-f-no-diff did not focus search input: searchText=%q", tab.searchText)
+		}
+	})
 }
 
 func TestConflictOperationBannerStaysVisibleInDiffReview(t *testing.T) {
