@@ -25,11 +25,9 @@ func (a *app) graphScreen() {
 	}
 
 	main := func() {
-		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+		// 侧栏由外层 app-repo-split 的 Collapsed 控制，主区自身不做 Position/Match 位移动画，
+		// 否则从文件标签页切回历史时主区会从 X=0 滑向 X=321，期间左半边被侧栏按钮遮挡。
 		ws := ui.Column().Key("workspace-main").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
-		if !exitingDiff {
-			ws.Style(workspaceMainMotion())
-		}
 		ws.Children(func() {
 			if tab != nil {
 				a.fileTabBar(tab)
