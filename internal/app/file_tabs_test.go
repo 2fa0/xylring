@@ -89,8 +89,13 @@ func TestFileTabsKeepVersionsAndHistorySelection(t *testing.T) {
 	tt.Frame()
 	tt.Key(commandModifier(), ui.KeyW)
 	tt.Frame()
-	if len(tab.fileTabs) != 1 || tab.contentTab != 0 || len(a.tabs) != 1 || tab.closed {
-		t.Fatal("Cmd/Ctrl+W should close the file tab and return to history")
+	if len(tab.fileTabs) != 1 || tab.contentTab != 1 || tab.fileTabs[0] != first || len(a.tabs) != 1 || tab.closed {
+		t.Fatalf("Cmd/Ctrl+W on last tab should fall back to left neighbor: len=%d contentTab=%d repos=%d", len(tab.fileTabs), tab.contentTab, len(a.tabs))
+	}
+	tt.Key(commandModifier(), ui.KeyW)
+	tt.Frame()
+	if len(tab.fileTabs) != 0 || tab.contentTab != 0 || len(a.tabs) != 1 || tab.closed {
+		t.Fatalf("Cmd/Ctrl+W on final file tab should return to history without closing repo: len=%d contentTab=%d repos=%d", len(tab.fileTabs), tab.contentTab, len(a.tabs))
 	}
 }
 
@@ -340,4 +345,78 @@ func TestFileTabIgnoresObsoleteWhitespaceResults(t *testing.T) {
 	if snapshot.diff == nil || snapshot.diff.New.String() != "ab\n" || snapshot.note != "" {
 		t.Fatalf("obsolete whitespace result replaced current diff: note=%q", snapshot.note)
 	}
+}
+
+func TestFileTabCloseOrderRightThenLeftAndEscLayers(t *testing.T) {
+	tab := newTab(1, "/repo")
+	tab.loaded = true
+	a := &app{tabs: []*repoTab{tab}}
+	for i := range 3 {
+		tab.diffTo = [20]byte{byte(i + 1)}
+		tab.compareFiles = []fileChange{{path: fmt.Sprintf("f%d.txt", i), status: "M"}}
+		tab.fileSel = 0
+		tab.diff, tab.simpleDiff = prepareDiff([]byte("before\nline2\n"), []byte("after\nline2\n"), fmt.Sprintf("f%d.txt", i))
+		a.openFileTab(tab)
+	}
+	// Currently on f2 (contentTab == 3). Switch to f1 (contentTab == 2).
+	tab.contentTab = 2
+	// Closing background tab f0 should keep active tab on f1 (now contentTab == 1).
+	a.closeFileTab(tab, 0)
+	if len(tab.fileTabs) != 2 || tab.contentTab != 1 || tab.fileTabs[0].file.path != "f1.txt" {
+		t.Fatalf("closing background tab lost active tab: len=%d contentTab=%d", len(tab.fileTabs), tab.contentTab)
+	}
+	// Re-add f3 so we have [f1, f2, f3], active on f1 (index 0, contentTab == 1).
+	tab.diffTo = [20]byte{4}
+	tab.compareFiles = []fileChange{{path: "f3.txt", status: "M"}}
+	tab.fileSel = 0
+	tab.diff, tab.simpleDiff = prepareDiff([]byte("before\n"), []byte("after\n"), "f3.txt")
+	a.openFileTab(tab)
+	tab.contentTab = 1 // f1
+	// Closing active f1 should select right neighbor f2 (not left).
+	a.closeFileTab(tab, 0)
+	if len(tab.fileTabs) != 2 || tab.contentTab != 1 || tab.fileTabs[0].file.path != "f2.txt" {
+		t.Fatalf("closing active tab did not select right neighbor: len=%d contentTab=%d got=%q", len(tab.fileTabs), tab.contentTab, tab.fileTabs[0].file.path)
+	}
+	// Active is f2 (contentTab == 1). Open find bar inside f2, then Esc once -> closes find bar only.
+	tt := ui.NewTester(a.view, 1000, 640)
+	tt.Frame()
+	a.openFileTabFind(tab.fileTabs[0])
+	tt.Frame()
+	if !tab.fileTabs[0].diff.BarOpen() {
+		t.Fatal("expected diff find bar to open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tab.fileTabs[0].diff.BarOpen() {
+		t.Fatal("first Esc should close find bar")
+	}
+	if tab.contentTab != 1 || len(tab.fileTabs) != 2 {
+		t.Fatalf("first Esc should not close file tab: contentTab=%d len=%d", tab.contentTab, len(tab.fileTabs))
+	}
+	// Second Esc -> returns to primary view while keeping f2 and f3 open.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if len(tab.fileTabs) != 2 || tab.contentTab != 0 {
+		t.Fatalf("second Esc should return to primary view keeping file tabs: len=%d contentTab=%d barOpen=%v", len(tab.fileTabs), tab.contentTab, tab.fileTabs[0].diff.BarOpen())
+	}
+	// Switch back to f2 and close f2 then f3 via Cmd+W.
+	tab.contentTab = 1
+	a.closeTabKeyRepeat = false
+	a.closeCurrentTab()
+	if len(tab.fileTabs) != 1 || tab.contentTab != 1 || tab.fileTabs[0].file.path != "f3.txt" {
+		t.Fatalf("Cmd+W on f2 should select right neighbor f3: len=%d contentTab=%d", len(tab.fileTabs), tab.contentTab)
+	}
+	// Repeat Cmd+W after closing final file tab must NOT close the repository.
+	a.closeTabKeyRepeat = false
+	a.closeCurrentTab()
+	if len(tab.fileTabs) != 0 || tab.contentTab != 0 || !a.blockCloseRepoOnRepeat || len(a.tabs) != 1 {
+		t.Fatalf("closing final file tab should arm repeat guard: len=%d contentTab=%d guard=%v repos=%d", len(tab.fileTabs), tab.contentTab, a.blockCloseRepoOnRepeat, len(a.tabs))
+	}
+	a.closeTabKeyRepeat = true
+	a.closeCurrentTab()
+	if len(a.tabs) != 1 || tab.closed {
+		t.Fatal("key-repeat Cmd+W closed repository after last file tab")
+	}
+	a.closeTabKeyRepeat = false
+	a.blockCloseRepoOnRepeat = false
 }

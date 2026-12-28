@@ -986,7 +986,7 @@ func (a *app) handleSourceFind(t *repoTab) {
 		}
 		sv.codeState.Run(editor.Find)
 	case sv.selectedPath != "" && sv.subMode == sourceSubBlame && sv.blame != nil:
-		a.toggleBlameFind(sv.blame)
+		a.openBlameFind(sv.blame)
 	default:
 		sv.focusFilter = true
 		sv.filterInput.Focus()
@@ -999,8 +999,17 @@ func (a *app) handleSourceEscape(t *repoTab) {
 		return
 	}
 	sv := t.ensureSourceView()
+	if sv.subMode == sourceSubCode && sv.codeState.Buffer != nil {
+		sel := sv.codeState.Selection()
+		if sel.Anchor != sel.Head {
+			sv.codeState.Select(sel.Head, sel.Head)
+		}
+		if sv.codeState.Run(editor.Cancel) {
+			return
+		}
+	}
 	if sv.subMode == sourceSubBlame && sv.blame != nil && sv.blame.findOpen.Peek() {
-		a.toggleBlameFind(sv.blame)
+		a.closeBlameFind(sv.blame)
 		return
 	}
 	if sv.filter != "" {

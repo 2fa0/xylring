@@ -56,7 +56,9 @@ type blameTabState struct {
 	scrollX          *ui.Signal[float32]
 	origin           *ui.Signal[blameOrigin]
 	listView         *ui.ListElement[blameLine, string]
+	findInput        *ui.TextInputElement
 	pendingScroll    int
+	pendingFocus     bool
 	gen              int
 	linesVer         int
 	spanVer          int
@@ -344,17 +346,42 @@ func (a *app) reloadBlameState(t *repoTab, p *blameTabState, isClosed func() boo
 	}()
 }
 
+func (a *app) openBlameFind(p *blameTabState) {
+	if p == nil {
+		return
+	}
+	if !p.findOpen.Peek() {
+		p.findOpen.Set(true)
+		return
+	}
+	if p.findInput != nil && p.findInput.Valid() {
+		p.findInput.Focus()
+		p.findInput.SetTextSelection(0, len(p.findQuery.Peek()))
+	}
+}
+
+func (a *app) closeBlameFind(p *blameTabState) {
+	if p == nil || !p.findOpen.Peek() {
+		return
+	}
+	p.findOpen.Set(false)
+	p.findQuery.Set("")
+	p.findMatches.Set(nil)
+	p.findMatchIdx.Set(0)
+	if p.listView != nil && p.listView.Valid() {
+		p.listView.Focus()
+	}
+}
+
 func (a *app) toggleBlameFind(p *blameTabState) {
 	if p == nil {
 		return
 	}
-	next := !p.findOpen.Peek()
-	p.findOpen.Set(next)
-	if !next {
-		p.findQuery.Set("")
-		p.findMatches.Set(nil)
-		p.findMatchIdx.Set(0)
+	if p.findOpen.Peek() {
+		a.closeBlameFind(p)
+		return
 	}
+	a.openBlameFind(p)
 }
 
 func blameTogglePill(key, label, tooltip string, active *ui.Signal[bool], onClick func()) ui.Element {
@@ -393,6 +420,10 @@ func (a *app) blameTabPane(t *repoTab, tab *fileDiffTab) {
 	c := ui.Current()
 	theme := c.Theme()
 	p := tab.blame
+	if tab.focusContent {
+		tab.focusContent = false
+		p.pendingFocus = true
+	}
 
 	ui.Column().Key(fmt.Sprintf("blame-tab-%d-%d", t.id, tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		// Toolbar
@@ -513,16 +544,23 @@ func (a *app) blameFindBar(p *blameTabState, keyID string) {
 			Style(s.Padding(6, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
 				s.Background(s.Palette.Surface), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
-			ui.TextInput(p.findQuery).
+			findIn := ui.TextInput(p.findQuery).
 				Placeholder(tr("搜索代码、作者、哈希，或输入 :行号")).
 				OnChange(func() {
 					p.updateFindMatches()
 				}).
 				OnSubmit(func() {
 					p.stepFindMatch(1)
-				}).
+				})
+			findIn.AutoFocus().
 				Key("blame-find-input-"+keyID).
 				Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(420))
+			p.findInput = findIn
+			ui.OnCleanup(func() {
+				if p.findInput == findIn {
+					p.findInput = nil
+				}
+			})
 			ui.Show(func() bool { return strings.TrimSpace(p.findQuery.Get()) != "" }, func() {
 				ui.Text(func() string {
 					q := p.findQuery.Get()
@@ -789,6 +827,10 @@ func (a *app) blameLinesListWithWidth(p *blameTabState, keyID string, theme *ui.
 				Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill))
 
 			p.listView = list
+			if p.pendingFocus {
+				p.pendingFocus = false
+				list.Focus()
+			}
 			if p.pendingScroll > 0 {
 				lines := p.lines.Peek()
 				if len(lines) > 0 {

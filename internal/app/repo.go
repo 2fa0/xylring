@@ -957,17 +957,52 @@ func (a *app) reload(t *repoTab) {
 				t.pager = nil
 			}
 			t.hasMore = more
-			a.installHistory(t, meta, prepared)
-			a.refreshSourceView(t)
-			// Keep the commit that was at the top at the top, as new ones
-			// arrive above it; a remade table takes it when it mounts.
-			if location.top != zeroHash {
-				t.anchorTop = location.top
-				if t.list.rows != nil && t.list.rows.Valid() {
-					if i := t.rowIndex(location.top); i >= 0 {
-						t.list.ScrollTo(i, s.Start)
+			liveScrolled := location.scrolled
+			liveTop := location.top
+			liveTopIdx := location.topIdx
+			var liveScrollY, liveRowH float32
+			if t.list.rows != nil && t.list.rows.Valid() && t.list.scroll != nil {
+				liveScrollY = t.list.scroll.Y()
+				liveScrolled = liveScrollY > 0.5
+				liveTop = zeroHash
+				liveTopIdx = -1
+				if first, _ := t.list.Visible(); first >= 0 {
+					liveTopIdx = first
+					if item := t.rowData(first); item != nil && item.hash != worktreeHash {
+						liveTop = item.hash
 					}
 				}
+				if n := t.rows(); n > 0 && t.list.rows.ContentHeight() > 0 {
+					liveRowH = t.list.rows.ContentHeight() / float32(n)
+				}
+			}
+			a.installHistory(t, meta, prepared)
+			a.refreshSourceView(t)
+			// Preserve the exact sub-row scroll position of the latest visible
+			// anchor commit (including any scrolling performed while reload was
+			// in flight). When at the top, let newly arrived commits appear at
+			// the top.
+			if liveScrolled && liveTop != zeroHash {
+				if newIdx := t.rowIndex(liveTop); newIdx >= 0 {
+					if liveRowH > 0 && liveTopIdx >= 0 && t.list.scroll != nil {
+						if delta := newIdx - liveTopIdx; delta != 0 {
+							targetY := max(float32(0), liveScrollY+float32(delta)*liveRowH)
+							t.list.scroll.ScrollTo(0, targetY)
+						}
+						t.anchorTop = zeroHash
+						t.anchorTopIdx = -1
+					} else {
+						t.anchorTop = liveTop
+						t.anchorTopIdx = liveTopIdx
+					}
+				} else if liveTopIdx >= 0 && t.rows() > 0 {
+					t.anchorTop = zeroHash
+					t.anchorTopIdx = -1
+					t.list.ScrollTo(min(liveTopIdx, t.rows()-1), s.Start)
+				}
+			} else {
+				t.anchorTop = zeroHash
+				t.anchorTopIdx = -1
 			}
 			if len(prepared.commits) == 0 {
 				a.applyWorktree(t, dirty)

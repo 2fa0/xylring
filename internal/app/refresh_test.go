@@ -198,3 +198,106 @@ func TestAutoRefreshUpdatesSameFileContents(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryRefreshScrollEdgeCases(t *testing.T) {
+	t.Run("partial top row and in-flight user scroll preserved", func(t *testing.T) {
+		dir, git := initTestRepo(t)
+		for i := range 30 {
+			git("commit", "--allow-empty", "-m", fmt.Sprintf("commit-%02d", i))
+		}
+		tab := newTab(1, dir)
+		updates := make(chan func(), 64)
+		a := &app{tabs: []*repoTab{tab}, dispatch: func(fn func()) { updates <- fn }}
+		defer tab.cancel()
+		a.reload(tab)
+		waitUpdates(t, updates, func() bool { return !tab.loading })
+
+		tt := ui.NewTester(a.view, 1100, 560)
+		tt.Frame()
+		// Scroll to a mid-row pixel offset so the top row is partially clipped.
+		tab.list.scroll.ScrollTo(0, 47)
+		tt.Frame()
+		first, _ := tab.list.Visible()
+		if first < 0 || tab.list.scroll.Y() <= 0.5 {
+			t.Fatalf("expected scrolled list, first=%d y=%v", first, tab.list.scroll.Y())
+		}
+		anchor := tab.commits[first].hash
+		rBefore, ok := tt.Find(shortHash(anchor))
+		if !ok {
+			t.Fatalf("anchor row %s not visible before refresh", shortHash(anchor))
+		}
+
+		git("commit", "--allow-empty", "-m", "external-new-1")
+		a.reload(tab)
+		// User scrolls further down while reload is still in flight.
+		tab.list.scroll.ScrollTo(0, 135)
+		tt.Frame()
+		firstAfterUserScroll, _ := tab.list.Visible()
+		userAnchor := tab.commits[firstAfterUserScroll].hash
+		rUserBefore, ok := tt.Find(shortHash(userAnchor))
+		if !ok {
+			t.Fatalf("user-scrolled anchor %s not visible", shortHash(userAnchor))
+		}
+
+		waitUpdates(t, updates, func() bool { return !tab.loading })
+		tt.Frame()
+		rUserAfter, ok := tt.Find(shortHash(userAnchor))
+		if !ok {
+			t.Fatalf("user-scrolled anchor %s disappeared after reload", shortHash(userAnchor))
+		}
+		if rUserAfter.Y != rUserBefore.Y {
+			t.Fatalf("in-flight user scroll position drifted: %v -> %v (old pre-refresh Y=%v)", rUserBefore.Y, rUserAfter.Y, rBefore.Y)
+		}
+	})
+
+	t.Run("short list at top shows new commits at top", func(t *testing.T) {
+		dir, git := initTestRepo(t)
+		for i := range 3 {
+			git("commit", "--allow-empty", "-m", fmt.Sprintf("short-%d", i))
+		}
+		tab := newTab(1, dir)
+		updates := make(chan func(), 64)
+		a := &app{tabs: []*repoTab{tab}, dispatch: func(fn func()) { updates <- fn }}
+		defer tab.cancel()
+		a.reload(tab)
+		waitUpdates(t, updates, func() bool { return !tab.loading })
+
+		tt := ui.NewTester(a.view, 1100, 560)
+		tt.Frame()
+		git("commit", "--allow-empty", "-m", "short-newest")
+		a.reload(tab)
+		waitUpdates(t, updates, func() bool { return !tab.loading })
+		tt.Frame()
+		first, _ := tab.list.Visible()
+		if first != 0 || tab.commits[0].subject != "short-newest" {
+			t.Fatalf("expected newest commit at top of short list, first=%d top=%q", first, tab.commits[0].subject)
+		}
+	})
+
+	t.Run("disappeared anchor falls back to nearest neighbor", func(t *testing.T) {
+		dir, git := initTestRepo(t)
+		for i := range 30 {
+			git("commit", "--allow-empty", "-m", fmt.Sprintf("base-%02d", i))
+		}
+		tab := newTab(1, dir)
+		updates := make(chan func(), 64)
+		a := &app{tabs: []*repoTab{tab}, dispatch: func(fn func()) { updates <- fn }}
+		defer tab.cancel()
+		a.reload(tab)
+		waitUpdates(t, updates, func() bool { return !tab.loading })
+
+		tt := ui.NewTester(a.view, 1100, 560)
+		tt.Frame()
+		tab.list.ScrollTo(2, s.Start)
+		tt.Frame()
+		// Drop the top 5 commits so the anchored commit disappears.
+		git("reset", "--hard", "HEAD~5")
+		a.reload(tab)
+		waitUpdates(t, updates, func() bool { return !tab.loading })
+		tt.Frame()
+		first, _ := tab.list.Visible()
+		if first < 0 || first >= len(tab.commits) {
+			t.Fatalf("invalid top row after anchor vanished: %d (commits=%d)", first, len(tab.commits))
+		}
+	})
+}

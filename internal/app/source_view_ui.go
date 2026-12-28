@@ -593,6 +593,7 @@ func (a *app) sourceCodeBody(tab *repoTab, sv *sourceViewState) {
 	sv.codeState.Font.Family = a.effectiveMonoFont()
 	sv.codeState.Label = sv.selectedPath + " (" + tr(sv.revLabel) + ")"
 	sv.codeState.RenderFindBar = renderFindBar
+	sv.codeState.Bindings = []editor.Binding{{Key: ui.KeyEscape, Command: editor.NoCommand}}
 	editor.View(&sv.codeState).Key(fmt.Sprintf("source-editor-%d-%d", tab.id, sv.codeGen)).
 		Style(s.Grow(1), s.MinHeight(0))
 }

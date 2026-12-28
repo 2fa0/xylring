@@ -21,6 +21,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
@@ -201,10 +202,12 @@ type app struct {
 	showBoard           bool
 	board               boardState
 	quitGuard           closeGuardState
-	docker              dockerDialogState
-	dockerWrites        dockerWriteState
-	writes              map[int]string // 正在跑的 Git 写操作，见 startGitWrite
-	writeSeq            int
+	docker                 dockerDialogState
+	dockerWrites           dockerWriteState
+	writes                 map[int]string // 正在跑的 Git 写操作，见 startGitWrite
+	writeSeq               int
+	closeTabKeyRepeat      bool
+	blockCloseRepoOnRepeat bool
 }
 
 type discardDialog struct {
@@ -395,7 +398,7 @@ func (a *app) view() {
 	}
 	t := c.Theme()
 	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
-	a.observeModelChanges(root, a.handleRightInspectorDoubleClick)
+	a.observeModelChanges(root, a.handleRightInspectorDoubleClick, a.observeKeyRepeat)
 	fileDragOver := ui.NewSignal(false)
 	dataDragOver := ui.NewSignal(false)
 	openDroppedFiles := func(files []string) {
@@ -750,13 +753,80 @@ func (a *app) handleRightInspectorDoubleClick(ev ui.InputEvent) {
 	}
 }
 
+func (a *app) observeKeyRepeat(ev ui.InputEvent) {
+	switch ev.Kind {
+	case ui.InputKeyDown:
+		if ev.Key == ui.KeyW && ev.Mods == commandModifier() {
+			a.closeTabKeyRepeat = ev.Repeat
+			if !ev.Repeat {
+				a.blockCloseRepoOnRepeat = false
+			}
+		} else if !ev.Repeat {
+			a.closeTabKeyRepeat = false
+		}
+	case ui.InputKeyUp:
+		if ev.Key == ui.KeyW || ev.Mods&commandModifier() == 0 {
+			a.closeTabKeyRepeat = false
+			a.blockCloseRepoOnRepeat = false
+		}
+	}
+}
+
+func (a *app) hasBlockingModalOpen() bool {
+	if a.showCompare || a.settings.open || a.showWrite || a.showFetch || a.showPush ||
+		a.showDiscard || a.showWorktreeRemove || a.showOperation || a.showCheckoutGuard ||
+		a.folderImport.open || a.docker.open || a.dockerWrites.recovery.open || a.quitGuard.open {
+		return true
+	}
+	if a.showBoard && a.boardModalOpen() {
+		return true
+	}
+	if tab := a.activeTab(); tab != nil && tab.ring.open {
+		return true
+	}
+	if a.cmdPaletteState != nil && (a.cmdPaletteState.open.Peek() || a.cmdPaletteState.sheetOpen.Peek()) {
+		return true
+	}
+	if a.quickOpenState != nil && a.quickOpenState.open.Peek() {
+		return true
+	}
+	if a.reflogState != nil && a.reflogState.open.Peek() {
+		return true
+	}
+	if a.reviewInboxState != nil && a.reviewInboxState.open.Peek() {
+		return true
+	}
+	if a.wtOverviewState != nil && a.wtOverviewState.open.Peek() {
+		return true
+	}
+	if a.squashState != nil && a.squashState.open.Peek() {
+		return true
+	}
+	if a.repoSearchState != nil && a.repoSearchState.open.Peek() {
+		return true
+	}
+	if a.conflictResState != nil && a.conflictResState.open.Peek() {
+		return true
+	}
+	if gitLogView != nil && gitLogView.open.Peek() {
+		return true
+	}
+	return false
+}
+
 func (a *app) handleCloseTabShortcut() {
+	if a.hasBlockingModalOpen() {
+		return
+	}
 	if !a.showBoard && !a.annual.open && !a.isHomeScreen() && a.activeTab() != nil {
 		a.closeCurrentTab()
 	}
 }
 
 func (a *app) handleRefreshShortcut() {
+	if a.hasBlockingModalOpen() {
+		return
+	}
 	if a.annual.open {
 		if !a.annual.busy && len(a.annual.paths) > 0 {
 			a.loadAnnual(a.annual.year)
@@ -773,46 +843,45 @@ func (a *app) handleShortcuts() {
 	command := commandModifier()
 	if a.menu == nil {
 		ui.Shortcut(command, ui.KeyComma, a.openSettings)
-		ui.Shortcut(command, ui.KeyO, a.pickRepo)
+		ui.Shortcut(command, ui.KeyO, func() {
+			if !a.hasBlockingModalOpen() {
+				a.pickRepo()
+			}
+		})
 		ui.Shortcut(command, ui.KeyB, func() {
-			if !a.isHomeScreen() || a.showBoard || a.annual.open {
+			if !a.hasBlockingModalOpen() && (!a.isHomeScreen() || a.showBoard || a.annual.open) {
 				a.toggleSidebar()
 			}
 		})
 		ui.Shortcut(command, ui.KeyW, a.handleCloseTabShortcut)
 		ui.Shortcut(command, ui.KeyR, a.handleRefreshShortcut)
-		ui.Shortcut(command, ui.KeyEnter, func() {
-			if tab := a.shortcutRepo(); tab != nil && strings.TrimSpace(tab.commitMsg) != "" {
-				a.runCommitWorktree(tab)
-			}
-		})
+		ui.Shortcut(command, ui.KeyEnter, a.handleCommitShortcut)
 		ui.Shortcut(command, ui.KeyD, func() {
-			if tab := a.shortcutRepo(); tab != nil && !tab.loading && !a.showCompare {
+			if tab := a.shortcutRepo(); tab != nil && !tab.loading && !a.hasBlockingModalOpen() {
 				a.openCompareModal(tab)
 			}
 		})
 		ui.Shortcut(command|ui.Shift, ui.KeyE, func() {
-			if a.showBoard || a.annual.open || a.showCompare {
+			if a.showBoard || a.annual.open || a.hasBlockingModalOpen() {
 				return
 			}
 			a.runCommandByID("toggle-source-view")
 		})
+		ui.Shortcut(command, ui.KeyP, func() { a.handleFindShortcut(ui.KeyP) })
+		ui.Shortcut(command, ui.KeyK, func() { a.handleFindShortcut(ui.KeyK) })
+		ui.Shortcut(command|ui.Shift, ui.KeyF, func() {
+			if a.showBoard || a.annual.open || a.hasBlockingModalOpen() || c.FocusTakesText() {
+				return
+			}
+			a.runCommandByID("repo-search")
+		})
 	}
-	for _, key := range []ui.Key{ui.KeyF, ui.KeyP, ui.KeyK} {
-		ui.Shortcut(command, key, func() { a.handleFindShortcut(key) })
-	}
-	ui.Shortcut(command|ui.Shift, ui.KeyF, func() {
-		if a.showBoard || a.annual.open || a.showCompare || c.FocusTakesText() {
-			return
-		}
-		a.runCommandByID("repo-search")
-	})
+	ui.Shortcut(command, ui.KeyF, func() { a.handleFindShortcut(ui.KeyF) })
 	for key, step := range map[ui.Key]int{ui.KeyBracketLeft: -1, ui.KeyBracketRight: 1} {
 		ui.Shortcut(0, key, func() {
 			tab := a.shortcutRepo()
-			if tab == nil || tab.contentTab != 0 || a.showCompare || a.showWrite ||
-				a.annual.open || a.showFetch || a.showOperation || a.showDiscard || a.showWorktreeRemove ||
-				a.showPush || tab.ring.open || c.FocusTakesText() || !a.hasInspectDiff(tab) {
+			if tab == nil || tab.contentTab != 0 || a.hasBlockingModalOpen() ||
+				a.annual.open || c.FocusTakesText() || !a.hasInspectDiff(tab) {
 				return
 			}
 			a.stepInspectFile(tab, step)
@@ -836,6 +905,19 @@ func (a *app) shortcutRepo() *repoTab {
 }
 
 func (a *app) handleFindShortcut(key ui.Key) {
+	if a.hasBlockingModalOpen() {
+		return
+	}
+	if key == ui.KeyK {
+		a.runCommandByID("command-palette")
+		return
+	}
+	if key == ui.KeyP {
+		if a.shortcutRepo() != nil {
+			a.runCommandByID("quick-open")
+		}
+		return
+	}
 	if a.showBoard {
 		if !a.boardModalOpen() {
 			a.board.searchInput.Focus()
@@ -843,12 +925,6 @@ func (a *app) handleFindShortcut(key ui.Key) {
 		return
 	}
 	if a.annual.open {
-		if key == ui.KeyK {
-			a.runCommandByID("command-palette")
-		}
-		return
-	}
-	if a.showCompare {
 		return
 	}
 	if a.isHomeScreen() {
@@ -857,16 +933,8 @@ func (a *app) handleFindShortcut(key ui.Key) {
 		}
 		return
 	}
-	if key == ui.KeyK {
-		a.runCommandByID("command-palette")
-		return
-	}
 	tab := a.shortcutRepo()
 	if tab == nil {
-		return
-	}
-	if key == ui.KeyP {
-		a.runCommandByID("quick-open")
 		return
 	}
 	if key == ui.KeyF {
@@ -897,6 +965,9 @@ func (a *app) handleFindShortcut(key ui.Key) {
 }
 
 func (a *app) handleEscapeShortcut() {
+	if a.hasBlockingModalOpen() {
+		return
+	}
 	if a.showBoard {
 		if !a.boardModalOpen() {
 			if a.board.searchInput.Focused() && a.board.search != "" {
@@ -928,9 +999,6 @@ func (a *app) handleEscapeShortcut() {
 		}
 		return
 	}
-	if a.showCompare {
-		return
-	}
 	tab := a.activeTab()
 	if a.isHomeScreen() {
 		if a.recentSearch != "" {
@@ -947,8 +1015,7 @@ func (a *app) handleEscapeShortcut() {
 	if tab.contentTab > 0 {
 		if idx := tab.contentTab - 1; idx >= 0 && idx < len(tab.fileTabs) {
 			ft := tab.fileTabs[idx]
-			if ft.blameView && ft.blame != nil && ft.blame.findOpen.Peek() {
-				a.toggleBlameFind(ft.blame)
+			if a.closeFileTabFind(ft) {
 				return
 			}
 		}
@@ -978,6 +1045,15 @@ func (a *app) handleEscapeShortcut() {
 	if tab.noteEdit != nil {
 		tab.noteEdit = nil
 		return
+	}
+	if a.hasInspectDiff(tab) {
+		if tab.diff != nil && tab.diff.BarOpen() {
+			tab.diff.Run(editor.Cancel)
+			return
+		}
+		if tab.simpleDiff != nil && (tab.simpleDiff.new.Run(editor.Cancel) || tab.simpleDiff.old.Run(editor.Cancel)) {
+			return
+		}
 	}
 	if tab.diffMaximized {
 		tab.diffMaximized = false

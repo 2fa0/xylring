@@ -222,6 +222,9 @@ func (a *app) mountCommitTable(tab *repoTab, columns []ui.TableColumn, subjectWi
 	rows := table.Rows
 	l.rows = rows
 	rows.TrackScroll(l.scroll)
+	rows.KeepOffset(func() bool {
+		return l.scroll != nil && l.scroll.Y() <= 0.5
+	})
 	rows.EndReached(func(_ int) {
 		if tab.hasMore && !tab.loading && tab.err == "" && tab.canLoadHistory() {
 			a.loadMore(tab)
@@ -236,12 +239,16 @@ func (a *app) mountCommitTable(tab *repoTab, columns []ui.TableColumn, subjectWi
 		rows.ScrollTo(l.jump.row, l.jump.align)
 		l.jump = nil
 	}
-	// A reload remakes the table: put back the commit that was at its top.
+	// A reload remakes the table: put back the commit that was at its top,
+	// falling back to the nearest neighbor row if the anchor commit vanished.
 	if tab.anchorTop != zeroHash {
 		if i := tab.rowIndex(tab.anchorTop); i >= 0 {
 			rows.ScrollTo(i, s.Start)
+		} else if tab.anchorTopIdx >= 0 && tab.rows() > 0 {
+			rows.ScrollTo(min(tab.anchorTopIdx, tab.rows()-1), s.Start)
 		}
 		tab.anchorTop = zeroHash
+		tab.anchorTopIdx = -1
 	}
 	ui.OnCleanup(func() {
 		if l.rows == rows {

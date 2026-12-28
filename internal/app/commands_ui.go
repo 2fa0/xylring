@@ -5,15 +5,84 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type paletteNavItem struct {
+	id      string
+	enabled bool
+}
+
+func resolvePaletteSelection(items []paletteNavItem, currentID string) string {
+	if currentID != "" {
+		for _, it := range items {
+			if it.id == currentID && it.enabled {
+				return currentID
+			}
+		}
+	}
+	for _, it := range items {
+		if it.enabled {
+			return it.id
+		}
+	}
+	return ""
+}
+
+func stepPaletteSelection(items []paletteNavItem, currentID string, delta int) string {
+	if len(items) == 0 || delta == 0 {
+		return ""
+	}
+	cur := -1
+	for i, it := range items {
+		if it.id == currentID && it.enabled {
+			cur = i
+			break
+		}
+	}
+	if cur < 0 {
+		if delta > 0 {
+			for _, it := range items {
+				if it.enabled {
+					return it.id
+				}
+			}
+		} else {
+			for i := len(items) - 1; i >= 0; i-- {
+				if items[i].enabled {
+					return items[i].id
+				}
+			}
+		}
+		return ""
+	}
+	step := 1
+	if delta < 0 {
+		step = -1
+	}
+	for i := cur + step; i >= 0 && i < len(items); i += step {
+		if items[i].enabled {
+			return items[i].id
+		}
+	}
+	return currentID
+}
+
 type commandPaletteState struct {
 	open      *ui.Signal[bool]
 	query     *ui.Signal[string]
+	selected  *ui.Signal[string]
 	sheetOpen *ui.Signal[bool]
+	input     *ui.TextInputElement
+	rowEls    map[string]ui.Element
 }
 
 func (a *app) openCommandPalette() {
 	p := a.ensureCommandPalette()
 	p.query.Set("")
+	cmds := filterCommands(a.appCommands(), "")
+	nav := make([]paletteNavItem, len(cmds))
+	for i, cmd := range cmds {
+		nav[i] = paletteNavItem{id: cmd.id, enabled: cmd.enabled == nil || cmd.enabled(a)}
+	}
+	p.selected.Set(resolvePaletteSelection(nav, ""))
 	p.open.Set(true)
 }
 
@@ -24,6 +93,14 @@ func (a *app) openShortcutsSheet() {
 func (a *app) commandPaletteModal() {
 	p := a.ensureCommandPalette()
 	size := ui.Current().Size()
+	currentItems := func(q string) ([]appCommand, []paletteNavItem) {
+		cmds := filterCommands(a.appCommands(), q)
+		nav := make([]paletteNavItem, len(cmds))
+		for i, cmd := range cmds {
+			nav[i] = paletteNavItem{id: cmd.id, enabled: cmd.enabled == nil || cmd.enabled(a)}
+		}
+		return cmds, nav
+	}
 	ui.DialogBase(p.open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.4)))
 		panel.Key("command-palette-modal").Style(
@@ -37,10 +114,35 @@ func (a *app) commandPaletteModal() {
 			ui.Row().Style(s.Padding(10, 14), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
 				s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 			).Children(func() {
-				ui.TextInputBase(p.query).Placeholder(tr("搜索命令…")).OnSubmit(func() {
-					filtered := filterCommands(a.appCommands(), p.query.Peek())
-					for _, cmd := range filtered {
-						if cmd.enabled == nil || cmd.enabled(a) {
+				input := ui.TextInputBase(p.query)
+				p.input = input
+				input.Placeholder(tr("搜索命令…")).OnTextKey(func(k ui.TextKey) bool {
+					if input.Composing() || k.Mods != 0 {
+						return false
+					}
+					switch k.Key {
+					case ui.KeyDown, ui.KeyUp:
+						delta := 1
+						if k.Key == ui.KeyUp {
+							delta = -1
+						}
+						_, nav := currentItems(p.query.Peek())
+						next := stepPaletteSelection(nav, p.selected.Peek(), delta)
+						p.selected.Set(next)
+						if el, ok := p.rowEls[next]; ok {
+							el.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						}
+						return true
+					}
+					return false
+				}).OnSubmit(func() {
+					if input.Composing() {
+						return
+					}
+					cmds, nav := currentItems(p.query.Peek())
+					sel := resolvePaletteSelection(nav, p.selected.Peek())
+					for _, cmd := range cmds {
+						if cmd.id == sel && (cmd.enabled == nil || cmd.enabled(a)) {
 							p.open.Set(false)
 							cmd.run(a)
 							return
@@ -53,7 +155,12 @@ func (a *app) commandPaletteModal() {
 			})
 			ui.ScrollView().Key("command-palette-list").Style(s.Grow(1), s.MinHeight(0), s.MaxHeight(380), s.Padding(6, 8)).Children(func() {
 				ui.Dynamic(func() {
-					cmds := filterCommands(a.appCommands(), p.query.Get())
+					cmds, nav := currentItems(p.query.Get())
+					sel := resolvePaletteSelection(nav, p.selected.Peek())
+					if p.selected.Peek() != sel {
+						p.selected.Set(sel)
+					}
+					p.rowEls = make(map[string]ui.Element, len(cmds))
 					if len(cmds) == 0 {
 						emptyHint("command-palette-empty", emptyHintProps{Title: tr("没有匹配的命令")})
 						return
@@ -64,6 +171,12 @@ func (a *app) commandPaletteModal() {
 						row := ui.ButtonBase().Key("cmd-"+cmd.id).Disabled(!enabled).Style(
 							s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), s.Radius(6),
 							s.Align(s.Center), s.Cursor(s.CursorPointer),
+							s.Background(func() s.Color {
+								if enabled && p.selected.Get() == cmd.id {
+									return s.Palette.Accent.Alpha(0.14)
+								}
+								return s.Color{}
+							}),
 							s.Hover(s.Background(s.Palette.SurfaceHover)),
 						).OnClick(func() {
 							if !enabled {
@@ -72,6 +185,7 @@ func (a *app) commandPaletteModal() {
 							p.open.Set(false)
 							cmd.run(a)
 						})
+						p.rowEls[cmd.id] = row
 						row.Children(func() {
 							ui.Text(tr(cmd.label)).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 							if cmd.group != "" {

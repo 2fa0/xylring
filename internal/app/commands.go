@@ -35,26 +35,25 @@ func (a *app) hasActiveRepo() bool {
 
 func (a *app) appCommands() []appCommand {
 	hasRepo := func(a *app) bool {
-		t := a.activeTab()
-		return t != nil && !t.unavailable
+		return a.shortcutRepo() != nil
 	}
 	gitReady := func(a *app) bool { return a.gitReady() }
 	canRefresh := func(a *app) bool {
-		t := a.activeTab()
+		t := a.shortcutRepo()
 		return a.gitReady() && t != nil && !t.loading
 	}
 	canFetch := func(a *app) bool {
-		t := a.activeTab()
-		return a.gitReady() && t != nil && !t.unavailable && !isDockerRepoPath(t.path) && !t.remoteBusy() && !a.fetch.busy
+		t := a.shortcutRepo()
+		return a.gitReady() && t != nil && !isDockerRepoPath(t.path) && !t.remoteBusy() && !a.fetch.busy
 	}
 	canCompare := func(a *app) bool {
-		t := a.activeTab()
-		return a.gitReady() && t != nil && !t.unavailable && !t.loading
+		t := a.shortcutRepo()
+		return a.gitReady() && t != nil && !t.loading
 	}
 	canToggleSidebar := func(a *app) bool {
 		return a.activeTab() != nil || len(a.found) > 1
 	}
-	canCloseTab := func(a *app) bool { return a.activeTab() != nil }
+	canCloseTab := func(a *app) bool { return a.shortcutRepo() != nil }
 
 	return []appCommand{
 		{
@@ -150,6 +149,19 @@ func (a *app) appCommands() []appCommand {
 				if t := a.activeTab(); t != nil {
 					a.refresh(t)
 				}
+			},
+		},
+		{
+			id:       "commit-worktree",
+			label:    "提交改动",
+			shortcut: "CmdOrCtrl+Enter",
+			group:    "仓库",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && t.noteEdit == nil && a.canCommitWorktree(t)
+			},
+			run: func(a *app) {
+				a.handleCommitShortcut()
 			},
 		},
 		{

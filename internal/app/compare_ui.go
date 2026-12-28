@@ -601,9 +601,9 @@ func (a *app) fileDiffHeader(t *repoTab) {
 				if f.side != sideNone && t.diffMaximized {
 					ui.Text(fileSideTitle(f.side)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				}
-				ui.Text(base).Style(style.FontWeight(600), style.FontSize(12), style.SingleLine(true), style.NoShrink(true))
+				ui.Text(base).Style(style.FontWeight(600), style.FontSize(12), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(f.fullPath())
 				if dir != "" && dir != "." {
-					ui.Text(dir).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+					ui.Text(dir).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(2), style.MinWidth(0)).Tooltip(dir)
 				}
 			})
 		} else if t.worktree {
@@ -647,10 +647,11 @@ func (a *app) prepareDiffState(d *editor.DiffState) {
 	d.Wrap = a.diffWrap
 	d.Layout = a.currentDiffLayout()
 	d.Font.Family = a.effectiveMonoFont()
-	d.Bindings = append(editor.DefaultBindings(),
-		editor.Binding{Key: ui.KeyJ, Command: editor.NextHunk},
-		editor.Binding{Key: ui.KeyK, Command: editor.PreviousHunk},
-	)
+	d.Bindings = append([]editor.Binding{
+		{Key: ui.KeyEscape, Command: editor.NoCommand},
+		{Key: ui.KeyJ, Command: editor.NextHunk},
+		{Key: ui.KeyK, Command: editor.PreviousHunk},
+	}, editor.DefaultBindings()...)
 	// 行级笔记只装在底栏详情面板的 diff 上：文件标签页共用这个渲染函数，
 	// 但输入条画在详情面板里，标签页没有它的位置。
 	if t := a.activeTab(); t != nil && t.diff == d {
@@ -974,7 +975,15 @@ func fileReviewButton(t *repoTab, f fileChange) {
 	btn.Children(func() {
 		ui.Icon(iconCheck).Style(style.Width(14), style.Height(14), style.TextColor(color))
 	})
+	btn.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			t.suppressFileRowOpen = true
+			t.rightInspectorClickFile = ""
+		}
+	})
 	btn.OnClick(func() {
+		t.suppressFileRowOpen = true
+		t.rightInspectorClickFile = ""
 		t.toggleFileReviewed(f.rowKey())
 	})
 }

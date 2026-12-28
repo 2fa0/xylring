@@ -165,6 +165,11 @@ type repoTab struct {
 	focusFileList           bool
 	rightInspectorClickFile string
 	rightInspectorClickRect ui.Rect
+	suppressFileRowOpen     bool
+	stageInFlightKey        string
+	stagePointerDown        bool
+	stagePressKey           string
+	stageBlockDoubleClick   bool
 
 	locate     string
 	locateHash [20]byte
@@ -197,9 +202,11 @@ type repoTab struct {
 	// focusSearch asks the next build of the search field to take the focus,
 	// as a remade toolbar drops the focus a shortcut gave.
 	focusSearch bool
-	// anchorTop is the commit kept at the list's top across a reload.
-	anchorTop   [20]byte
-	restoreDiff *historyLocation
+	// anchorTop is the commit kept at the list's top across a reload when the
+	// table is unmounted; anchorTopIdx is its fallback nearest-neighbor row.
+	anchorTop    [20]byte
+	anchorTopIdx int
+	restoreDiff  *historyLocation
 
 	worktree           bool
 	worktreeCount      int

@@ -30,6 +30,8 @@ type historyLocation struct {
 	query       historyQuery
 	hash        [20]byte
 	top         [20]byte
+	topIdx      int
+	scrolled    bool
 	file        string
 	source      *fileDiffSource
 	diff        *editor.DiffState
@@ -45,14 +47,18 @@ type historyLocation struct {
 }
 
 func (t *repoTab) location() *historyLocation {
-	l := &historyLocation{query: t.query, hash: t.inspecting}
+	l := &historyLocation{query: t.query, hash: t.inspecting, topIdx: -1}
 	l.loaded = len(t.commits)
 	l.diff, l.note, l.from, l.to = t.diff, t.diffNote, t.diffFrom, t.diffTo
 	l.simpleDiff, l.imageDiff, l.source = t.simpleDiff, t.imageDiff, t.diffSource
 	l.comparison = t.comparison
 	l.details, l.detailsOpen = t.details, t.detailsOpen
 	l.worktree = t.worktree
+	if t.list.scroll != nil && t.list.scroll.Y() > 0.5 {
+		l.scrolled = true
+	}
 	if first, _ := t.list.Visible(); first >= 0 {
+		l.topIdx = first
 		if item := t.rowData(first); item != nil && item.hash != worktreeHash {
 			l.top = item.hash
 		}
@@ -203,8 +209,12 @@ func (a *app) continueRestore(t *repoTab) {
 		cmp := l.comparison
 		a.showComparison(t, cmp.from, cmp.to, cmp.fromLabel, cmp.toLabel, cmp.threeDot)
 	}
-	if i := t.rowIndex(l.top); i >= 0 {
-		t.list.ScrollTo(i, style.Start)
+	if l.top != zeroHash {
+		if i := t.rowIndex(l.top); i >= 0 {
+			t.list.ScrollTo(i, style.Start)
+		} else if l.topIdx >= 0 && t.rows() > 0 {
+			t.list.ScrollTo(min(l.topIdx, t.rows()-1), style.Start)
+		}
 	}
 	if l.worktree {
 		a.showWorktree(t)

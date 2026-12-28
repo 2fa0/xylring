@@ -7,7 +7,9 @@ func (a *app) ensureCommandPalette() *commandPaletteState {
 		a.cmdPaletteState = &commandPaletteState{
 			open:      ui.NewSignal(false),
 			query:     ui.NewSignal(""),
+			selected:  ui.NewSignal(""),
 			sheetOpen: ui.NewSignal(false),
+			rowEls:    make(map[string]ui.Element),
 		}
 	}
 	return a.cmdPaletteState
@@ -16,12 +18,14 @@ func (a *app) ensureCommandPalette() *commandPaletteState {
 func (a *app) ensureQuickOpen() *quickOpenState {
 	if a.quickOpenState == nil {
 		a.quickOpenState = &quickOpenState{
-			open:    ui.NewSignal(false),
-			repo:    ui.NewSignal(""),
-			query:   ui.NewSignal(""),
-			files:   ui.NewSignalFunc([]string(nil), nil),
-			busy:    ui.NewSignal(false),
-			errText: ui.NewSignal(""),
+			open:     ui.NewSignal(false),
+			repo:     ui.NewSignal(""),
+			query:    ui.NewSignal(""),
+			selected: ui.NewSignal(""),
+			files:    ui.NewSignalFunc([]string(nil), nil),
+			busy:     ui.NewSignal(false),
+			errText:  ui.NewSignal(""),
+			rowEls:   make(map[string]ui.Element),
 		}
 	}
 	return a.quickOpenState

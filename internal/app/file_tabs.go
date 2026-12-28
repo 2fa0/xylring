@@ -45,6 +45,7 @@ type fileDiffTab struct {
 	cacheCancel      context.CancelFunc
 	evicted          bool
 	contentVer       uint64
+	focusContent     bool
 	closed           bool
 }
 
@@ -152,24 +153,46 @@ func (a *app) closeFileTab(t *repoTab, index int) {
 	if index < 0 || index >= len(t.fileTabs) {
 		return
 	}
+	activeID := 0
+	if t.contentTab > 0 && t.contentTab <= len(t.fileTabs) {
+		activeID = t.fileTabs[t.contentTab-1].id
+	}
+	closingActive := activeID != 0 && t.fileTabs[index].id == activeID
 	t.fileTabs[index].close()
 	t.fileTabs = slices.Delete(t.fileTabs, index, index+1)
-	switch {
-	case t.contentTab == index+1:
-		t.contentTab = 0
-		t.revealFileTab = true
-		if !a.hasInspectDiff(t) {
-			t.diffSidebarPinned = false
+	if !closingActive {
+		if activeID != 0 {
+			for i, tab := range t.fileTabs {
+				if tab.id == activeID {
+					t.contentTab = i + 1
+					break
+				}
+			}
 		}
-	case t.contentTab > index+1:
-		t.contentTab--
+		return
 	}
+	if len(t.fileTabs) == 0 {
+		a.returnToPrimaryContent(t)
+		return
+	}
+	// 先右后左：连续关闭时由右侧相邻标签接替，处于最右时退回左侧标签。
+	nextIdx := index
+	if nextIdx >= len(t.fileTabs) {
+		nextIdx = len(t.fileTabs) - 1
+	}
+	t.contentTab = nextIdx + 1
+	t.revealFileTab = true
+	t.fileTabs[nextIdx].focusContent = true
 }
 
 func (a *app) closeOtherFileTabs(t *repoTab, keepIndex int) {
 	defer a.updateWindowPage()
 	if keepIndex < 0 || keepIndex >= len(t.fileTabs) {
 		return
+	}
+	activeID := 0
+	if t.contentTab > 0 && t.contentTab <= len(t.fileTabs) {
+		activeID = t.fileTabs[t.contentTab-1].id
 	}
 	target := t.fileTabs[keepIndex]
 	for i, tab := range t.fileTabs {
@@ -180,6 +203,9 @@ func (a *app) closeOtherFileTabs(t *repoTab, keepIndex int) {
 	t.fileTabs = []*fileDiffTab{target}
 	t.contentTab = 1
 	t.revealFileTab = true
+	if target.id != activeID {
+		target.focusContent = true
+	}
 }
 
 func (a *app) closeRightFileTabs(t *repoTab, fromIndex int) {
@@ -194,6 +220,7 @@ func (a *app) closeRightFileTabs(t *repoTab, fromIndex int) {
 	if t.contentTab > fromIndex+1 {
 		t.contentTab = fromIndex + 1
 		t.revealFileTab = true
+		t.fileTabs[fromIndex].focusContent = true
 	}
 }
 
@@ -352,13 +379,56 @@ func openInTerminal(dir string) error {
 }
 
 func (a *app) closeCurrentTab() {
-	if t := a.activeTab(); t != nil {
-		if t.contentTab > 0 {
-			a.closeFileTab(t, t.contentTab-1)
-		} else {
-			a.closeTab(a.active)
+	t := a.activeTab()
+	if t == nil {
+		return
+	}
+	if t.contentTab > 0 {
+		a.closeFileTab(t, t.contentTab-1)
+		if t.contentTab == 0 {
+			a.blockCloseRepoOnRepeat = true
+		}
+		return
+	}
+	if a.closeTabKeyRepeat && a.blockCloseRepoOnRepeat {
+		return
+	}
+	a.closeTab(a.active)
+}
+
+func (a *app) closeFileTabFind(ft *fileDiffTab) bool {
+	if ft == nil {
+		return false
+	}
+	if ft.blameView && ft.blame != nil {
+		if ft.blame.findOpen.Peek() {
+			a.closeBlameFind(ft.blame)
+			return true
+		}
+		return false
+	}
+	if ft.fullFile {
+		if ft.fullContent.Buffer != nil {
+			sel := ft.fullContent.Selection()
+			if sel.Anchor != sel.Head {
+				ft.fullContent.Select(sel.Head, sel.Head)
+			}
+			if ft.fullContent.Run(editor.Cancel) {
+				return true
+			}
+		}
+		return false
+	}
+	if ft.diff != nil && ft.diff.BarOpen() {
+		ft.diff.Run(editor.Cancel)
+		return true
+	}
+	if ft.simple != nil {
+		if ft.simple.new.Run(editor.Cancel) || ft.simple.old.Run(editor.Cancel) {
+			return true
 		}
 	}
+	return false
 }
 
 func (tab *fileDiffTab) labels() (string, string) {
@@ -656,6 +726,12 @@ func (a *app) fileTabPane(t *repoTab, tab *fileDiffTab) {
 				ui.Text(tr("新版本 · ")+to).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.Basis(0), s.MinWidth(0), s.SingleLine(true)).Tooltip(hashHex(tab.to))
 			})
 		}
+		if tab.focusContent {
+			tab.focusContent = false
+			if tab.diff != nil {
+				tab.diff.Focus()
+			}
+		}
 		a.fileDiffContent(tab.diff, tab.simple, tab.imageDiff, tab.note, false, tab.imageViewMode, tab.imageFitActual)
 	})
 }
@@ -705,6 +781,7 @@ func (a *app) openFullFileTabAtLine(t *repoTab, filePath, rev, revLabel string, 
 		if tab.fullFile && tab.file.path == filePath && tab.fullRev == revLabel {
 			t.contentTab = i + 1
 			t.revealFileTab = true
+			tab.focusContent = true
 			if line > 0 {
 				tab.pendingLine = line
 				if !tab.evicted && tab.fullContent.Buffer != nil {
@@ -720,14 +797,15 @@ func (a *app) openFullFileTabAtLine(t *repoTab, filePath, rev, revLabel string, 
 	t.nextFileTabID++
 	f := fileChange{path: filePath}
 	newTab := &fileDiffTab{
-		id:          t.nextFileTabID,
-		file:        f,
-		fullFile:    true,
-		fullRev:     revLabel,
-		fullRevRef:  rev,
-		pendingLine: line,
-		openedAt:    time.Now(),
-		note:        "正在读取文件…",
+		id:           t.nextFileTabID,
+		file:         f,
+		fullFile:     true,
+		fullRev:      revLabel,
+		fullRevRef:   rev,
+		pendingLine:  line,
+		focusContent: true,
+		openedAt:     time.Now(),
+		note:         "正在读取文件…",
 	}
 	t.fileTabs = append(t.fileTabs, newTab)
 	t.contentTab = len(t.fileTabs)
@@ -865,8 +943,13 @@ func (a *app) fullFileTabPane(t *repoTab, tab *fileDiffTab) {
 		tab.fullContent.Font.Family = a.effectiveMonoFont()
 		tab.fullContent.Label = tab.file.path + " (" + tr(tab.fullRev) + ")"
 		tab.fullContent.RenderFindBar = renderFindBar
+		tab.fullContent.Bindings = []editor.Binding{{Key: ui.KeyEscape, Command: editor.NoCommand}}
 		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-		editor.View(&tab.fullContent).Key(fmt.Sprintf("full-editor-%d", tab.id)).Style(s.Grow(1)).Style(s.MinHeight(0))
+		ed := editor.View(&tab.fullContent).Key(fmt.Sprintf("full-editor-%d", tab.id)).Style(s.Grow(1)).Style(s.MinHeight(0))
+		if tab.focusContent {
+			tab.focusContent = false
+			ed.Focus()
+		}
 	})
 }
 
@@ -875,7 +958,7 @@ func (a *app) openFileTabFind(ft *fileDiffTab) {
 		return
 	}
 	if ft.blameView && ft.blame != nil {
-		a.toggleBlameFind(ft.blame)
+		a.openBlameFind(ft.blame)
 		return
 	}
 	if ft.fullFile {
