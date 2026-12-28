@@ -38,6 +38,24 @@ type imageInfo struct {
 	data   []byte
 }
 
+func (info *imageInfo) releasePixels() int64 {
+	if info == nil || info.img == nil || len(info.data) == 0 {
+		return 0
+	}
+	released := int64(info.width) * int64(info.height) * 4
+	info.img = nil
+	return released
+}
+
+func (info *imageInfo) ensureDecoded() {
+	if info == nil || info.img != nil || len(info.data) == 0 {
+		return
+	}
+	if src, err := ui.DecodeImage(info.data); err == nil {
+		info.img = src
+	}
+}
+
 // imageDiff 表示单张图片或新旧两张图片的对比数据。
 type imageDiff struct {
 	old *imageInfo
@@ -259,6 +277,7 @@ func (a *app) renderImageCard(key string, title string, badge string, badgeColor
 		})
 
 		// 图像展示区
+		info.ensureDecoded()
 		if info == nil || info.img == nil {
 			emptyHint(key+"-empty", emptyHintProps{Icon: iconImage, Title: tr("无图片内容")}).Style(style.Grow(1))
 			return

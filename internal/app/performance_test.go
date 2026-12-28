@@ -373,6 +373,65 @@ func BenchmarkInstallHistoryWithManySelections(b *testing.B) {
 	}
 }
 
+func BenchmarkAppendHistoryWithSelections(b *testing.B) {
+	for _, selCount := range []int{0, 30000} {
+		b.Run(fmt.Sprintf("selections=%d", selCount), func(b *testing.B) {
+			base := make([]commit, 30000)
+			index := make(map[[20]byte]int, 30200)
+			tab := newTab(1, "/unused")
+			for i := range base {
+				base[i].hash = perfHash(i)
+				index[base[i].hash] = i
+				if i < selCount {
+					tab.selection.Add(base[i].hash)
+				}
+			}
+			extra := make([]commit, 200)
+			for i := range extra {
+				extra[i].hash = perfHash(30000 + i)
+				index[extra[i].hash] = 30000 + i
+			}
+			merged := append(append([]commit(nil), base...), extra...)
+			tab.commits = base
+			tab.commitIndex = index
+			p := preparedHistory{commits: merged, index: index}
+			a := &app{}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				a.installHistoryPageMode(tab, p, true)
+			}
+		})
+	}
+}
+
+func TestInstallHistorySelectionValidationAndAppend(t *testing.T) {
+	a := &app{}
+	tab := newTab(1, "/unused")
+	h0, h1, h2 := perfHash(0), perfHash(1), perfHash(2)
+	base := []commit{{hash: h0}, {hash: h1}}
+	idx := map[[20]byte]int{h0: 0, h1: 1}
+	tab.commits = base
+	tab.commitIndex = idx
+	tab.selected = 1
+	tab.selection.Add(h0)
+	tab.selection.Add(h1)
+
+	// Append keeps all existing selections and selected row index.
+	idx[h2] = 2
+	a.installHistoryPageMode(tab, preparedHistory{commits: append(base, commit{hash: h2}), index: idx}, true)
+	if !tab.selection.PeekHas(h0) || !tab.selection.PeekHas(h1) || tab.selected != 1 {
+		t.Fatalf("append lost existing selection: len=%d selected=%d", tab.selection.PeekLen(), tab.selected)
+	}
+
+	// Full refresh (e.g. branch/filter change) prunes commits that left the result set.
+	narrow := preparedHistory{commits: []commit{{hash: h2}}, index: map[[20]byte]int{h2: 0}}
+	a.installHistory(tab, repoMeta{}, narrow)
+	if tab.selection.PeekLen() != 0 || tab.selected != -1 {
+		t.Fatalf("full refresh kept stale selection: len=%d selected=%d", tab.selection.PeekLen(), tab.selected)
+	}
+}
+
 func TestInactiveHistoryEvictionRestoresReadingPosition(t *testing.T) {
 	dir := fastHistoryRepo(t, 900)
 	cs := readQuery(t, dir, historyQuery{}, 0, 900)

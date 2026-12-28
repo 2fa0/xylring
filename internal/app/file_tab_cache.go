@@ -6,10 +6,40 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui/editor"
 )
+
+var (
+	snapshotInFlightBytes atomic.Int64
+	snapshotPeakBytes     atomic.Int64
+)
+
+func recordSnapshotBytes(delta int64) func() {
+	if delta <= 0 {
+		return func() {}
+	}
+	cur := snapshotInFlightBytes.Add(delta)
+	for {
+		peak := snapshotPeakBytes.Load()
+		if cur <= peak || snapshotPeakBytes.CompareAndSwap(peak, cur) {
+			break
+		}
+	}
+	return func() {
+		snapshotInFlightBytes.Add(-delta)
+	}
+}
+
+func snapshotMemoryStats() (inFlight, peak int64) {
+	return snapshotInFlightBytes.Load(), snapshotPeakBytes.Load()
+}
+
+func resetSnapshotPeak() {
+	snapshotPeakBytes.Store(snapshotInFlightBytes.Load())
+}
 
 // Disk backing preserves worktree snapshots even after the working file changes.
 type fileTabSnapshot struct {
@@ -49,7 +79,13 @@ func writeFileTabSnapshot(snapshot fileTabSnapshot) (string, error) {
 
 // Snapshot files are private to this process. Each field is written directly
 // so large blobs don't need a second, serialized copy in memory.
+func (s fileTabSnapshot) byteSize() int64 {
+	return int64(len(s.Old)) + int64(len(s.New)) + int64(len(s.Full)) + int64(len(s.Note))
+}
+
 func (s fileTabSnapshot) writeTo(f *os.File) error {
+	release := recordSnapshotBytes(s.byteSize())
+	defer release()
 	if err := binary.Write(f, binary.LittleEndian, [4]uint32{uint32(len(s.Old)), uint32(len(s.New)), uint32(len(s.Full)), uint32(len(s.Note))}); err != nil {
 		return err
 	}
@@ -237,6 +273,7 @@ func (a *app) restoreFileTab(t *repoTab, tab *fileDiffTab) {
 				diff, simple, imgDiff, note = prepared.materialize()
 			}
 			tab.source, tab.diff, tab.simple, tab.imageDiff, tab.fullContent, tab.fullImage, tab.note = source, diff, simple, imgDiff, state, imgInfo, note
+			tab.applyPendingLine()
 			a.trimInactiveHistory()
 		})
 	}()
