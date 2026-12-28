@@ -115,11 +115,10 @@ func (a *app) quickPull(tab *repoTab) {
 			tab.pullBusy = false
 			tab.notice = ""
 			if err != nil {
-				errMsg := strings.TrimSpace(string(out))
-				if errMsg == "" {
-					errMsg = err.Error()
+				a.setBannerErr("拉取失败: ", err, repoPath)
+				if msg := strings.TrimSpace(string(out)); msg != "" {
+					a.banner = "拉取失败: " + msg
 				}
-				a.setBanner("拉取失败: "+errMsg, "")
 				a.pendingToast = "拉取失败"
 			} else {
 				a.pendingToast = "拉取成功"
@@ -160,11 +159,10 @@ func (a *app) quickPush(tab *repoTab) {
 			tab.pushBusy = false
 			tab.notice = ""
 			if err != nil {
-				errMsg := strings.TrimSpace(string(out))
-				if errMsg == "" {
-					errMsg = err.Error()
+				a.setBannerErr("推送失败: ", err, repoPath)
+				if msg := strings.TrimSpace(string(out)); msg != "" {
+					a.banner = "推送失败: " + msg
 				}
-				a.setBanner("推送失败: "+errMsg, "")
 				a.pendingToast = "推送失败"
 			} else {
 				a.pendingToast = "推送成功"

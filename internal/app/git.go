@@ -189,9 +189,9 @@ func runGitExtraInput(ctx context.Context, dir string, limit int, extraEnv []str
 		log.Printf("git output limit exceeded repo=%q limit=%d", dir, limit)
 		err := fmt.Errorf("Git 输出超过 %d 字节，请缩小读取范围", limit)
 		if isDockerRepoPath(dir) && gitCommandWrites(args) {
-			return nil, &dockerUnknownResultError{err: err}
+			return nil, wrapGitCallError(callID, &dockerUnknownResultError{err: err})
 		}
-		return nil, err
+		return nil, wrapGitCallError(callID, err)
 	}
 	if ctx.Err() != nil {
 		status = gitCallCancelled
@@ -199,7 +199,7 @@ func runGitExtraInput(ctx context.Context, dir string, limit int, extraEnv []str
 			status = gitCallFailed
 			logGitFailure(dir, args, ctx.Err(), decodedErr)
 		}
-		return stdout.Bytes(), fmt.Errorf("git 超时或已取消：%w", ctx.Err())
+		return stdout.Bytes(), wrapGitCallError(callID, fmt.Errorf("git 超时或已取消：%w", ctx.Err()))
 	}
 	// git diff --no-index returns 1 for a successful comparison with changes.
 	if err != nil && len(args) > 1 && args[0] == "diff" && args[1] == "--no-index" {
@@ -213,18 +213,18 @@ func runGitExtraInput(ctx context.Context, dir string, limit int, extraEnv []str
 		logGitFailure(dir, args, err, decodedErr)
 		// Git 缺席或不可执行时保住错误类型：上层据此区分“缺 Git”和“仓库有问题”。
 		if isGitUnavailable(err) {
-			return nil, err
+			return nil, wrapGitCallError(callID, err)
 		}
 		// 容器层失败已经翻译过（缺 Docker、容器停了、路径不存在），
 		// 不能再用原始 stderr 覆盖成一句 daemon 内部错误。
 		if isDockerUnavailable(err) || dockerTargetMessage(err) {
-			return stdout.Bytes(), err
+			return stdout.Bytes(), wrapGitCallError(callID, err)
 		}
 		msg := strings.TrimSpace(string(decodedErr))
 		if msg == "" {
 			msg = err.Error()
 		}
-		return stdout.Bytes(), errors.New(trimMsg(msg))
+		return stdout.Bytes(), wrapGitCallErrorWithExit(callID, exit, errors.New(trimMsg(msg)))
 	}
 	status = gitCallOK
 	return stdout.Bytes(), nil

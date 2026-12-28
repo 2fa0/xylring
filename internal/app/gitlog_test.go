@@ -118,6 +118,16 @@ func TestGitLogSummarizeOutput(t *testing.T) {
 			t.Fatalf("binary %v: %+v", b, out)
 		}
 	}
+	// 输出文本也做脱敏，且截断边界处的凭据不会泄漏。
+	secret := "ghp_boundarySecret987654321"
+	payload := strings.Repeat("a", 20) + "--token=" + secret + " tail"
+	out := summarizeGitOutput([]byte(payload), 32)
+	if !out.Truncated || out.Bytes != len(payload) {
+		t.Fatalf("expected truncated output: %+v", out)
+	}
+	if strings.Contains(out.Text, "boundarySecret") {
+		t.Fatalf("secret leaked across truncation boundary: %q", out.Text)
+	}
 	// 文本截断到 limit，字节数仍是真实的。
 	big := []byte(strings.Repeat("a", 40<<10))
 	cut := summarizeGitOutput(big, gitLogTextLimit)
@@ -134,6 +144,38 @@ func TestGitLogSummarizeOutput(t *testing.T) {
 	stream := summarizeGitOutput(big, 0)
 	if stream.Text != "" || stream.Bytes != len(big) || stream.Binary || stream.Truncated {
 		t.Fatalf("streamed: %+v", stream)
+	}
+}
+
+func TestGitLogErrorLinksExactConcurrentCall(t *testing.T) {
+	resetGitLog(t)
+	prevOpen := gitLogView.open.Peek()
+	prevSel := gitLogView.selected.Peek()
+	prevEntries := gitLogView.entries.Peek()
+	t.Cleanup(func() {
+		gitLogView.open.Set(prevOpen)
+		gitLogView.selected.Set(prevSel)
+		gitLogView.entries.Set(prevEntries)
+	})
+	dir := t.TempDir()
+	id1 := gitLog.Begin(dir, []string{"fetch", "origin"})
+	id2 := gitLog.Begin(dir, []string{"push", "origin"})
+	gitLog.Finish(id1, gitCallFailed, 10*time.Millisecond, 128, nil, []byte("fatal: Authorization: Basic c2VjcmV0"))
+	gitLog.Finish(id2, gitCallFailed, 20*time.Millisecond, 1, nil, []byte("error: second failure"))
+
+	err1 := wrapGitCallError(id1, errors.New("fatal: Authorization: Basic c2VjcmV0"))
+	a := &app{}
+	a.setBannerErr("获取失败: ", err1, dir)
+	if a.bannerCallID != id1 {
+		t.Fatalf("bannerCallID = %d, want %d", a.bannerCallID, id1)
+	}
+	a.openGitLogCall(dir, a.bannerCallID)
+	if got := gitLogView.selected.Peek(); got != id1 {
+		t.Fatalf("selected = %d, want %d (must not fall back to later failure %d)", got, id1, id2)
+	}
+	entry, ok := gitLog.Entry(id1)
+	if !ok || strings.Contains(entry.Err.Text, "c2VjcmV0") {
+		t.Fatalf("expected redacted entry for id1, got %+v ok=%v", entry, ok)
 	}
 }
 

@@ -157,6 +157,59 @@ func (l *GitLogStore) Entries(dir string) []GitCall {
 	return out
 }
 
+// GitCallError 把一次失败的 Git 调用记录 ID 与退出码挂在错误上，
+// 并发命令里即使另一条命令稍后也失败，横幅仍能精确跳到出错的那条记录。
+type GitCallError struct {
+	ID       uint64
+	ExitCode int
+	Err      error
+}
+
+func (e *GitCallError) Error() string { return e.Err.Error() }
+func (e *GitCallError) Unwrap() error { return e.Err }
+
+func WrapGitCallError(id uint64, err error) error {
+	return WrapGitCallErrorWithExit(id, 0, err)
+}
+
+func WrapGitCallErrorWithExit(id uint64, exit int, err error) error {
+	if id == 0 || err == nil {
+		return err
+	}
+	return &GitCallError{ID: id, ExitCode: exit, Err: err}
+}
+
+func GitCallID(err error) uint64 {
+	var e *GitCallError
+	if errors.As(err, &e) {
+		return e.ID
+	}
+	return 0
+}
+
+func GitCallExitCode(err error) int {
+	var e *GitCallError
+	if errors.As(err, &e) && e.ExitCode != 0 {
+		return e.ExitCode
+	}
+	return GitExitCode(err)
+}
+
+// Entry 返回指定 ID 的记录副本；已经被裁掉或清空时返回 false。
+func (l *GitLogStore) Entry(id uint64) (GitCall, bool) {
+	if id == 0 {
+		return GitCall{}, false
+	}
+	l.Mu.Lock()
+	defer l.Mu.Unlock()
+	for _, c := range l.Calls {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return GitCall{}, false
+}
+
 // LastFailure 是最近一条失败或取消的调用，横幅的「查看 Git 日志」靠它决定出不出现。
 func (l *GitLogStore) LastFailure(dir string) (GitCall, bool) {
 	for _, c := range l.Entries(dir) {
@@ -186,10 +239,22 @@ func SummarizeGitOutput(b []byte, limit int) GitCallOutput {
 		return out
 	}
 	if len(b) > limit {
-		b = TrimUTF8Prefix(b[:limit])
+		// 先多看一小段再脱敏，避免凭据刚好跨在 limit 边界上漏掉后半段；
+		// 脱敏结果仍按 limit 截断，保持展示与复制规则一致。
+		probe := b
+		if maxProbe := limit + 256; len(probe) > maxProbe {
+			probe = probe[:maxProbe]
+		}
+		redacted := RedactGitText(string(TrimUTF8Prefix(probe)))
+		rb := []byte(redacted)
+		if len(rb) > limit {
+			rb = TrimUTF8Prefix(rb[:limit])
+		}
+		out.Text = string(rb)
 		out.Truncated = true
+		return out
 	}
-	out.Text = string(b)
+	out.Text = RedactGitText(string(b))
 	return out
 }
 

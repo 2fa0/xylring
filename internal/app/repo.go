@@ -49,6 +49,20 @@ func (a *app) post(fn func()) {
 func (a *app) setBanner(msg, path string) {
 	a.banner = msg
 	a.bannerPath = path
+	a.bannerCallID = 0
+}
+
+func (a *app) setBannerErr(prefix string, err error, path string) {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	if prefix != "" {
+		msg = prefix + msg
+	}
+	a.banner = msg
+	a.bannerPath = path
+	a.bannerCallID = gitCallID(err)
 }
 
 // bannerWithoutLocation 去掉消息尾部的位置：调用方已经把仓库路径单列一行，
@@ -67,12 +81,24 @@ func bannerWithoutLocation(msg, path string) string {
 	return msg
 }
 
-// gitLogBannerButton 打开命令日志，选中最近一条失败。它只在这次会话真的有过
-// Git 调用失败时出现：磁盘错误、会话保存失败这类横幅背后没有可看的命令。
+// gitLogBannerButton 打开命令日志：优先定位到当前横幅对应的调用 ID，
+// 否则退回到该仓库最近一条失败。它只在这次会话真的有过可定位的记录时出现。
 func (a *app) gitLogBannerButton() {
 	dir := ""
 	if a.bannerPath != "" {
 		dir = a.bannerPath
+	}
+	targetID := a.bannerCallID
+	if targetID != 0 {
+		if call, ok := gitLog.Entry(targetID); ok {
+			if dir == "" {
+				dir = call.Dir
+			}
+			ui.Button(tr("查看 Git 日志")).Key("banner-git-log").OnClick(func() {
+				a.openGitLogCall(dir, targetID)
+			})
+			return
+		}
 	}
 	if _, ok := gitLog.LastFailure(dir); !ok {
 		return
@@ -318,6 +344,11 @@ func (a *app) openPath(path string) {
 }
 
 func (a *app) refresh(t *repoTab) {
+	if t != nil {
+		t.fsWatchDirty = false
+		t.fsWatchGitMeta = false
+		t.nextRepoCheck = time.Time{}
+	}
 	a.reload(t)
 	a.rescanFound()
 }
@@ -740,6 +771,7 @@ func (a *app) activate(i int) {
 	defer a.updateWindowPage()
 	if a.active != i {
 		if old := a.activeTab(); old != nil {
+			old.stopFSWatcher()
 			old.stopHistory()
 			old.generation++
 			old.loading = false
@@ -764,6 +796,7 @@ func (a *app) closeTab(i int) {
 		a.consumePreservedRepo(a.tabs[i].path)
 	}
 	a.tabs[i].closed = true
+	a.tabs[i].stopFSWatcher()
 	a.tabs[i].cancel()
 	a.closeAllFileTabs(a.tabs[i])
 	a.tabs = slices.Delete(a.tabs, i, i+1)
@@ -1041,7 +1074,7 @@ func (a *app) loadMore(t *repoTab) {
 			prepared.commits = append(t.commits, prepared.commits...)
 			prepared.index = t.commitIndex
 			prepared.bytes += t.historyBytes
-			a.installHistoryPage(t, prepared)
+			a.installHistoryPageMode(t, prepared, true)
 		})
 	}()
 }
@@ -1104,6 +1137,10 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 }
 
 func (a *app) installHistoryPage(t *repoTab, p preparedHistory) {
+	a.installHistoryPageMode(t, p, false)
+}
+
+func (a *app) installHistoryPageMode(t *repoTab, p preparedHistory, preserveSelection bool) {
 	selected := zeroHash
 	if item := t.rowData(t.selected); item != nil {
 		selected = item.hash
@@ -1111,9 +1148,11 @@ func (a *app) installHistoryPage(t *repoTab, p preparedHistory) {
 	t.graph, t.authors, t.commitIndex, t.historyBytes = p.graph, p.authors, p.index, p.bytes
 	t.commits = p.commits
 	t.selected = t.rowIndex(selected)
-	for _, hash := range t.selection.PeekKeys() {
-		if t.rowIndex(hash) < 0 {
-			t.selection.Delete(hash)
+	if !preserveSelection {
+		for _, hash := range t.selection.PeekKeys() {
+			if t.rowIndex(hash) < 0 {
+				t.selection.Delete(hash)
+			}
 		}
 	}
 	t.publishCommitRows()

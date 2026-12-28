@@ -102,7 +102,7 @@ func (a *app) quickFetch(tab *repoTab) {
 					tab.notice = ""
 				}
 				if !canceled {
-					a.setBanner(err.Error(), repo)
+					a.setBannerErr("", err, repo)
 				}
 				return
 			}

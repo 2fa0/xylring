@@ -22,6 +22,15 @@ var gitLogView = &gitLogState{
 
 // openGitLog 打开面板。dir 为空时取活动仓库；selectFailure 选中最近一条失败。
 func (a *app) openGitLog(dir string, selectFailure bool) {
+	a.openGitLogTarget(dir, 0, selectFailure)
+}
+
+// openGitLogCall 打开面板并定位到指定的命令记录 ID（并发失败时仍不会跳错）。
+func (a *app) openGitLogCall(dir string, callID uint64) {
+	a.openGitLogTarget(dir, callID, callID == 0)
+}
+
+func (a *app) openGitLogTarget(dir string, callID uint64, selectFailure bool) {
 	if dir == "" {
 		if t := a.activeTab(); t != nil {
 			dir = t.path
@@ -30,7 +39,15 @@ func (a *app) openGitLog(dir string, selectFailure bool) {
 	p := gitLogView
 	entries := gitLog.Entries(dir)
 	var selected uint64
-	if selectFailure {
+	if callID != 0 {
+		for _, call := range entries {
+			if call.ID == callID {
+				selected = call.ID
+				break
+			}
+		}
+	}
+	if selected == 0 && selectFailure {
 		for _, call := range entries {
 			if call.Status == gitCallFailed || call.Status == gitCallCancelled {
 				selected = call.ID
@@ -155,6 +172,9 @@ func (a *app) gitLogOutput(call gitCall, part, title string, out gitCallOutput, 
 		return
 	case out.Truncated:
 		text += "\n" + fmt.Sprintf(tr("已截断，共 %d 字节"), out.Bytes)
+	}
+	if copyable {
+		text = redactGitText(text)
 	}
 	key := fmt.Sprintf("git-log-%d-%s", call.ID, part)
 	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {

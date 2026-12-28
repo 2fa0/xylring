@@ -82,6 +82,7 @@ type app struct {
 	picking            bool
 	banner             string
 	bannerPath         string
+	bannerCallID       uint64
 	pendingToast       string
 	recoveredDrafts    []savedRepo
 	draftRecoveryIndex int
@@ -1175,19 +1176,28 @@ func (a *app) globalAlertBanner(tab *repoTab) {
 		Danger.Alpha(0.1)), s.BorderWidth(1), s.BorderColor(s.Palette.
 		Danger.Alpha(0.28)), s.Radius(t.Radius), s.NoShrink(true)).Style(a.enterIn("global-alert-banner")).Children(func() {
 		ui.Icon(iconAlertCircle).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Danger), s.NoShrink(true))
+		rawBanner := redactGitText(trMessage(a.banner))
+		if location != "" {
+			rawBanner = rawBanner + "\n" + location
+		}
+		bannerOut := summarizeGitOutput([]byte(rawBanner), gitLogTextLimit)
+		displayText := bannerOut.Text
+		if displayText == "" {
+			displayText = redactGitText(trMessage(a.banner))
+		}
+		displayHeadline := displayText
+		if location != "" {
+			displayHeadline = strings.TrimSuffix(displayText, "\n"+location)
+		}
 		ui.Column().Key("global-alert-text").Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(trMessage(a.banner)).Style(s.FontSize(13), s.TextColor(s.Palette.Danger), s.MinWidth(0))
+			ui.Text(displayHeadline).Style(s.FontSize(13), s.TextColor(s.Palette.Danger), s.MinWidth(0))
 			if location != "" {
 				// TODO(mygo 1.0): .TextColor(s.Palette.Danger.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(location).Style(s.FontSize(11.5), s.Font(currentMonoFont()), s.TextColor(s.Palette.Danger.Alpha(0.75)), s.SingleLine(true), s.MinWidth(0)).Tooltip(repoLocationTooltip(a.bannerPath))
 			}
 		})
 		a.gitLogBannerButton()
-		copyText := a.banner
-		if location != "" {
-			copyText = a.banner + "\n" + location
-		}
-		copyIconButton("banner-copy-err", tr("复制错误信息"), copyText)
+		copyIconButton("banner-copy-err", tr("复制错误信息"), displayText)
 		closeIconButton("banner-close", tr("关闭提示")).OnClick(func() { a.setBanner("", "") })
 	})
 }
@@ -1377,6 +1387,7 @@ func Run(assets Assets) {
 			}
 			for _, tab := range a.tabs {
 				tab.closed = true
+				tab.stopFSWatcher()
 				tab.cancel()
 				a.closeAllFileTabs(tab)
 			}

@@ -78,11 +78,15 @@ var (
 	gitCommandUsesRemoteSlot = gitx.GitCommandUsesRemoteSlot
 	acquireRepoLanes         = gitx.AcquireRepoLanes
 
-	summarizeGitOutput = gitx.SummarizeGitOutput
-	trimUTF8Prefix     = gitx.TrimUTF8Prefix
-	redactGitArgs      = gitx.RedactGitArgs
-	redactGitText      = gitx.RedactGitText
-	gitExitCode        = gitx.GitExitCode
+	summarizeGitOutput       = gitx.SummarizeGitOutput
+	trimUTF8Prefix           = gitx.TrimUTF8Prefix
+	redactGitArgs            = gitx.RedactGitArgs
+	redactGitText            = gitx.RedactGitText
+	gitExitCode              = gitx.GitExitCode
+	wrapGitCallError         = gitx.WrapGitCallError
+	wrapGitCallErrorWithExit = gitx.WrapGitCallErrorWithExit
+	gitCallID                = gitx.GitCallID
+	gitCallExitCode          = gitx.GitCallExitCode
 
 	parseWSLUNCPath                  = gitx.ParseWSLUNCPath
 	formatWSLUNCPath                 = gitx.FormatWSLUNCPath
