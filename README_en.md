@@ -7,6 +7,7 @@
   Track AI commit volume, model/agent provenance, cross-repo boards, and lingering worktrees—without opening a heavy IDE.
 </p>
 <p align="center">
+  <a href="https://2fa0.github.io/xylring/en/">Website</a> •
   <a href="#-why-xylring">Why Xylring</a> •
   <a href="#-key-features">Features</a> •
   <a href="#-installation">Installation</a> •

@@ -7,6 +7,7 @@
   不用打开重型 IDE，一眼看清 AI 提交量、模型/Agent 归属、跨项目看板与尚未清理的 Worktree。
 </p>
 <p align="center">
+  <a href="https://2fa0.github.io/xylring/">官网</a> •
   <a href="#-为什么做-xylring">设计初衷</a> •
   <a href="#-核心特性">核心特性</a> •
   <a href="#-安装方式">安装方式</a> •
