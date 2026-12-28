@@ -247,12 +247,19 @@ func (a *app) isCodeReadingMode(tab *repoTab) bool {
 	if a.showBoard || a.annual.open || a.showHome || tab == nil {
 		return false
 	}
+	if a.isReviewMode(tab) {
+		return true
+	}
 	return tab.contentTab > 0 || a.hasInspectDiff(tab)
 }
 
 func (a *app) toggleSidebar() {
 	defer a.updateWindowPage()
 	tab := a.activeTab()
+	if a.isReviewMode(tab) {
+		a.reviewToggleSidebar(tab)
+		return
+	}
 	if a.isCodeReadingMode(tab) {
 		if tab.contentTab == 0 && tab.diffMaximized {
 			tab.diffMaximized = false
@@ -272,6 +279,12 @@ func (a *app) toggleSidebar() {
 }
 
 func (a *app) repoSidebarVisible(winW float32, tab *repoTab) bool {
+	if a.isReviewMode(tab) {
+		if len(a.found) == 0 && len(a.tabs) == 0 {
+			return false
+		}
+		return a.reviewLayoutFor(winW, tab).sidebarInline
+	}
 	if !a.showRepoSidebar() {
 		return false
 	}
@@ -288,6 +301,9 @@ func (a *app) hasInspectBottom(tab *repoTab) bool {
 }
 
 func (a *app) hasInspectDiff(tab *repoTab) bool {
+	if a.reviewModeV2 {
+		return false
+	}
 	return a.hasInspectBottom(tab) && (tab.diffOpen || tab.comparison != nil)
 }
 

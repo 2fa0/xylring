@@ -65,6 +65,10 @@ func (t *repoTab) clearPendingFileTab() {
 }
 
 func (a *app) openFileTabAt(t *repoTab, i int) {
+	if a.reviewModeV2 {
+		a.openReviewFromInspectFile(t, i)
+		return
+	}
 	if t.compareLoading || i < 0 || i >= len(t.compareFiles) {
 		return
 	}

@@ -30,8 +30,20 @@ func (a *app) graphScreen() {
 		ws := ui.Column().Key("workspace-main").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 		ws.Children(func() {
 			if tab != nil {
-				a.fileTabBar(tab)
+				if !a.reviewModeV2 {
+					a.fileTabBar(tab)
+				}
 				a.globalAlertBanner(tab)
+				if a.isReviewMode(tab) {
+					a.lastGraphTabID = tab.id
+					a.lastGraphWasDiff = true
+					if !tab.unavailable {
+						a.dockerWriteGuardBanner(tab)
+						a.operationBanner(tab)
+					}
+					a.reviewScreen(tab)
+					return
+				}
 				if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
 					a.lastGraphTabID = tab.id
 					a.lastGraphWasDiff = true

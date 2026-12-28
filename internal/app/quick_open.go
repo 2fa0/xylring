@@ -113,7 +113,12 @@ func (a *app) quickOpenModal() {
 	p := a.ensureQuickOpen()
 	size := ui.Current().Size()
 	currentMatches := func(files []string, raw string) ([]string, []paletteNavItem) {
-		matches := filterRepoFiles(files, raw, 80)
+		var matches []string
+		if a.reviewModeV2 {
+			matches = quickOpenMatchesForTab(a.tabByPath(p.repo.Peek()), files, raw, 80)
+		} else {
+			matches = filterRepoFiles(files, raw, 80)
+		}
 		nav := make([]paletteNavItem, len(matches))
 		for i, fp := range matches {
 			nav[i] = paletteNavItem{id: fp, enabled: true}
@@ -123,6 +128,10 @@ func (a *app) quickOpenModal() {
 	jump := func(filePath string, line int) {
 		p.open.Set(false)
 		if t := a.tabByPath(p.repo.Peek()); t != nil {
+			if a.reviewModeV2 {
+				a.openQuickOpenFileInReview(t, filePath, line)
+				return
+			}
 			if t.sourceMode && t.contentTab == 0 {
 				a.jumpToSourceFile(t, filePath, line, true)
 				return

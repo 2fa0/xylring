@@ -1,0 +1,694 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+const (
+	reviewCacheMaxEntries = 24
+	reviewCacheMaxBytes   = 12 << 20
+)
+
+type reviewCacheKey struct {
+	repoKey          string
+	targetKey        string
+	contentGen       uint64
+	ignoreWhitespace bool
+	diffLayout       int
+}
+
+type reviewCacheEntry struct {
+	key         reviewCacheKey
+	oldData     []byte
+	newData     []byte
+	sourceData  []byte
+	note        string
+	errText     string
+	imageDiff   *imageDiff
+	singleImage *imageInfo
+	blameLines  []blameLine
+	blameRev    string
+	blamePath   string
+	sizeBytes   int64
+}
+
+type reviewContentCache struct {
+	maxEntries int
+	maxBytes   int64
+	totalBytes int64
+	entries    []*reviewCacheEntry // MRU at index 0
+}
+
+func newReviewContentCache(maxEntries int, maxBytes int64) *reviewContentCache {
+	if maxEntries <= 0 {
+		maxEntries = reviewCacheMaxEntries
+	}
+	if maxBytes <= 0 {
+		maxBytes = reviewCacheMaxBytes
+	}
+	return &reviewContentCache{
+		maxEntries: maxEntries,
+		maxBytes:   maxBytes,
+	}
+}
+
+func (c *reviewContentCache) get(key reviewCacheKey) (*reviewCacheEntry, bool) {
+	if c == nil {
+		return nil, false
+	}
+	for i, e := range c.entries {
+		if e.key == key {
+			if i > 0 {
+				copy(c.entries[1:i+1], c.entries[0:i])
+				c.entries[0] = e
+			}
+			return e, true
+		}
+	}
+	return nil, false
+}
+
+func (c *reviewContentCache) put(entry *reviewCacheEntry) {
+	if c == nil || entry == nil {
+		return
+	}
+	if entry.sizeBytes <= 0 {
+		entry.sizeBytes = int64(len(entry.oldData)) + int64(len(entry.newData)) + int64(len(entry.sourceData)) + int64(len(entry.note)) + 256
+	}
+	for i, existing := range c.entries {
+		if existing.key == entry.key {
+			c.totalBytes -= existing.sizeBytes
+			c.entries = slices.Delete(c.entries, i, i+1)
+			break
+		}
+	}
+	c.entries = slices.Insert(c.entries, 0, entry)
+	c.totalBytes += entry.sizeBytes
+	for len(c.entries) > c.maxEntries || (len(c.entries) > 1 && c.totalBytes > c.maxBytes) {
+		last := c.entries[len(c.entries)-1]
+		c.totalBytes -= last.sizeBytes
+		c.entries = c.entries[:len(c.entries)-1]
+	}
+}
+
+func (c *reviewContentCache) invalidateRepo(repoKey string) {
+	if c == nil {
+		return
+	}
+	kept := c.entries[:0]
+	var total int64
+	for _, e := range c.entries {
+		if e.key.repoKey == repoKey {
+			continue
+		}
+		kept = append(kept, e)
+		total += e.sizeBytes
+	}
+	c.entries = kept
+	c.totalBytes = total
+}
+
+type reviewReaderState struct {
+	loading     bool
+	loadCancel  context.CancelFunc
+	targetKey   string
+	view        reviewViewKind
+	diff        *editor.DiffState
+	simpleDiff  *simpleDiff
+	imageDiff   *imageDiff
+	sourceState editor.State
+	singleImage *imageInfo
+	blame       *blameTabState
+	note        string
+	errText     string
+	contentVer  uint64
+	cache       *reviewContentCache
+	lastLine    int
+	imageMode   int
+	imageActual bool
+}
+
+func (r *reviewReaderState) ensureCache() *reviewContentCache {
+	if r.cache == nil {
+		r.cache = newReviewContentCache(reviewCacheMaxEntries, reviewCacheMaxBytes)
+	}
+	return r.cache
+}
+
+func (r *reviewReaderState) cancelLoad() {
+	if r.loadCancel != nil {
+		r.loadCancel()
+		r.loadCancel = nil
+	}
+}
+
+func (r *reviewReaderState) clearContent() {
+	r.diff = nil
+	r.simpleDiff = nil
+	r.imageDiff = nil
+	r.sourceState = editor.State{}
+	r.singleImage = nil
+	r.blame = nil
+	r.note = ""
+	r.errText = ""
+}
+
+// resolveReviewSourceVersion returns which version of the file should be shown in Source/Blame.
+// For deleted files, Source and Blame point to the old side (baseRev).
+func resolveReviewSourceVersion(target reviewFileTarget) reviewVersionRef {
+	if target.status == "D" || target.currentSide == reviewSideOld {
+		if target.baseRev.kind != "" && target.baseRev.kind != "empty" {
+			return target.baseRev
+		}
+	}
+	if target.targetRev.kind != "" && target.targetRev.kind != "empty" {
+		return target.targetRev
+	}
+	return target.baseRev
+}
+
+func resolveReviewDiffEndpoints(target reviewFileTarget) (base, head reviewVersionRef) {
+	if target.compareActive {
+		return target.compareBase, target.compareTarget
+	}
+	return target.baseRev, target.targetRev
+}
+
+func readReviewVersion(ctx context.Context, repoPath string, ref reviewVersionRef) ([]byte, string, error) {
+	switch ref.kind {
+	case "", "empty":
+		return nil, "", nil
+	case "worktree":
+		return readWorktreeFile(ctx, repoPath, ref.path)
+	case "index":
+		return readIndexBlob(ctx, repoPath, ref.path)
+	case "commit":
+		if ref.hash == zeroHash {
+			return nil, "", nil
+		}
+		return readBlob(ctx, repoPath, hashHex(ref.hash), ref.path)
+	default:
+		return nil, "", nil
+	}
+}
+
+func (a *app) captureReviewReadingPos(tab *repoTab) reviewReadingPos {
+	if tab == nil {
+		return reviewReadingPos{}
+	}
+	pos := reviewReadingPos{line: tab.reader.lastLine}
+	cur, ok := tab.nav.currentEntry()
+	if !ok || cur.mode != workspaceModeReview {
+		return pos
+	}
+	switch cur.target.view {
+	case reviewViewSource:
+		if tab.reader.sourceState.Buffer != nil {
+			pos.line = tab.reader.sourceState.Buffer.Pos(tab.reader.sourceState.Cursor()).Line + 1
+		}
+	case reviewViewBlame:
+		if tab.reader.blame != nil && tab.reader.blame.focusLine != nil {
+			if fl := tab.reader.blame.focusLine.Peek(); fl > 0 {
+				pos.line = fl
+			}
+		}
+	}
+	if pos.line > 0 {
+		tab.reader.lastLine = pos.line
+	}
+	return pos
+}
+
+func (a *app) applyReviewReadingPos(tab *repoTab, pos reviewReadingPos) {
+	if tab == nil || pos.line <= 0 {
+		return
+	}
+	tab.reader.lastLine = pos.line
+	targetLine := pos.line - 1
+	if tab.reader.sourceState.Buffer != nil {
+		tab.reader.sourceState.GoTo(editor.Pos{Line: targetLine})
+		tab.reader.sourceState.ScrollTo(targetLine)
+	}
+	if tab.reader.blame != nil {
+		if tab.reader.blame.focusLine != nil {
+			tab.reader.blame.focusLine.Set(pos.line)
+		}
+		tab.reader.blame.scrollToLine(pos.line)
+	}
+}
+
+func (a *app) loadReviewTarget(tab *repoTab) {
+	if tab == nil {
+		return
+	}
+	cur, ok := tab.nav.currentEntry()
+	if !ok || cur.mode != workspaceModeReview {
+		return
+	}
+	target := cur.target
+	layout := a.reviewLayoutFor(0, tab)
+	req := tab.nav.beginLoad(tab.id, target.key(), tab.nav.contentRev, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
+	cacheKey := reviewCacheKey{
+		repoKey:          tab.nav.repoKey,
+		targetKey:        target.key(),
+		contentGen:       tab.nav.contentRev,
+		ignoreWhitespace: a.diffIgnoreWhitespace,
+		diffLayout:       layout.effectiveDiffLayout,
+	}
+	tab.reader.cancelLoad()
+	tab.reader.targetKey = target.key()
+	tab.reader.view = target.view
+
+	// Cache hit path: apply synchronously.
+	if cached, hit := tab.reader.ensureCache().get(cacheKey); hit {
+		tab.reader.loading = false
+		a.applyReviewCacheEntry(tab, target, cached, cur.pos, layout)
+		a.updateWindowPage()
+		return
+	}
+
+	tab.reader.loading = true
+	tab.reader.clearContent()
+	repoPath := tab.path
+	ignoreWS := a.diffIgnoreWhitespace
+	diffLayout := layout.effectiveDiffLayout
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	tab.reader.loadCancel = cancel
+
+	go func() {
+		defer cancel()
+		entry := a.fetchReviewCacheEntry(ctx, repoPath, target, cacheKey, ignoreWS, diffLayout)
+		a.post(func() {
+			if tab.closed || !tab.nav.matchesLoad(req) {
+				return
+			}
+			tab.reader.loading = false
+			if entry.errText == "" {
+				tab.reader.ensureCache().put(entry)
+			}
+			a.applyReviewCacheEntry(tab, target, entry, cur.pos, a.reviewLayoutFor(0, tab))
+			a.updateWindowPage()
+		})
+	}()
+}
+
+func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target reviewFileTarget, key reviewCacheKey, ignoreWS bool, diffLayout int) *reviewCacheEntry {
+	entry := &reviewCacheEntry{key: key}
+	switch target.view {
+	case reviewViewDiff:
+		baseRef, headRef := resolveReviewDiffEndpoints(target)
+		oldBytes, oldNote, oldErr := readReviewVersion(ctx, repoPath, baseRef)
+		if oldErr != nil {
+			entry.errText = oldErr.Error()
+			return entry
+		}
+		newBytes, newNote, newErr := readReviewVersion(ctx, repoPath, headRef)
+		if newErr != nil {
+			entry.errText = newErr.Error()
+			return entry
+		}
+		if oldNote != "" {
+			entry.note = oldNote
+			return entry
+		}
+		if newNote != "" {
+			entry.note = newNote
+			return entry
+		}
+		if isImageFile(target.path) || isImageFile(target.oldPath) {
+			var oldInfo, newInfo *imageInfo
+			if len(oldBytes) > 0 {
+				oldInfo, _ = decodeImageInfo(oldBytes, target.oldPath)
+			}
+			if len(newBytes) > 0 {
+				newInfo, _ = decodeImageInfo(newBytes, target.path)
+			}
+			entry.imageDiff = &imageDiff{
+				old: oldInfo,
+				new: newInfo,
+			}
+			entry.sizeBytes = int64(len(oldBytes) + len(newBytes))
+			return entry
+		}
+		entry.oldData = oldBytes
+		entry.newData = newBytes
+		entry.sizeBytes = int64(len(oldBytes) + len(newBytes))
+		return entry
+
+	case reviewViewSource:
+		ver := resolveReviewSourceVersion(target)
+		data, note, err := readReviewVersion(ctx, repoPath, ver)
+		if err != nil {
+			entry.errText = err.Error()
+			return entry
+		}
+		if note != "" {
+			entry.note = note
+			return entry
+		}
+		if isImageFile(ver.path) && len(data) > 0 {
+			info, decErr := decodeImageInfo(data, ver.path)
+			if decErr != nil {
+				entry.note = fmt.Sprintf(tr("图片解码失败：%v"), decErr)
+				return entry
+			}
+			entry.singleImage = info
+			entry.sizeBytes = int64(len(data))
+			return entry
+		}
+		entry.sourceData = data
+		entry.sizeBytes = int64(len(data))
+		return entry
+
+	case reviewViewBlame:
+		ver := resolveReviewSourceVersion(target)
+		rev := ""
+		if ver.kind == "commit" && ver.hash != zeroHash {
+			rev = hashHex(ver.hash)
+		}
+		lines, err := queryInlineBlame(ctx, repoPath, rev, ver.path, ignoreWS, true)
+		if err != nil {
+			entry.errText = err.Error()
+			return entry
+		}
+		entry.blameLines = lines
+		entry.blameRev = rev
+		entry.blamePath = ver.path
+		entry.sizeBytes = int64(len(lines) * 96)
+		return entry
+	}
+	return entry
+}
+
+func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry *reviewCacheEntry, pos reviewReadingPos, layout reviewLayoutPlan) {
+	tab.reader.clearContent()
+	tab.reader.targetKey = target.key()
+	tab.reader.view = target.view
+	tab.reader.note = entry.note
+	tab.reader.errText = entry.errText
+	tab.reader.contentVer++
+
+	if entry.errText != "" || entry.note != "" {
+		return
+	}
+
+	switch target.view {
+	case reviewViewDiff:
+		if entry.imageDiff != nil {
+			tab.reader.imageDiff = entry.imageDiff
+			return
+		}
+		src := fileDiffSource{
+			old: entry.oldData,
+			new: entry.newData,
+		}
+		payload, prepErr := src.prepareData(context.Background(), target.path, a.diffIgnoreWhitespace)
+		if prepErr != nil {
+			tab.reader.errText = prepErr.Error()
+			return
+		}
+		d, simple, img, note := payload.materialize()
+		if note != "" {
+			tab.reader.note = note
+			return
+		}
+		if img != nil {
+			tab.reader.imageDiff = img
+			return
+		}
+		if d != nil {
+			a.prepareDiffState(d)
+			if layout.effectiveDiffLayout == 1 {
+				d.Layout = editor.DiffUnified
+			} else {
+				d.Layout = editor.DiffSplit
+			}
+			tab.reader.diff = d
+		}
+		tab.reader.simpleDiff = simple
+
+	case reviewViewSource:
+		if entry.singleImage != nil {
+			tab.reader.singleImage = entry.singleImage
+			return
+		}
+		ver := resolveReviewSourceVersion(target)
+		buf := editor.NewBuffer(string(entry.sourceData))
+		buf.SetLanguage(editor.LanguageFor(ver.path))
+		tab.reader.sourceState = editor.State{
+			Buffer:   buf,
+			ReadOnly: true,
+			Label:    ver.path,
+		}
+
+	case reviewViewBlame:
+		b := newBlameTabState(tab.path, entry.blameRev, entry.blamePath, pos.line)
+		b.busy.Set(false)
+		b.lines.Set(entry.blameLines)
+		minT, maxT := computeBlameGroups(entry.blameLines)
+		b.minTime.Set(minT)
+		b.maxTime.Set(maxT)
+		b.maxCols.Set(maxDisplayLineCols(entry.blameLines, 4))
+		tab.reader.blame = b
+	}
+
+	a.applyReviewReadingPos(tab, pos)
+}
+
+func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
+	c := ui.Current()
+	th := c.Theme()
+	cur, hasCur := tab.nav.currentEntry()
+	if !hasCur || cur.mode != workspaceModeReview {
+		emptyHint("review-reader-empty", emptyHintProps{
+			Icon:  iconFileText,
+			Title: tr("选择一个文件开始审查"),
+		}).Style(style.Grow(1))
+		return
+	}
+
+	if tab.reader.loading {
+		busyBlock("review-reader-loading", tr("正在读取文件…"), "").Style(style.Grow(1))
+		return
+	}
+	if tab.reader.errText != "" {
+		ui.Column().Key("review-reader-err").Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(24), style.Gap(10)).Children(func() {
+			ui.Text(trMessage(tab.reader.errText)).Style(style.FontSize(13), style.TextColor(style.Palette.Danger), style.TextAlign(style.Center))
+			ui.Button(tr("重试")).Key("review-reader-retry").OnClick(func() {
+				a.loadReviewTarget(tab)
+			})
+		})
+		return
+	}
+	if tab.reader.note != "" {
+		emptyHint("review-reader-note", emptyHintProps{
+			Icon:  iconFileText,
+			Title: trMessage(tab.reader.note),
+		}).Style(style.Grow(1))
+		return
+	}
+
+	switch cur.target.view {
+	case reviewViewDiff:
+		if tab.reader.imageDiff != nil {
+			a.imageDiffView(tab.reader.imageDiff, tab.reader.imageMode, tab.reader.imageActual)
+			return
+		}
+		if tab.reader.diff != nil {
+			if layout.effectiveDiffLayout == 1 {
+				tab.reader.diff.Layout = editor.DiffUnified
+			} else {
+				tab.reader.diff.Layout = editor.DiffSplit
+			}
+			editor.DiffView(tab.reader.diff).
+				Key(fmt.Sprintf("review-diff-%d-%d", tab.id, tab.reader.contentVer)).
+				Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+			return
+		}
+		if tab.reader.simpleDiff != nil {
+			ui.Row().Key(fmt.Sprintf("review-simple-diff-%d-%d", tab.id, tab.reader.contentVer)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Gap(1)).Children(func() {
+				editor.View(&tab.reader.simpleDiff.old).Key("review-large-old").Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.MinWidth(0))
+				editor.View(&tab.reader.simpleDiff.new).Key("review-large-new").Style(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.MinWidth(0))
+			})
+			return
+		}
+		// Fallback while migrating.
+		a.fileDiffPane(tab)
+
+	case reviewViewSource:
+		if tab.reader.singleImage != nil {
+			a.imageSingleView(tab.reader.singleImage, cur.target.path, tab.reader.imageActual)
+			return
+		}
+		if tab.reader.sourceState.Buffer != nil {
+			editor.View(&tab.reader.sourceState).
+				Key(fmt.Sprintf("review-source-%d-%d", tab.id, tab.reader.contentVer)).
+				Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+			return
+		}
+		emptyHint("review-source-empty", emptyHintProps{
+			Icon:  iconFileText,
+			Title: tr("文件内容为空"),
+		}).Style(style.Grow(1))
+
+	case reviewViewBlame:
+		b := tab.reader.blame
+		if b == nil {
+			emptyHint("review-blame-empty", emptyHintProps{
+				Icon:  iconFileText,
+				Title: tr("暂无 Blame 信息"),
+			}).Style(style.Grow(1))
+			return
+		}
+		keyID := fmt.Sprintf("review-blame-%d", tab.id)
+		panelW := func(winW float32) float32 {
+			return a.reviewLayoutFor(winW, tab).codeWidth
+		}
+		a.blameFindBar(b, keyID)
+		a.blameLinesListWithWidth(b, keyID, th, panelW)
+		a.blameHorizBarWithWidth(b, keyID, c.Size(), panelW)
+		a.blameInspectorBarWithWidth(tab, b, keyID, th, nil)
+	}
+}
+
+// quickOpenMatchesForTab puts the current worktree's recent files first on empty query,
+// using relative paths and deduplicating against repo files.
+func quickOpenMatchesForTab(tab *repoTab, files []string, rawQuery string, limit int) []string {
+	if limit <= 0 {
+		limit = 80
+	}
+	pathQuery, _ := parseFileJumpTarget(rawQuery)
+	if strings.TrimSpace(pathQuery) != "" || tab == nil || len(tab.nav.recent) == 0 {
+		return filterRepoFiles(files, rawQuery, limit)
+	}
+	out := make([]string, 0, limit)
+	seen := make(map[string]bool, limit)
+	for _, r := range tab.nav.recent {
+		if r.path == "" || seen[r.path] {
+			continue
+		}
+		seen[r.path] = true
+		out = append(out, r.path)
+		if len(out) >= limit {
+			return out
+		}
+	}
+	for _, f := range files {
+		if f == "" || seen[f] {
+			continue
+		}
+		seen[f] = true
+		out = append(out, f)
+		if len(out) >= limit {
+			return out
+		}
+	}
+	return out
+}
+
+// openQuickOpenFileInReview opens a relative worktree file in Review Source mode.
+// If the file no longer exists on disk, it reports a clear notice without silently substituting another file.
+func (a *app) openQuickOpenFileInReview(tab *repoTab, filePath string, line int) bool {
+	defer a.updateWindowPage()
+	if tab == nil || filePath == "" {
+		return false
+	}
+	if !isDockerRepoPath(tab.path) {
+		full := filepath.Join(tab.path, filepath.FromSlash(filePath))
+		if _, err := os.Stat(full); err != nil {
+			tab.notice = tr("文件不存在：") + filePath
+			a.pendingToast = tab.notice
+			return false
+		}
+	}
+	tab.nav.ensureInit(tab.path)
+	src := reviewSource{kind: reviewSourceRepoTree, toLabel: "worktree"}
+	target := reviewFileTarget{
+		path:      filePath,
+		oldPath:   filePath,
+		targetRev: reviewVersionRef{kind: "worktree", path: filePath, label: tr("工作区")},
+		view:      reviewViewSource,
+		leftPane:  reviewLeftFiles,
+	}
+	pos := reviewReadingPos{line: line}
+	if tab.nav.mode == workspaceModeTimeline {
+		rp := a.captureTimelineReturnPoint(tab)
+		tab.nav.updateTimeline(rp, false)
+		tab.nav.pushReview(src, target, pos, &rp)
+		tab.nav.sidebarDrawerOpen = false
+		tab.nav.fileDrawerOpen = false
+	} else {
+		curPos := a.captureReviewReadingPos(tab)
+		if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview {
+			tab.nav.saveReadingPos(cur.source, cur.target, curPos)
+		}
+		tab.nav.pushReview(src, target, pos, nil)
+	}
+	a.loadReviewTarget(tab)
+	return true
+}
+
+func (a *app) reviewSwapRecentFile(tab *repoTab) bool {
+	if tab == nil || !a.reviewModeV2 {
+		return false
+	}
+	curPos := a.captureReviewReadingPos(tab)
+	chosen, ok := tab.nav.swapRecentFile(&curPos)
+	if !ok {
+		return false
+	}
+	if entry, ok := tab.nav.currentEntry(); ok {
+		a.applyReviewNavEntry(tab, *entry)
+	}
+	_ = chosen
+	a.updateWindowPage()
+	return true
+}
+
+func (a *app) toggleReviewSourceTree(tab *repoTab) {
+	if tab == nil || tab.unavailable {
+		return
+	}
+	if !a.reviewModeV2 {
+		a.toggleSourceMode(tab)
+		return
+	}
+	if cur, ok := tab.nav.currentEntry(); ok && cur.mode == workspaceModeReview && cur.source.kind == reviewSourceRepoTree {
+		a.exitReviewMode(tab)
+		return
+	}
+	tab.nav.ensureInit(tab.path)
+	src := reviewSource{kind: reviewSourceRepoTree, toLabel: "worktree"}
+	target := reviewFileTarget{
+		view:     reviewViewSource,
+		leftPane: reviewLeftFiles,
+	}
+	if last := tab.nav.lastFileForSource(src); last != "" {
+		target.path = last
+		target.oldPath = last
+		target.targetRev = reviewVersionRef{kind: "worktree", path: last, label: tr("工作区")}
+	}
+	if tab.nav.mode == workspaceModeTimeline {
+		rp := a.captureTimelineReturnPoint(tab)
+		tab.nav.updateTimeline(rp, false)
+		tab.nav.pushReview(src, target, reviewReadingPos{}, &rp)
+		tab.nav.sidebarDrawerOpen = false
+		tab.nav.fileDrawerOpen = false
+	} else {
+		tab.nav.pushReview(src, target, reviewReadingPos{}, nil)
+	}
+	if target.path != "" {
+		a.loadReviewTarget(tab)
+	}
+	a.updateWindowPage()
+}

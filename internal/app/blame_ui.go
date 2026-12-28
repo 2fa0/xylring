@@ -1025,6 +1025,23 @@ func (a *app) blameInspectorBarWithWidth(t *repoTab, p *blameTabState, keyID str
 					}
 					a.openLineHistory(target, filePath, lineNo)
 				})
+				if a.isReviewMode(t) {
+					ui.Button(tr("追溯上一版")).Key("blame-trace-parent-" + keyID).Style(s.NoShrink(true)).OnClick(func() {
+						cur, ok := p.activeLine()
+						if !ok || cur.uncommitted() {
+							return
+						}
+						filePath := p.filePath
+						if cur.origPath != "" {
+							filePath = cur.origPath
+						}
+						lineNo := cur.line
+						if cur.origLine > 0 {
+							lineNo = cur.origLine
+						}
+						a.reviewBlameTraceParent(t, cur.hash, filePath, lineNo, 0)
+					})
+				}
 				ui.ButtonBase().Key("blame-jump-commit-"+keyID).
 					Style(
 						s.Height(26), s.Padding(0, 10), s.Radius(theme.Radius), s.Cursor(s.CursorPointer), s.NoShrink(true),
@@ -1035,6 +1052,20 @@ func (a *app) blameInspectorBarWithWidth(t *repoTab, p *blameTabState, keyID str
 					cur, ok := p.activeLine()
 					if !ok || cur.uncommitted() {
 						return
+					}
+					if a.isReviewMode(t) {
+						if h, ok := parseHashHex(cur.hash); ok {
+							filePath := p.filePath
+							if cur.origPath != "" {
+								filePath = cur.origPath
+							}
+							lineNo := cur.line
+							if cur.origLine > 0 {
+								lineNo = cur.origLine
+							}
+							a.reviewOpenHistoryCommit(t, h, filePath, lineNo)
+							return
+						}
 					}
 					p.origin.Set(blameOrigin{
 						repo:             p.repo,

@@ -266,6 +266,10 @@ type repoTab struct {
 	sourceMode bool
 	source     *sourceViewState
 
+	nav     reviewNavState
+	reader  reviewReaderState
+	history reviewHistoryState
+
 	details        *commitDetails
 	detailsOpen    bool
 	detailsShown   bool // drawn while the card opens or closes, before it is gone.
@@ -319,6 +323,7 @@ func newTab(id int, path string) *repoTab {
 		authors:          map[string]string{},
 		refs:             map[[20]byte][]refInfo{},
 		searchKind:       "说明",
+		nav:              newReviewNavState(path),
 	}
 }
 

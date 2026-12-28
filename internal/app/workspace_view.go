@@ -50,6 +50,16 @@ type workspaceView struct {
 	hasProvenance    bool
 	historyQuery     historyQuery
 	banner           string
+
+	reviewMode       workspaceMode
+	reviewSourceKey  string
+	reviewTargetKey  string
+	reviewContentRev uint64
+	reviewCanBack    bool
+	reviewCanForward bool
+	reviewLeftFolded bool
+	reviewFileDrawer bool
+	reviewSideDrawer bool
 }
 
 func (a *app) workspaceSnapshot() workspaceView {
@@ -94,6 +104,16 @@ func (a *app) workspaceSnapshot() workspaceView {
 	state.comparison, state.diffGen = tab.comparison, tab.compareGen
 	state.detailsLoading = tab.detailsLoading
 	state.note = tab.noteEdit
+
+	state.reviewMode = tab.nav.mode
+	state.reviewSourceKey = tab.nav.currentSourceKey()
+	state.reviewTargetKey = tab.nav.currentTargetKey()
+	state.reviewContentRev = tab.nav.contentRev
+	state.reviewCanBack = tab.nav.canGoBack()
+	state.reviewCanForward = tab.nav.canGoForward()
+	state.reviewLeftFolded = tab.nav.leftPaneCollapsed
+	state.reviewFileDrawer = tab.nav.fileDrawerOpen
+	state.reviewSideDrawer = tab.nav.sidebarDrawerOpen
 	return state
 }
 

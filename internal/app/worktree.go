@@ -162,6 +162,9 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	}
 	if count == 0 {
 		a.closeWorktree(t)
+		if a.isReviewMode(t) {
+			a.syncReviewWorktreeAfterRefresh(t, prevWorktree, nil)
+		}
 		t.notice = "工作区已没有未提交的改动"
 		return
 	}
@@ -177,6 +180,9 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 		t.restoreFile = t.compareFiles[t.fileSel].rowKey()
 	}
 	a.fillWorktree(t, files)
+	if a.isReviewMode(t) {
+		a.syncReviewWorktreeAfterRefresh(t, prevWorktree, files)
+	}
 }
 
 func (a *app) shiftSelectionForWorktreeRow(t *repoTab, had, has bool) {
@@ -683,6 +689,7 @@ func (a *app) runCommitWorktree(t *repoTab) {
 	}
 	w := a.startGitWrite("正在提交")
 	t.commitErr = ""
+	submittedRaw := t.commitMsg
 	prov := t.commitProv
 	provEdited := t.commitProvEdited
 	go func() {
@@ -719,9 +726,11 @@ func (a *app) runCommitWorktree(t *repoTab) {
 				a.rememberProvenance(prov)
 				t.commitProv = provenance{}
 				t.commitProvEdited = false
-				t.commitMsg = ""
-				if t.commitMsgSig != nil {
-					t.commitMsgSig.Set("")
+				if t.commitMsg == submittedRaw {
+					t.commitMsg = ""
+					if t.commitMsgSig != nil {
+						t.commitMsgSig.Set("")
+					}
 				}
 				t.commitAmend = false
 				t.commitErr = ""
@@ -783,6 +792,9 @@ func (a *app) canCommitWorktree(t *repoTab) bool {
 
 func (a *app) handleCommitShortcut() {
 	t := a.shortcutRepo()
+	if a.isReviewMode(t) && !a.canWriteInReview(t) {
+		return
+	}
 	if !a.canCommitWorktree(t) {
 		return
 	}

@@ -116,7 +116,37 @@ func (a *app) appCommands() []appCommand {
 			group:    "导航",
 			enabled:  func(a *app) bool { return hasRepo(a) && (gitReady(a) || isDockerRepoPath(a.activeTab().path)) },
 			run: func(a *app) {
-				a.toggleSourceMode(a.activeTab())
+				a.toggleReviewSourceTree(a.activeTab())
+			},
+		},
+		{
+			id:       "review-nav-back",
+			label:    "后退",
+			shortcut: "CmdOrCtrl+[",
+			group:    "导航",
+			enabled:  func(a *app) bool { return hasRepo(a) && a.activeTab().nav.canGoBack() },
+			run: func(a *app) {
+				a.reviewGoBack(a.activeTab())
+			},
+		},
+		{
+			id:       "review-nav-forward",
+			label:    "前进",
+			shortcut: "CmdOrCtrl+]",
+			group:    "导航",
+			enabled:  func(a *app) bool { return hasRepo(a) && a.activeTab().nav.canGoForward() },
+			run: func(a *app) {
+				a.reviewGoForward(a.activeTab())
+			},
+		},
+		{
+			id:       "review-swap-recent",
+			label:    "切换最近两个文件",
+			shortcut: "Ctrl+Tab",
+			group:    "导航",
+			enabled:  func(a *app) bool { return hasRepo(a) && len(a.activeTab().nav.recent) >= 2 },
+			run: func(a *app) {
+				a.reviewSwapRecentFile(a.activeTab())
 			},
 		},
 		{

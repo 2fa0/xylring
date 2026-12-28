@@ -208,6 +208,8 @@ type app struct {
 	writeSeq               int
 	closeTabKeyRepeat      bool
 	blockCloseRepoOnRepeat bool
+	windowCloseRequested   int
+	reviewModeV2           bool // 迁移期内部开关，默认保留旧入口，第 7 批切换并清理
 }
 
 type discardDialog struct {
@@ -716,6 +718,9 @@ func (a *app) updateWindowPage() {
 }
 
 func (a *app) handleRightInspectorDoubleClick(ev ui.InputEvent) {
+	if a.reviewModeV2 {
+		return
+	}
 	tab := a.activeTab()
 	if tab == nil {
 		return
@@ -815,6 +820,10 @@ func (a *app) hasBlockingModalOpen() bool {
 }
 
 func (a *app) handleCloseTabShortcut() {
+	if a.reviewModeV2 {
+		a.handleReviewCloseWindowShortcut()
+		return
+	}
 	if a.hasBlockingModalOpen() {
 		return
 	}
@@ -877,6 +886,33 @@ func (a *app) handleShortcuts() {
 		})
 	}
 	ui.Shortcut(command, ui.KeyF, func() { a.handleFindShortcut(ui.KeyF) })
+	if a.reviewModeV2 {
+		ui.Shortcut(command, ui.KeyBracketLeft, func() {
+			if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+				a.reviewGoBack(tab)
+			}
+		})
+		ui.Shortcut(command, ui.KeyBracketRight, func() {
+			if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+				a.reviewGoForward(tab)
+			}
+		})
+		ui.Shortcut(ui.Ctrl, ui.KeyTab, func() {
+			if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+				a.reviewSwapRecentFile(tab)
+			}
+		})
+		for key, step := range map[ui.Key]int{ui.KeyJ: 1, ui.KeyK: -1} {
+			k, st := key, step
+			ui.Shortcut(0, k, func() {
+				tab := a.shortcutRepo()
+				if tab == nil || a.hasBlockingModalOpen() || c.FocusTakesText() || !a.isReviewMode(tab) {
+					return
+				}
+				a.stepReviewList(tab, st)
+			})
+		}
+	}
 	for key, step := range map[ui.Key]int{ui.KeyBracketLeft: -1, ui.KeyBracketRight: 1} {
 		ui.Shortcut(0, key, func() {
 			tab := a.shortcutRepo()
@@ -938,6 +974,10 @@ func (a *app) handleFindShortcut(key ui.Key) {
 		return
 	}
 	if key == ui.KeyF {
+		if a.isReviewMode(tab) {
+			a.handleReviewFind(tab)
+			return
+		}
 		if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
 			a.openFileTabFind(tab.fileTabs[tab.contentTab-1])
 			return
@@ -1010,6 +1050,10 @@ func (a *app) handleEscapeShortcut() {
 		return
 	}
 	if tab == nil || tab.unavailable {
+		return
+	}
+	if a.isReviewMode(tab) {
+		a.handleReviewEscape(tab)
 		return
 	}
 	if tab.contentTab > 0 {
@@ -1115,7 +1159,7 @@ func (a *app) chromeMetrics() (h, padL, padR float32, empty, sidebarOpen bool, r
 }
 
 func (a *app) unifiedTopToolbar(tab *repoTab) bool {
-	if tab == nil || tab.unavailable || tab.contentTab != 0 || tab.sourceMode || tab.query.filePath != "" {
+	if tab == nil || tab.unavailable || tab.contentTab != 0 || tab.sourceMode || tab.query.filePath != "" || a.isReviewMode(tab) {
 		return false
 	}
 	_, _, _, empty, _, _, rightW := a.chromeMetrics()

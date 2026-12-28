@@ -452,6 +452,10 @@ func (a *app) openCommitDiff(t *repoTab, i int) {
 }
 
 func (a *app) openInspectFile(t *repoTab, idx int) {
+	if a.reviewModeV2 {
+		a.openReviewFromInspectFile(t, idx)
+		return
+	}
 	defer a.updateWindowPage()
 	if t == nil || idx < 0 || idx >= len(t.compareFiles) {
 		return
