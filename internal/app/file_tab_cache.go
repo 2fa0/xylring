@@ -205,9 +205,7 @@ func (a *app) restoreFileTab(t *repoTab, tab *fileDiffTab) {
 		defer cancel()
 		snapshot, err := readFileTabSnapshot(path)
 		var source *fileDiffSource
-		var diff *editor.DiffState
-		var simple *simpleDiff
-		var imgDiff *imageDiff
+		var prepared diffPayload
 		var imgInfo *imageInfo
 		var state editor.State
 		note := snapshot.Note
@@ -222,7 +220,7 @@ func (a *app) restoreFileTab(t *repoTab, tab *fileDiffTab) {
 				}
 			} else {
 				source = &fileDiffSource{old: snapshot.Old, new: snapshot.New, note: snapshot.Note}
-				diff, simple, imgDiff, note, err = source.prepare(ctx, file.path, ignore && file.status != "A" && file.status != "D")
+				prepared, err = source.prepareData(ctx, file.path, ignore && file.status != "A" && file.status != "D")
 			}
 		}
 		if err != nil {
@@ -231,6 +229,12 @@ func (a *app) restoreFileTab(t *repoTab, tab *fileDiffTab) {
 		a.post(func() {
 			if t.closed || tab.closed || tab.loadGen != gen {
 				return
+			}
+			var diff *editor.DiffState
+			var simple *simpleDiff
+			var imgDiff *imageDiff
+			if err == nil && !full {
+				diff, simple, imgDiff, note = prepared.materialize()
 			}
 			tab.source, tab.diff, tab.simple, tab.imageDiff, tab.fullContent, tab.fullImage, tab.note = source, diff, simple, imgDiff, state, imgInfo, note
 			a.trimInactiveHistory()

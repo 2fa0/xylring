@@ -725,7 +725,9 @@ func decodeBoardFile(b []byte) (BoardFile, error) {
 		bf.NextSeq = maxBoardSeq(bf.Tasks) + 1
 	}
 	for i := range bf.Tasks {
-		if _, ok := ParseBoardStatus(string(bf.Tasks[i].Status)); !ok {
+		if s, ok := ParseBoardStatus(string(bf.Tasks[i].Status)); ok {
+			bf.Tasks[i].Status = s
+		} else {
 			bf.Tasks[i].Status = BoardTodo
 		}
 		if p, ok := ParseBoardPriority(string(bf.Tasks[i].Priority)); ok {
@@ -1086,8 +1088,9 @@ func BoardAddTaskWithOptions(opts BoardAddTaskOptions, expected ...BoardWriteTar
 	if status == "" {
 		status = BoardTodo
 	}
-	if _, ok := ParseBoardStatus(string(status)); !ok {
-		return BoardFile{}, BoardTask{}, fmt.Errorf("未知任务状态: %s", status)
+	status, ok := ParseBoardStatus(string(status))
+	if !ok {
+		return BoardFile{}, BoardTask{}, fmt.Errorf("未知任务状态: %s", opts.Status)
 	}
 	priority, ok := ParseBoardPriority(string(opts.Priority))
 	if !ok {
@@ -1144,10 +1147,11 @@ func BoardUpdateTask(id string, patch BoardTaskPatch, expected ...BoardWriteTarg
 			t.Description = *patch.Description
 		}
 		if patch.Status != nil {
-			if _, ok := ParseBoardStatus(string(*patch.Status)); !ok {
+			s, ok := ParseBoardStatus(string(*patch.Status))
+			if !ok {
 				return fmt.Errorf("未知任务状态: %s", *patch.Status)
 			}
-			t.Status = *patch.Status
+			t.Status = s
 		}
 		if patch.Priority != nil {
 			p, ok := ParseBoardPriority(string(*patch.Priority))
@@ -1187,9 +1191,11 @@ func BoardUpdateTask(id string, patch BoardTaskPatch, expected ...BoardWriteTarg
 // before or after anchorID inside BoardFile.Tasks.
 func BoardMoveTask(id string, status BoardStatus, anchorID string, insertAfter bool, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
 	if status != "" {
-		if _, ok := ParseBoardStatus(string(status)); !ok {
+		s, ok := ParseBoardStatus(string(status))
+		if !ok {
 			return BoardFile{}, BoardTask{}, fmt.Errorf("未知任务状态: %s", status)
 		}
+		status = s
 	}
 	var out BoardTask
 	bf, err := MutateBoardFile(func(f *BoardFile) error {
@@ -1420,6 +1426,131 @@ func BoardAddNote(id, text, author, model string, expected ...BoardWriteTarget) 
 			CreatedAt: time.Now().UTC(),
 		})
 		t.UpdatedAt = time.Now().UTC()
+		f.Tasks[idx] = t
+		out = t
+		return nil
+	}, expected...)
+	return bf, out, err
+}
+
+func parseMarkdownTaskLine(raw string) (prefix, mark, suffix, cr string, ok bool) {
+	if strings.HasSuffix(raw, "\r") {
+		cr = "\r"
+		raw = strings.TrimSuffix(raw, "\r")
+	}
+	i := 0
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '>') {
+		i++
+	}
+	if i >= len(raw) {
+		return "", "", "", "", false
+	}
+	switch raw[i] {
+	case '-', '*', '+':
+		i++
+	default:
+		start := i
+		for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
+			i++
+		}
+		if i == start || i >= len(raw) || (raw[i] != '.' && raw[i] != ')') {
+			return "", "", "", "", false
+		}
+		i++
+	}
+	if i >= len(raw) || (raw[i] != ' ' && raw[i] != '\t') {
+		return "", "", "", "", false
+	}
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t') {
+		i++
+	}
+	if i+2 >= len(raw) || raw[i] != '[' || raw[i+2] != ']' {
+		return "", "", "", "", false
+	}
+	if raw[i+1] != ' ' && raw[i+1] != 'x' && raw[i+1] != 'X' {
+		return "", "", "", "", false
+	}
+	return raw[:i+1], raw[i+1 : i+2], raw[i+2:], cr, true
+}
+
+func MarkdownTaskItemText(src string, line int) (string, bool) {
+	if line < 1 {
+		return "", false
+	}
+	lines := strings.Split(src, "\n")
+	if line > len(lines) {
+		return "", false
+	}
+	_, _, suffix, _, ok := parseMarkdownTaskLine(lines[line-1])
+	if !ok {
+		return "", false
+	}
+	// suffix begins with "]".
+	return strings.TrimSpace(strings.TrimPrefix(suffix, "]")), true
+}
+
+func toggleMarkdownTaskInSlice(lines []string, idx int, checked bool) string {
+	prefix, _, suffix, cr, ok := parseMarkdownTaskLine(lines[idx])
+	if !ok {
+		return strings.Join(lines, "\n")
+	}
+	mark := " "
+	if checked {
+		mark = "x"
+	}
+	lines[idx] = prefix + mark + suffix + cr
+	return strings.Join(lines, "\n")
+}
+
+// BoardToggleNoteTask toggles a single markdown checklist marker inside the
+// write transaction so concurrent clicks do not overwrite each other.
+// If the line moved, it only proceeds when expectedText uniquely identifies one task item.
+func BoardToggleNoteTask(id, noteID string, line int, expectedText string, checked bool, expected ...BoardWriteTarget) (BoardFile, BoardTask, error) {
+	var out BoardTask
+	bf, err := MutateBoardFile(func(f *BoardFile) error {
+		idx := FindBoardTaskIndex(f.Tasks, id)
+		if idx < 0 {
+			return fmt.Errorf("未找到看板任务: %s", id)
+		}
+		t := f.Tasks[idx]
+		noteIdx := slices.IndexFunc(t.Notes, func(n BoardNote) bool { return n.ID == noteID })
+		if noteIdx < 0 {
+			return fmt.Errorf("未找到备注: %s", noteID)
+		}
+		lines := strings.Split(t.Notes[noteIdx].Text, "\n")
+		targetIdx := -1
+		if line >= 1 && line <= len(lines) {
+			if _, _, suffix, _, ok := parseMarkdownTaskLine(lines[line-1]); ok {
+				text := strings.TrimSpace(strings.TrimPrefix(suffix, "]"))
+				if text == expectedText {
+					targetIdx = line - 1
+				}
+			}
+		}
+		if targetIdx < 0 {
+			matches := 0
+			for i, raw := range lines {
+				if _, _, suffix, _, ok := parseMarkdownTaskLine(raw); ok {
+					text := strings.TrimSpace(strings.TrimPrefix(suffix, "]"))
+					if text == expectedText {
+						targetIdx = i
+						matches++
+					}
+				}
+			}
+			if matches != 1 {
+				return errors.New("备注内容已变化，请刷新后重试")
+			}
+		}
+		next := toggleMarkdownTaskInSlice(lines, targetIdx, checked)
+		if t.Notes[noteIdx].Text == next {
+			out = t
+			return nil
+		}
+		now := time.Now().UTC()
+		t.Notes[noteIdx].Text = next
+		t.Notes[noteIdx].UpdatedAt = now
+		t.UpdatedAt = now
 		f.Tasks[idx] = t
 		out = t
 		return nil
@@ -1991,7 +2122,9 @@ func parseBoardImportFile(path string) (boardBackupBundle, error) {
 		if t.Title == "" {
 			return boardBackupBundle{}, fmt.Errorf("备份中的任务缺少标题: %s", t.ID)
 		}
-		if _, ok := ParseBoardStatus(string(t.Status)); !ok {
+		if s, ok := ParseBoardStatus(string(t.Status)); ok {
+			t.Status = s
+		} else {
 			t.Status = BoardTodo
 		}
 		if p, ok := ParseBoardPriority(string(t.Priority)); ok {

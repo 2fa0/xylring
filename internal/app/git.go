@@ -1033,6 +1033,7 @@ type fileChange struct {
 
 	indexStatus, workStatus byte
 	worktreeVersion         string
+	indexVersion            string
 
 	side fileSide
 	// 工作区原始文件带着两侧的统计，拆成两行时各取一侧。

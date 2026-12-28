@@ -43,6 +43,7 @@ type workspaceView struct {
 	colorFilter      string
 	groupRepos       bool
 	columnVisibility [6]uint8
+	hasProvenance    bool
 	historyQuery     historyQuery
 	banner           string
 }
@@ -58,13 +59,14 @@ func (a *app) workspaceSnapshot() workspaceView {
 		return state
 	}
 	for i, id := range [...]string{"refs", "graph", "provenance", "date", "author", "hash"} {
-		if visible, explicitlySet := a.commitColVisibility[id]; explicitlySet {
+		if visible, explicitlySet := a.commitColumnOverrideFor(tab, id); explicitlySet {
 			state.columnVisibility[i] = 1
 			if visible {
 				state.columnVisibility[i] = 2
 			}
 		}
 	}
+	state.hasProvenance = tab.hasCommitProvenance()
 	state.historyQuery = tab.query
 	state.contentTab, state.fileTabs = tab.contentTab, len(tab.fileTabs)
 	state.historyReady, state.historyLoading = tab.loaded, tab.loading && len(tab.commits) == 0

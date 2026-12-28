@@ -2,10 +2,14 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -109,8 +113,10 @@ func printCLIHelp() {
 	fmt.Printf(`Xylring %s - 极速本地 Git 图谱浏览器与版本比对工具
 
 用法:
-  xylring stamp --agent NAME [--model NAME] [--ttl 30m] [--once]
+  xylring stamp --agent human [--ttl 30m] [--once]
+  xylring stamp --agent NAME --model NAME [--ttl 30m] [--once]
   xylring stamp --show|--clear
+  （人工印章禁止填写 --model；AI 印章必须填写 --model）
   xylring ring install|uninstall|status|snippet|script
   xylring ring strict install|uninstall|status|script
   xylring board list|show|add|update|link|unlink|note|delete|path|export|import|backups|restore|snippet
@@ -221,11 +227,10 @@ done
 # 在 macOS 上如果存在 App Bundle，优先使用 open 命令打开，即刻释放终端并激活前台
 if [ "$(uname -s)" = "Darwin" ] && [ -d "$TARGET_APP" ]; then
     if [ ${#ARGS[@]} -eq 0 ]; then
-        open -a "$TARGET_APP"
+        exec open -a "$TARGET_APP"
     else
-        open -a "$TARGET_APP" "${ARGS[@]}"
+        exec open -a "$TARGET_APP" "${ARGS[@]}"
     fi
-    exit 0
 fi
 
 # 否则直接调用可执行文件（具备单实例检测与唤醒能力）
@@ -305,6 +310,125 @@ func getCandidateBinDirs() []string {
 	return candidates
 }
 
+type cliInstallRecord struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+func cliContentHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func loadCLIInstallRecord() (cliInstallRecord, bool) {
+	p, err := configFile("cli-install.json")
+	if err != nil {
+		return cliInstallRecord{}, false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return cliInstallRecord{}, false
+	}
+	var rec cliInstallRecord
+	if json.Unmarshal(b, &rec) != nil || rec.Path == "" || rec.SHA256 == "" {
+		return cliInstallRecord{}, false
+	}
+	return rec, true
+}
+
+func saveCLIInstallRecord(rec cliInstallRecord) error {
+	p, err := configFile("cli-install.json")
+	if err != nil {
+		return err
+	}
+	return writeJSON(p, rec)
+}
+
+func removeCLIInstallRecord() {
+	if p, err := configFile("cli-install.json"); err == nil {
+		_ = os.Remove(p)
+	}
+}
+
+var (
+	unixTargetAppRe   = regexp.MustCompile(`(?m)^TARGET_APP="[^"\n]*"$`)
+	unixTargetBinRe   = regexp.MustCompile(`(?m)^TARGET_BIN="[^"\n]*"$`)
+	winCmdStartLineRe = regexp.MustCompile(`(?m)^start "" "[^"\r\n]*" %\*$`)
+	winCmdCliLineRe   = regexp.MustCompile(`(?m)^"[^"\r\n]*" %\*$`)
+)
+
+func normalizeUnixLauncherTemplate(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = unixTargetAppRe.ReplaceAllString(s, `TARGET_APP="<APP>"`)
+	s = unixTargetBinRe.ReplaceAllString(s, `TARGET_BIN="<BIN>"`)
+	return s
+}
+
+func normalizeWindowsLauncherTemplate(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = winCmdStartLineRe.ReplaceAllString(s, `start "" "<BIN>" %*`)
+	s = winCmdCliLineRe.ReplaceAllString(s, `"<BIN>" %*`)
+	return s
+}
+
+func isGeneratedCLILauncher(data []byte) bool {
+	got := strings.ReplaceAll(string(data), "\r\n", "\n")
+	currentUnix := normalizeUnixLauncherTemplate(generateCLIScriptContent("<APP>", "<BIN>"))
+	if normalizeUnixLauncherTemplate(got) == currentUnix {
+		return true
+	}
+	// Legacy macOS launcher template before exit code pass-through fix.
+	legacyUnix := strings.Replace(
+		currentUnix,
+		"        exec open -a \"$TARGET_APP\"\n    else\n        exec open -a \"$TARGET_APP\" \"${ARGS[@]}\"\n    fi",
+		"        open -a \"$TARGET_APP\"\n    else\n        open -a \"$TARGET_APP\" \"${ARGS[@]}\"\n    fi\n    exit 0",
+		1,
+	)
+	if normalizeUnixLauncherTemplate(got) == legacyUnix {
+		return true
+	}
+	currentWin := normalizeWindowsLauncherTemplate(generateWindowsCmdContent("<BIN>"))
+	return normalizeWindowsLauncherTemplate(got) == currentWin
+}
+
+func cliLauncherOwned(targetFile string, data []byte, rec cliInstallRecord, hasRec bool) bool {
+	if hasRec && filepath.Clean(rec.Path) == filepath.Clean(targetFile) {
+		return cliContentHash(data) == rec.SHA256
+	}
+	return isGeneratedCLILauncher(data)
+}
+
+func writeFileAtomic(targetFile string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(targetFile)
+	tmp, err := os.CreateTemp(dir, ".xylring-cli-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, targetFile); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 // installCLITool 将 xylring 命令行工具安装到合适的系统 PATH 目录。
 func installCLITool() (string, error) {
 	appBundle, appBin := findCurrentAppPath()
@@ -326,51 +450,141 @@ func installCLITool() (string, error) {
 	}
 
 	cmdName := "xylring"
+	content := []byte(generateCLIScriptContent(appBundle, appBin))
 	if runtime.GOOS == "windows" {
 		cmdName = "xylring.cmd"
-		content := generateWindowsCmdContent(appBin)
-		targetFile := filepath.Join(targetDir, cmdName)
-		if err := os.WriteFile(targetFile, []byte(content), 0o755); err != nil {
-			return "", err
+		content = []byte(generateWindowsCmdContent(appBin))
+	}
+	targetFile := filepath.Join(targetDir, cmdName)
+
+	// 首次安装：独占创建，绝不覆盖已有同名文件。
+	f, err := os.OpenFile(targetFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err == nil {
+		_, wErr := f.Write(content)
+		cErr := f.Close()
+		if wErr != nil || cErr != nil {
+			_ = os.Remove(targetFile)
+			if wErr != nil {
+				return "", wErr
+			}
+			return "", cErr
+		}
+		if err := saveCLIInstallRecord(cliInstallRecord{Path: targetFile, SHA256: cliContentHash(content)}); err != nil {
+			return "", errors.Join(err, os.Remove(targetFile))
 		}
 		return targetFile, nil
 	}
-
-	scriptContent := generateCLIScriptContent(appBundle, appBin)
-	targetFile := filepath.Join(targetDir, cmdName)
-	if err := os.WriteFile(targetFile, []byte(scriptContent), 0o755); err != nil {
+	if !os.IsExist(err) {
 		return "", err
+	}
+
+	// 已存在同名目标：核验归属与内容未被用户修改后再原子替换。
+	info, statErr := os.Lstat(targetFile)
+	if statErr != nil {
+		return "", statErr
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("目标位置 %s 已存在非常规文件，未覆盖", targetFile)
+	}
+	existing, readErr := os.ReadFile(targetFile)
+	if readErr != nil {
+		return "", readErr
+	}
+	rec, hasRec := loadCLIInstallRecord()
+	if !cliLauncherOwned(targetFile, existing, rec, hasRec) {
+		return "", fmt.Errorf("目标位置 %s 已存在其他文件或已被修改，未覆盖", targetFile)
+	}
+	if err := writeFileAtomic(targetFile, content, 0o755); err != nil {
+		return "", err
+	}
+	if err := saveCLIInstallRecord(cliInstallRecord{Path: targetFile, SHA256: cliContentHash(content)}); err != nil {
+		return "", errors.Join(err, writeFileAtomic(targetFile, existing, info.Mode().Perm()))
 	}
 	return targetFile, nil
 }
 
-// uninstallCLITool 从系统候选目录中移除已安装的 xylring 命令。
+// uninstallCLITool 从安装记录或完整生成模板校验后移除 xylring 命令。
 func uninstallCLITool() (string, error) {
-	candidates := getCandidateBinDirs()
 	cmdName := "xylring"
 	if runtime.GOOS == "windows" {
 		cmdName = "xylring.cmd"
 	}
 
-	var removed []string
-	for _, dir := range candidates {
-		file := filepath.Join(dir, cmdName)
-		data, err := os.ReadFile(file)
-		if err != nil {
-			continue
-		}
-		// 校验文件是否包含 Xylring 标记，避免误删
-		if strings.Contains(string(data), "Xylring") {
-			if err := os.Remove(file); err == nil {
-				removed = append(removed, file)
+	rec, hasRec := loadCLIInstallRecord()
+	seen := map[string]bool{}
+	var paths []string
+	if hasRec {
+		p := filepath.Clean(rec.Path)
+		seen[p] = true
+		paths = append(paths, p)
+	}
+	// 仅在没有安装记录时回退扫描候选目录（兼容旧版安装）。
+	if !hasRec {
+		for _, dir := range getCandidateBinDirs() {
+			p := filepath.Clean(filepath.Join(dir, cmdName))
+			if !seen[p] {
+				seen[p] = true
+				paths = append(paths, p)
 			}
 		}
 	}
 
-	if len(removed) == 0 {
-		return "", errors.New("未在常见目录中找到已安装的 xylring 命令行工具")
+	var removed, modified, failed []string
+	for _, file := range paths {
+		info, err := os.Lstat(file)
+		if err != nil {
+			if os.IsNotExist(err) {
+				if hasRec && filepath.Clean(rec.Path) == file {
+					removeCLIInstallRecord()
+				}
+				continue
+			}
+			failed = append(failed, fmt.Sprintf("%s (%v)", file, err))
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			modified = append(modified, file)
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", file, err))
+			continue
+		}
+		if !cliLauncherOwned(file, data, rec, hasRec) {
+			modified = append(modified, file)
+			continue
+		}
+		if err := os.Remove(file); err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", file, err))
+			continue
+		}
+		removed = append(removed, file)
+		if hasRec && filepath.Clean(rec.Path) == file {
+			removeCLIInstallRecord()
+		}
 	}
-	return strings.Join(removed, ", "), nil
+
+	if len(removed) > 0 && len(modified) == 0 && len(failed) == 0 {
+		return strings.Join(removed, ", "), nil
+	}
+	var parts []string
+	if len(removed) > 0 {
+		parts = append(parts, "已卸载: "+strings.Join(removed, ", "))
+	}
+	if len(modified) > 0 {
+		parts = append(parts, "以下文件非官方启动器或已被修改，已保留: "+strings.Join(modified, ", "))
+	}
+	if len(failed) > 0 {
+		parts = append(parts, "删除失败: "+strings.Join(failed, ", "))
+	}
+	if len(parts) == 0 {
+		return "", errors.New("未找到已安装的 xylring 命令行工具")
+	}
+	if len(removed) > 0 && len(failed) == 0 {
+		return strings.Join(parts, "；"), nil
+	}
+	return strings.Join(removed, ", "), errors.New(strings.Join(parts, "；"))
 }
 
 func (a *app) installCLIMenu() {

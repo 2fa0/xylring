@@ -11,6 +11,7 @@ import (
 type commitListState struct {
 	rows   *ui.ListElement[[20]byte, [20]byte]
 	items  *ui.Signal[[][20]byte]
+	top    *ui.Signal[commitGraphTop]
 	layout *ui.Signal[ui.TableLayout]
 	scroll *ui.ScrollState
 	jump   *commitListJump
@@ -18,6 +19,21 @@ type commitListState struct {
 	// chosen of several. The app sets it with the selection so that Down
 	// goes on from the commit it chose, not from the top.
 	lead *ui.Signal[[20]byte]
+}
+
+type commitGraphTop struct {
+	hasWorktree bool
+	head        [20]byte
+	headRow     int
+	col         int
+	color       int
+}
+
+type rowWorktreeEdge struct {
+	cont    bool
+	through bool
+	col     int
+	color   int
 }
 
 // setLead says which row the keys move from.
@@ -85,7 +101,41 @@ func (t *repoTab) commitRowKeys() [][20]byte {
 	return keys
 }
 
+func (t *repoTab) commitGraphTop() commitGraphTop {
+	if !t.hasWorktreeRow() {
+		return commitGraphTop{}
+	}
+	h := t.worktreeHead()
+	if h == nil {
+		return commitGraphTop{hasWorktree: true, headRow: -1}
+	}
+	return commitGraphTop{
+		hasWorktree: true,
+		head:        t.head,
+		headRow:     t.rowIndex(t.head),
+		col:         h.nodeCol,
+		color:       h.nodeColor,
+	}
+}
+
+func (t *repoTab) rowWorktreeEdge(row int) rowWorktreeEdge {
+	edge := rowWorktreeEdge{
+		cont:    t.worktreeConnectsFromTop(row),
+		through: t.worktreeThrough(row),
+	}
+	if edge.through {
+		if h := t.worktreeHead(); h != nil {
+			edge.col = h.nodeCol
+			edge.color = h.nodeColor
+		}
+	}
+	return edge
+}
+
 func (t *repoTab) publishCommitRows() {
+	if t.list.top != nil {
+		t.list.top.Set(t.commitGraphTop())
+	}
 	if t.list.items != nil {
 		t.list.items.Set(t.commitRowKeys())
 	}
@@ -93,6 +143,11 @@ func (t *repoTab) publishCommitRows() {
 
 func (a *app) mountCommitTable(tab *repoTab, columns []ui.TableColumn, subjectWidth float32, refs, provenance bool) {
 	l := &tab.list
+	if l.top == nil {
+		l.top = ui.NewSignal(tab.commitGraphTop())
+	} else {
+		l.top.Set(tab.commitGraphTop())
+	}
 	if l.items == nil {
 		l.items = ui.NewSignalFunc(tab.commitRowKeys(), slices.Equal[[][20]byte])
 	}

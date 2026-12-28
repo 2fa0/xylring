@@ -837,9 +837,50 @@ func readWorktreeSideSource(ctx context.Context, dir, fromRev string, side fileS
 	return s, err
 }
 
-func (s *fileDiffSource) prepare(ctx context.Context, path string, ignoreWhitespace bool) (*editor.DiffState, *simpleDiff, *imageDiff, string, error) {
+type diffPayload struct {
+	oldBuf, newBuf *editor.Buffer
+	simple         bool
+	maybeLargeHunk bool
+	patch          *editor.FilePatch
+	imgDiff        *imageDiff
+	note           string
+}
+
+func (p diffPayload) materialize() (*editor.DiffState, *simpleDiff, *imageDiff, string) {
+	if p.note != "" || p.imgDiff != nil {
+		return nil, nil, p.imgDiff, p.note
+	}
+	if p.patch != nil {
+		d := &editor.DiffState{}
+		d.SetPatch(*p.patch)
+		return d, nil, nil, ""
+	}
+	if p.oldBuf == nil && p.newBuf == nil {
+		return nil, nil, nil, ""
+	}
+	d := &editor.DiffState{Old: p.oldBuf, New: p.newBuf}
+	if p.simple {
+		return d, &simpleDiff{
+			old: editor.State{Buffer: p.oldBuf, ReadOnly: true, Label: "原版本"},
+			new: editor.State{Buffer: p.newBuf, ReadOnly: true, Label: "新版本"},
+		}, nil, ""
+	}
+	if p.maybeLargeHunk {
+		for _, h := range d.Hunks() {
+			if h.OldEnd-h.OldStart > 2000 || h.NewEnd-h.NewStart > 2000 {
+				d.Inline = editor.DiffInlineNone
+				break
+			}
+		}
+	}
+	return d, nil, nil, ""
+}
+
+// prepareData builds diff inputs without touching reactive UI state (DiffState).
+// Callers must run materialize on the UI thread after checking cancellation/staleness.
+func (s *fileDiffSource) prepareData(ctx context.Context, path string, ignoreWhitespace bool) (diffPayload, error) {
 	if s.note != "" {
-		return nil, nil, nil, s.note, nil
+		return diffPayload{note: s.note}, nil
 	}
 	if isImageFile(path) {
 		var oldInfo, newInfo *imageInfo
@@ -851,50 +892,57 @@ func (s *fileDiffSource) prepare(ctx context.Context, path string, ignoreWhitesp
 			newInfo, newErr = decodeImageInfo(s.new, path)
 		}
 		if oldErr != nil && len(s.old) > 0 && newErr != nil && len(s.new) > 0 {
-			return nil, nil, nil, fmt.Sprintf("图片解码失败：%v", newErr), nil
+			return diffPayload{note: fmt.Sprintf("图片解码失败：%v", newErr)}, nil
 		}
 		if oldErr != nil && len(s.old) > 0 {
-			return nil, nil, nil, fmt.Sprintf("历史图片解码失败：%v", oldErr), nil
+			return diffPayload{note: fmt.Sprintf("历史图片解码失败：%v", oldErr)}, nil
 		}
 		if newErr != nil && len(s.new) > 0 {
-			return nil, nil, nil, fmt.Sprintf("新图片解码失败：%v", newErr), nil
+			return diffPayload{note: fmt.Sprintf("新图片解码失败：%v", newErr)}, nil
 		}
 		if oldInfo == nil && newInfo == nil {
-			return nil, nil, nil, "图片文件为空", nil
+			return diffPayload{note: "图片文件为空"}, nil
 		}
-		return nil, nil, &imageDiff{old: oldInfo, new: newInfo}, "", nil
+		return diffPayload{imgDiff: &imageDiff{old: oldInfo, new: newInfo}}, nil
 	}
 	if !ignoreWhitespace {
-		diff, simple := prepareDiff(s.old, s.new, path)
-		return diff, simple, nil, "", ctx.Err()
+		return prepareDiffData(s.old, s.new, path), ctx.Err()
 	}
 	dir, err := os.MkdirTemp("", "xylring-diff-")
 	if err != nil {
-		return nil, nil, nil, "", err
+		return diffPayload{}, err
 	}
 	defer os.RemoveAll(dir)
 	for name, data := range map[string][]byte{"old": s.old, "new": s.new} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
-			return nil, nil, nil, "", err
+			return diffPayload{}, err
 		}
 	}
 	out, err := runGitLimit(ctx, dir, 16<<20, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-w", "-p", "--", "old", "new")
 	if err != nil {
-		return nil, nil, nil, "", err
+		return diffPayload{}, err
 	}
 	patches, err := editor.ParsePatch(string(out))
 	if err != nil {
-		return nil, nil, nil, "", err
+		return diffPayload{}, err
 	}
 	if len(patches) > 0 && patches[0].Binary {
-		return nil, nil, nil, "二进制文件，已忽略差异", nil
+		return diffPayload{note: "二进制文件，已忽略差异"}, nil
 	}
 	if len(patches) == 0 || len(patches[0].Hunks) == 0 {
-		return nil, nil, nil, "无改动（空白字符改动已忽略）", nil
+		return diffPayload{note: "无改动（空白字符改动已忽略）"}, nil
 	}
-	d := &editor.DiffState{}
-	d.SetPatch(patches[0])
-	return d, nil, nil, "", nil
+	p := patches[0]
+	return diffPayload{patch: &p}, nil
+}
+
+func (s *fileDiffSource) prepare(ctx context.Context, path string, ignoreWhitespace bool) (*editor.DiffState, *simpleDiff, *imageDiff, string, error) {
+	data, err := s.prepareData(ctx, path, ignoreWhitespace)
+	if err != nil {
+		return nil, nil, nil, "", err
+	}
+	diff, simple, imgDiff, note := data.materialize()
+	return diff, simple, imgDiff, note, nil
 }
 
 func (a *app) loadFileDiff(t *repoTab, i int) {
@@ -937,15 +985,12 @@ func (a *app) loadFileDiff(t *repoTab, i int) {
 	t.compareCancel = cancel
 	go func() {
 		defer cancel()
-		var diff *editor.DiffState
-		var simple *simpleDiff
-		var imgDiff *imageDiff
-		var note string
+		var prepared diffPayload
 		source, err := readFileDiffSource(ctx, path, fromRev, toRev, f, worktree)
 		stamp := ""
 		if err == nil {
 			stamp = fileContentStamp(source)
-			diff, simple, imgDiff, note, err = source.prepare(ctx, f.path, ignoreWhitespace && f.status != "A" && f.status != "D")
+			prepared, err = source.prepareData(ctx, f.path, ignoreWhitespace && f.status != "A" && f.status != "D")
 		}
 		if err == nil {
 			err = ctx.Err()
@@ -962,6 +1007,7 @@ func (a *app) loadFileDiff(t *repoTab, i int) {
 				t.clearPendingFileTab()
 				return
 			}
+			diff, simple, imgDiff, note := prepared.materialize()
 			if note != "" {
 				t.diffNote = note
 				a.finishOpenFileTab(t, gen, f.rowKey())
@@ -1679,25 +1725,45 @@ func renderFindBarContent(bar ui.Element, f *editor.FindBar) {
 // Only a worker touches these buffers and caches until ownership is handed to UI.
 type simpleDiff struct{ old, new editor.State }
 
-func prepareDiff(oldb, newb []byte, path string) (*editor.DiffState, *simpleDiff) {
+func diffSpanExceeds(oldb, newb []byte, limit int) bool {
+	if len(oldb) == 0 && len(newb) == 0 {
+		return false
+	}
+	oldLines := strings.Split(string(oldb), "\n")
+	newLines := strings.Split(string(newb), "\n")
+	if len(oldLines) <= limit && len(newLines) <= limit {
+		return false
+	}
+	start := 0
+	for start < len(oldLines) && start < len(newLines) && oldLines[start] == newLines[start] {
+		start++
+	}
+	oldEnd, newEnd := len(oldLines), len(newLines)
+	for oldEnd > start && newEnd > start && oldLines[oldEnd-1] == newLines[newEnd-1] {
+		oldEnd--
+		newEnd--
+	}
+	return oldEnd-start > limit || newEnd-start > limit
+}
+
+func prepareDiffData(oldb, newb []byte, path string) diffPayload {
 	oldBuf, newBuf := editor.NewBuffer(string(oldb)), editor.NewBuffer(string(newb))
-	d := &editor.DiffState{Old: oldBuf, New: newBuf}
 	if oldBuf.LineCount() > 100000 || newBuf.LineCount() > 100000 {
-		return d, &simpleDiff{
-			old: editor.State{Buffer: oldBuf, ReadOnly: true, Label: "原版本"},
-			new: editor.State{Buffer: newBuf, ReadOnly: true, Label: "新版本"},
-		}
+		return diffPayload{oldBuf: oldBuf, newBuf: newBuf, simple: true}
 	}
 	lang := editor.LanguageFor(path)
 	oldBuf.SetLanguage(lang)
 	newBuf.SetLanguage(lang)
-	for _, h := range d.Hunks() {
-		if h.OldEnd-h.OldStart > 2000 || h.NewEnd-h.NewStart > 2000 {
-			d.Inline = editor.DiffInlineNone
-			break
-		}
+	return diffPayload{
+		oldBuf:         oldBuf,
+		newBuf:         newBuf,
+		maybeLargeHunk: diffSpanExceeds(oldb, newb, 2000),
 	}
-	return d, nil
+}
+
+func prepareDiff(oldb, newb []byte, path string) (*editor.DiffState, *simpleDiff) {
+	d, simple, _, _ := prepareDiffData(oldb, newb, path).materialize()
+	return d, simple
 }
 
 // diffReviewContext 说出这批 diff 的来源，作为已读和笔记的生命周期键。

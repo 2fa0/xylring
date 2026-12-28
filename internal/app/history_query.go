@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -70,9 +69,7 @@ func (q historyQuery) searchArgs() []string {
 		return nil
 	}
 	switch q.kind {
-	case "Agent":
-		return []string{"--extended-regexp", "--regexp-ignore-case", "--grep=^(AI-Agent|AI-Generated-By|Co-authored-by|Assisted-by):.*" + regexp.QuoteMeta(q.term)}
-	case "模型":
+	case "Agent", "模型":
 		// A display alias may not occur in the raw message; retain all candidate keys.
 		return []string{"--extended-regexp", "--regexp-ignore-case", "--grep=^(AI-Agent|AI-Model|AI-Generated-By|Co-authored-by|Assisted-by):"}
 	case "作者":

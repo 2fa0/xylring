@@ -37,8 +37,40 @@ type annualStats struct {
 	lineDelta
 }
 
+func foldCaseCounts(raw map[string]map[string]int) map[string]int {
+	out := make(map[string]int, len(raw))
+	for _, variants := range raw {
+		total := 0
+		best, bestCount := "", -1
+		for name, n := range variants {
+			total += n
+			if n > bestCount || (n == bestCount && (name < best)) {
+				best, bestCount = name, n
+			}
+		}
+		if total > 0 {
+			out[best] = total
+		}
+	}
+	return out
+}
+
 func (d annualData) summarize(path string, all bool, month int) annualStats {
 	s := annualStats{agents: map[string]int{}, models: map[string]int{}}
+	agentCases := map[string]map[string]int{}
+	modelCases := map[string]map[string]int{}
+	addCase := func(dst map[string]map[string]int, label string) {
+		key := strings.ToLower(strings.TrimSpace(label))
+		if key == "" {
+			return
+		}
+		m := dst[key]
+		if m == nil {
+			m = map[string]int{}
+			dst[key] = m
+		}
+		m[label]++
+	}
 	seen := map[[20]byte]bool{}
 	for _, c := range d.commits {
 		if path != "" && c.path != path || (!all && !d.emails[c.email] && !d.emails[c.alias]) || seen[c.hash] {
@@ -65,12 +97,14 @@ func (d annualData) summarize(path string, all bool, month int) annualStats {
 			if source == prov.Detected {
 				s.detected++
 			}
-			s.agents[prov.NormalizeAgent(c.origin.Agent)]++
+			addCase(agentCases, prov.NormalizeAgent(c.origin.Agent))
 			if c.origin.Model != "" {
-				s.models[normalizeModel(c.origin.Model)]++
+				addCase(modelCases, normalizeModel(c.origin.Model))
 			}
 		}
 	}
+	s.agents = foldCaseCounts(agentCases)
+	s.models = foldCaseCounts(modelCases)
 	streak := 0
 	for _, n := range s.days {
 		if n == 0 {

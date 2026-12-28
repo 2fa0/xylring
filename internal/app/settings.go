@@ -18,7 +18,7 @@ type appPreferences struct {
 	RestoreDisabled  bool   `json:"restore_disabled,omitempty"`
 	FileView         int    `json:"file_view,omitempty"`
 	DiffLayout       int    `json:"diff_layout,omitempty"`
-	RefsInline       bool   `json:"refs_inline,omitempty"`
+	RefsSeparate     bool   `json:"refs_separate,omitempty"`
 	IgnoreWhitespace bool   `json:"ignore_whitespace,omitempty"`
 	Wrap             bool   `json:"diff_wrap,omitempty"`
 	AutoFetch        string `json:"auto_fetch,omitempty"`
@@ -51,7 +51,7 @@ type settingsState struct {
 var autoFetchOptions = []configOption{{"off", "关闭"}, {"2", "每 2 分钟"}, {"5", "每 5 分钟"}, {"10", "每 10 分钟"}, {"15", "每 15 分钟"}}
 
 func (a *app) preferences() appPreferences {
-	return appPreferences{RestoreDisabled: a.restoreDisabled, FileView: a.fileView, DiffLayout: a.diffLayout, RefsInline: a.refsInline, IgnoreWhitespace: a.diffIgnoreWhitespace, Wrap: a.diffWrap, AutoFetch: a.autoFetch, Language: a.language, GitExecutable: a.gitExecutable, ExternalEditor: a.externalEditor, UIFont: a.uiFont, MonoFont: a.monoFont}
+	return appPreferences{RestoreDisabled: a.restoreDisabled, FileView: a.fileView, DiffLayout: a.diffLayout, RefsSeparate: !a.refsInline, IgnoreWhitespace: a.diffIgnoreWhitespace, Wrap: a.diffWrap, AutoFetch: a.autoFetch, Language: a.language, GitExecutable: a.gitExecutable, ExternalEditor: a.externalEditor, UIFont: a.uiFont, MonoFont: a.monoFont}
 }
 func (a *app) autoFetchDelay(path string) time.Duration {
 	value := a.autoFetch
@@ -474,7 +474,7 @@ func (a *app) diffSettings() {
 				value = "1"
 			}
 			a.settingsChoiceRow("settings-refs-position", "引用位置", "", value,
-				[]configOption{{"0", "图谱左侧"}, {"1", "描述行内"}},
+				[]configOption{{"1", "描述行内"}, {"0", "图谱左侧"}},
 				func(v string) { a.refsInline = v == "1" })
 		},
 		func() {

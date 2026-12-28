@@ -218,18 +218,25 @@ var dockerNamesSave struct {
 	sync.Mutex
 	running bool
 	dirty   bool
+	path    string
+	done    chan struct{}
 }
 
 func scheduleDockerNamesSave() {
+	path := dockerNamesPath()
 	dockerNamesSave.Lock()
+	dockerNamesSave.path = path
 	if dockerNamesSave.running {
 		dockerNamesSave.dirty = true
 		dockerNamesSave.Unlock()
 		return
 	}
 	dockerNamesSave.running = true
+	done := make(chan struct{})
+	dockerNamesSave.done = done
 	dockerNamesSave.Unlock()
 	go func() {
+		defer close(done)
 		for {
 			dockerNames.Lock()
 			m := make(map[string]string, len(dockerNames.byID))
@@ -237,7 +244,10 @@ func scheduleDockerNamesSave() {
 				m[k] = v
 			}
 			dockerNames.Unlock()
-			if p := dockerNamesPath(); p != "" {
+			dockerNamesSave.Lock()
+			p := dockerNamesSave.path
+			dockerNamesSave.Unlock()
+			if p != "" {
 				_ = writeJSON(p, m)
 			}
 			dockerNamesSave.Lock()
@@ -250,6 +260,19 @@ func scheduleDockerNamesSave() {
 			dockerNamesSave.Unlock()
 		}
 	}()
+}
+
+func waitDockerNamesSave() {
+	for {
+		dockerNamesSave.Lock()
+		running := dockerNamesSave.running
+		done := dockerNamesSave.done
+		dockerNamesSave.Unlock()
+		if !running || done == nil {
+			return
+		}
+		<-done
+	}
 }
 
 // ---- Docker CLI ----

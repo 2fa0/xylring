@@ -4,7 +4,8 @@
 #
 # 可选：不装 gh 也行，直接用浏览器在
 # https://github.com/2fa0/xylring/releases/new 把 release/ 里全部文件
-# 拖上去，记得勾 Set as the latest release。
+# 拖上去。版本号带预发布后缀（如 -beta.1、-rc1）时勾选 Set as a pre-release，
+# 不要设为 Latest release；稳定版才勾选 Set as the latest release。
 #
 # release/ 里除安装包外还有 update-*.json 和更新用的归档：它们一起上传，
 # 已安装的旧版本才查得到新版本。Release 正文取自 CHANGELOG.md 的当前版本段。

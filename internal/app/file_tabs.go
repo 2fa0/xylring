@@ -562,16 +562,17 @@ func (a *app) reloadFileTab(t *repoTab, tab *fileDiffTab) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		diff, simple, imgDiff, note, err := source.prepare(ctx, f.path, ignoreWhitespace && f.status != "A" && f.status != "D")
-		if err != nil {
-			note = err.Error()
-		}
+		prepared, err := source.prepareData(ctx, f.path, ignoreWhitespace && f.status != "A" && f.status != "D")
 		a.post(func() {
 			if t.closed || tab.closed || tab.loadGen != gen {
 				return
 			}
-			tab.note = note
-			tab.diff, tab.simple, tab.imageDiff = diff, simple, imgDiff
+			if err != nil {
+				tab.note = err.Error()
+				tab.diff, tab.simple, tab.imageDiff = nil, nil, nil
+				return
+			}
+			tab.diff, tab.simple, tab.imageDiff, tab.note = prepared.materialize()
 		})
 	}()
 }

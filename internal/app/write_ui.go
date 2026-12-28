@@ -680,6 +680,11 @@ func (a *app) runCommitWrite() {
 			if err != nil {
 				a.showWrite = false
 				a.setBanner(err.Error(), repo)
+				if kind == writeBranch {
+					if t := a.tabByPath(repo); t != nil {
+						a.reload(t)
+					}
+				}
 				return
 			}
 			a.showWrite = false

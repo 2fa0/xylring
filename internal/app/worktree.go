@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -124,6 +123,24 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	same := slices.Equal(t.worktreeFiles, files)
 	t.worktreeCount = count
 	t.publishCommitRows()
+	if !same && t.reviewCtx == "worktree" && len(t.reviewed) != 0 {
+		// Both sides depend on the index, including diffs not currently open.
+		versions := make(map[string]string, len(files))
+		for _, f := range files {
+			versions[f.path] = f.indexVersion
+		}
+		for _, old := range t.worktreeFiles {
+			if v, ok := versions[old.path]; ok && v == old.indexVersion {
+				continue
+			}
+			for _, side := range []fileSide{sideStaged, sideUnstaged} {
+				old.side = side
+				if key := old.rowKey(); t.fileViewed(key) {
+					t.toggleFileReviewed(key)
+				}
+			}
+		}
+	}
 	t.worktreeFiles = files
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
@@ -273,23 +290,11 @@ func unstageAll(ctx context.Context, dir string) error {
 }
 
 func discardFile(ctx context.Context, dir string, f fileChange) error {
-	if f.extra == "未跟踪" {
-		if isDockerRepoPath(dir) {
-			rel, err := safeRepoRelPath(f.path)
-			if err != nil {
-				return err
-			}
-			_, err = runGit(ctx, dir, "--literal-pathspecs", "clean", "-fd", "--", rel)
-			return err
-		}
-		fullPath := filepath.Join(dir, filepath.FromSlash(f.path))
-		return os.RemoveAll(fullPath)
+	plan, err := prepareDiscardPlan(ctx, dir, f)
+	if err != nil {
+		return err
 	}
-	_, err := runGit(ctx, dir, "--literal-pathspecs", "restore", "--worktree", "--", f.path)
-	if err != nil && !dockerCommandGone(err, "") {
-		_, err = runGit(ctx, dir, "--literal-pathspecs", "checkout", "--", f.path)
-	}
-	return err
+	return executeDiscardPlan(ctx, dir, plan)
 }
 
 func commitWorktree(ctx context.Context, dir, msg string, amend bool) error {
@@ -476,12 +481,53 @@ func (a *app) promptDiscardWorktreeFile(t *repoTab, f fileChange) {
 	if t == nil || t.unavailable {
 		return
 	}
+	a.discardMu.Lock()
+	a.discard.gen++
+	gen := a.discard.gen
+	repoPath := t.path
 	a.discard = discardDialog{
-		open: true,
-		repo: t.path,
-		file: f,
+		open:    true,
+		repo:    repoPath,
+		file:    f,
+		loading: true,
+		gen:     gen,
 	}
+	a.discardMu.Unlock()
 	a.showDiscard = true
+	if a.win == nil && a.dispatch == nil && a.viewContext == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		plan, err := prepareDiscardPlan(ctx, repoPath, f)
+		a.discardMu.Lock()
+		a.discard.loading = false
+		if err != nil {
+			a.discard.loadErr = err.Error()
+		} else {
+			a.discard.plan = plan
+			a.discard.loadErr = ""
+		}
+		a.discardMu.Unlock()
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		plan, err := prepareDiscardPlan(ctx, repoPath, f)
+		a.post(func() {
+			a.discardMu.Lock()
+			defer a.discardMu.Unlock()
+			if a.closed || !a.showDiscard || a.discard.gen != gen || a.discard.repo != repoPath {
+				return
+			}
+			a.discard.loading = false
+			if err != nil {
+				a.discard.loadErr = err.Error()
+				return
+			}
+			a.discard.plan = plan
+			a.discard.loadErr = ""
+		})
+	}()
 }
 
 func (a *app) runDiscardWorktreeFile(t *repoTab, f fileChange) {
@@ -491,7 +537,10 @@ func (a *app) runDiscardWorktreeFile(t *repoTab, f fileChange) {
 	if a.write.busy || t.commitBusy || t.pullBusy {
 		return
 	}
-	if t == nil {
+	a.discardMu.Lock()
+	plan := a.discard.plan
+	a.discardMu.Unlock()
+	if plan == nil || plan.repo != t.path || plan.file.path != f.path {
 		return
 	}
 	rec, ok := a.beginRepoWrite(t, "丢弃改动")
@@ -506,12 +555,16 @@ func (a *app) runDiscardWorktreeFile(t *repoTab, f fileChange) {
 	go func() {
 		ctx, cancel := writeContext(repoPath, 10*time.Second)
 		defer cancel()
-		if err := discardFile(ctx, repoPath, f); err != nil {
+		if err := executeDiscardPlan(ctx, repoPath, plan); err != nil {
 			a.post(func() {
 				a.finishDockerWrite(rec, err)
 				a.finishGitWrite(w)
 				t.commitBusy = false
 				a.setBanner("丢弃失败: "+err.Error(), "")
+				if errors.Is(err, errDiscardTargetChanged) {
+					a.refreshWorktree(t)
+					a.promptDiscardWorktreeFile(t, f)
+				}
 			})
 			return
 		}
@@ -770,23 +823,35 @@ func (a *app) discardModal() {
 		return
 	}
 
+	a.discardMu.Lock()
 	f := a.discard.file
-	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	plan := a.discard.plan
+	loading := a.discard.loading
+	loadErr := a.discard.loadErr
+	a.discardMu.Unlock()
 	a.keyedModal("discard-confirm-modal", &a.showDiscard, tr("确定丢弃文件修改？"), 420, false, func() {
 		ui.Text(f.path).Style(s.FontSize(12), s.Font(currentMonoFont()), s.TextColor(s.Palette.TextMuted))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if f.extra == "未跟踪" {
-			ui.Text(tr("此文件为未跟踪文件，丢弃将永久删除该文件，无法恢复。")).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		if loadErr != "" {
+			ui.Text(trMessage(loadErr)).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		} else if f.extra == "未跟踪" {
+			if plan != nil && plan.isDir {
+				msg := fmt.Sprintf(tr("将永久删除目录内 %d 个未跟踪文件，忽略文件和嵌套仓库会保留。"), len(plan.targets))
+				if plan.skippedCount == 0 {
+					msg = fmt.Sprintf(tr("将永久删除目录内 %d 个未跟踪文件，无法恢复。"), len(plan.targets))
+				}
+				ui.Text(msg).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			} else {
+				ui.Text(tr("此文件为未跟踪文件，丢弃将永久删除该文件，无法恢复。")).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+			}
 		} else {
 			ui.Text(tr("工作区的修改将被撤销并恢复，无法恢复。")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}
 	}, func() {
-		// TODO(mygo 1.0): this handler changes a.showDiscard, a.discard.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		ui.Button(tr("取消")).Key("discard-cancel").OnClick(func() {
 			a.showDiscard = false
 			a.discard.open = false
 		})
-		dangerButton("discard-confirm", tr("确定丢弃")).OnClick(func() {
+		dangerButton("discard-confirm", tr("确定丢弃")).Disabled(loading || loadErr != "" || plan == nil).OnClick(func() {
 			a.runDiscardWorktreeFile(tab, f)
 		})
 	})
@@ -899,7 +964,7 @@ func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 			})
 			return
 		}
-		m.Item("审阅并取消暂存…").OnClick(func() {
+		m.Item(tr("审阅并取消暂存…")).OnClick(func() {
 			a.openOperation("审阅并取消暂存", "", f.path)
 		})
 		m.Separator()
@@ -920,7 +985,7 @@ func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 		return
 	}
 	if !container {
-		m.Item("审阅并暂存…").OnClick(func() {
+		m.Item(tr("审阅并暂存…")).OnClick(func() {
 			a.openOperation("审阅并暂存", "", f.path)
 		})
 	}

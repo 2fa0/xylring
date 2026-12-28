@@ -2,10 +2,41 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestAppearanceRecolorsMountedWorkspace(t *testing.T) {
+	a := &app{tabs: []*repoTab{graphTabForWrite()}}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.SetDark(false)
+	tt.Frame()
+	check := func(mode string, dark bool) {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		img := tt.Image()
+		// 两条提交下方的空白区域，避开文字和选中行。
+		for name, x := range map[string]int{"sidebar": 100, "commits": 600} {
+			p := img.RGBAAt(x, 400)
+			if p.A == 0 || (p.R < 128) != dark {
+				t.Errorf("%s %s background=%v, want dark=%t", mode, name, p, dark)
+			}
+		}
+	}
+	check("initial", false)
+	a.setThemeMode("dark")
+	check("dark", true)
+	a.setThemeMode("light")
+	check("light", false)
+	a.setThemeMode("")
+	tt.SetDark(true)
+	check("system", true)
+}
 
 func TestAppearanceSwitchesFromSettings(t *testing.T) {
 	for _, graph := range []bool{false, true} {

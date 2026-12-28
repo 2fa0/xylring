@@ -32,9 +32,6 @@ func (a *app) boardDetailDrawer() {
 
 	stCol := boardStatusColor(task.Status)
 	bandCol := stCol
-	if task.Pinned && task.Status != boardDone && task.Status != boardHold {
-		bandCol = s.Palette.Warning
-	}
 	h, _, _, _, _, _, _ := a.chromeMetrics()
 	drawerWidthSig := a.boardDrawerWidthSignal()
 	drawer := ui.Column().Key("board-detail-drawer").
@@ -145,15 +142,27 @@ func (a *app) boardDetailDrawer() {
 			})
 
 			pinTip := tr("置顶聚焦")
-			pinIcon := iconStar
 			pinFg := s.Palette.TextMuted
 			if task.Pinned {
 				pinTip = tr("取消置顶")
-				pinIcon = iconStarFilled
-				pinFg = s.Palette.Warning
+				pinFg = woodColor(t)
 			}
 			pinBtn := ui.ButtonBase().Key("board-drawer-pin").Label(pinTip).Tooltip(pinTip)
-			styleActionIcon(pinBtn, pinIcon, 24, 14, pinFg, task.Pinned).OnClick(func() {
+			styleIconButton := func(b ui.Element) {
+				b.Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center),
+					s.Radius(func() float32 { return ui.Current().Theme().Radius }),
+					s.NoShrink(true), s.Cursor(s.CursorPointer), colorMotion(),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+					s.Pressed(s.Background(s.Palette.SurfacePressed)),
+				)
+			}
+			if task.Pinned {
+				pinBtn.Style(s.Background(pinFg.Alpha(0.12)))
+			}
+			styleIconButton(pinBtn)
+			pinBtn.Children(func() {
+				ui.Icon(iconPin).Style(s.Width(14), s.Height(14), s.TextColor(pinFg))
+			}).OnClick(func() {
 				next := !task.Pinned
 				a.applyBoardTaskPatch(task.ID, boardTaskPatch{Pinned: &next})
 			})
@@ -327,80 +336,101 @@ func (a *app) boardDetailDrawer() {
 				// TODO(mygo 1.0): .Background(s.Palette.Border.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border.Alpha(0.6)))
 
-				// Description & interactive checklist
-				ui.Column().Key("board-drawer-desc-sec").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					ui.Text(tr("任务描述")).Style(s.FontSize(14.5), s.FontWeight(600), s.TextColor(s.Palette.TextMuted))
-					// The checklist and the field below show the same text: the draft
-					// holds every edit not saved yet, so an item added in it gets the
-					// line the user sees and a click rewrites only that marker.
-					effectiveDesc := a.board.descDraft
-					if effectiveDesc == "" {
-						effectiveDesc = task.Description
+				// Description & interactive checklist (with Markdown preview toggle)
+				ui.Column().Key("board-drawer-desc-sec-"+task.ID).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					descPreview := ui.NewSignal(false)
+					readEffectiveDesc := func() string {
+						if a.board.descDraft != "" {
+							return a.board.descDraft
+						}
+						return task.Description
 					}
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-					if drawerChecklist := parseBoardChecklist(effectiveDesc); len(drawerChecklist) > 0 {
-						doneCount := 0
-						for _, item := range drawerChecklist {
-							if item.Checked {
-								doneCount++
-							}
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text(tr("任务描述")).Style(s.FontSize(14.5), s.FontWeight(600), s.TextColor(s.Palette.TextMuted))
+						ui.Box().Style(s.Grow(1))
+						if strings.TrimSpace(readEffectiveDesc()) != "" {
+							boardMarkdownToggle("board-drawer-desc-preview", descPreview)
 						}
-						pct := float32(doneCount) * 100 / float32(len(drawerChecklist))
-						barCol := s.Palette.Accent
-						if doneCount == len(drawerChecklist) {
-							barCol = s.Palette.Success
-						}
-						// TODO(mygo 1.0): .Background(s.Palette.Surface.Alpha(0.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						// TODO(mygo 1.0): .Border(s.Palette.Border.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Column().Key("board-drawer-checklist").Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(4), s.Radius(10), s.Background(s.Palette.
-							Surface.Alpha(0.5)), s.BorderWidth(1), s.BorderColor(s.Palette.
-							Border.Alpha(0.6))).Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(0, 4, 2, 4)).Children(func() {
-								// TODO(mygo 1.0): .Background(s.Palette.Border.Alpha(0.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-								ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(3), s.Radius(1.5), s.Background(s.Palette.Border.Alpha(0.5)), s.Overflow(s.Clip)).Children(func() {
-									// TODO(mygo 1.0): .WidthPercent(pct) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-									ui.Box().Key("board-drawer-chk-fill").Style(s.Height(3), s.Width(s.Percent(pct)), s.Radius(1.5), s.Background(barCol), ui.Animate(&ui.Transition{Animation: boardSpring, Width: true, Colors: true}))
+					})
+					ui.DynamicOn(descPreview.Get, func(preview bool) {
+						effectiveDesc := readEffectiveDesc()
+						if preview {
+							ui.Box().Key("board-drawer-desc-md").
+								Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(8),
+									s.Background(s.Palette.Surface.Alpha(0.35)),
+									s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.55))).
+								Children(func() {
+									markdown.View(effectiveDesc, boardMarkdownOptions(func(line int, checked bool) {
+										cur := readEffectiveDesc()
+										next, ok := toggleMarkdownTaskLine(cur, line, checked)
+										if !ok || next == cur {
+											return
+										}
+										a.board.descDraft = next
+										a.applyBoardTaskPatch(task.ID, boardTaskPatch{Description: &next})
+									})).Key("board-drawer-desc-md-view").Style(s.Width(s.Fill))
 								})
-								ui.Textf("%d/%d", doneCount, len(drawerChecklist)).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.
-									TextMuted), s.SingleLine(true), s.NoShrink(true))
-							})
+							return
+						}
+						// The checklist and the field below show the same text: the draft
+						// holds every edit not saved yet, so an item added in it gets the
+						// line the user sees and a click rewrites only that marker.
+						if drawerChecklist := parseBoardChecklist(effectiveDesc); len(drawerChecklist) > 0 {
+							doneCount := 0
 							for _, item := range drawerChecklist {
-								rowBtn := ui.ButtonBase().Key(fmt.Sprintf("board-drawer-chk-%s-%d", task.ID, item.LineIndex)).
-									Label(item.Text).
-									Role(ui.RoleCheckBox).Checked(item.Checked).
-									Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(7), s.Radius(6), s.Align(s.Center), s.Justify(s.Start), s.Cursor(s.CursorPointer)).Style(colorMotion())
-								// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-								// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-								rowBtn.Style(s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfaceHover)))
-								rowBtn.Children(func() {
-									if item.Checked {
-										ui.Icon(iconCheckCircle2).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Success), s.NoShrink(true))
-										ui.Text(item.Text).Style(s.FontSize(13.5), s.TextColor(s.Palette.TextMuted), s.Strikethrough(true), s.Grow(1), s.MinWidth(0))
-									} else {
-										ui.Icon(iconCircle).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-										ui.Text(item.Text).Style(s.FontSize(13.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
-									}
-								})
-								rowBtn.OnClick(func() {
-									picked := item
-									a.toggleBoardChecklistItem(task.ID, picked)
-								})
+								if item.Checked {
+									doneCount++
+								}
 							}
-						})
-					}
-					// TODO(mygo 1.0): ui.TextAreaBase takes a signal in 1.0, not a pointer: keep a.board.descDraft in a *ui.Signal and pass it
-					descEl := ui.TextAreaBase(draftSignal(&a.board.descDraft)).
-						Placeholder(tr("补充任务背景、目标或验收标准…")).Key("board-drawer-desc").
-						Label(tr("任务描述")).
-						Ref(&a.board.descInput).
-						Style(s.Height(96), s.Width(s.Fill), s.Padding(9, 11), s.Radius(8), s.FontSize(15), s.LineHeight(1.4)).FocusRing(false).Style(colorMotion())
-					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-					descEl.Style(
-						s.Background(s.Palette.Surface.Alpha(0.45)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.6)),
-						s.Hover(s.Background(s.Palette.Surface.Alpha(0.65)), s.BorderColor(s.Palette.Border)),
-						s.Focused(s.Background(s.Palette.Background), s.BorderColor(s.Palette.Accent),
-							s.Shadow(s.BoxShadow{Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})),
-					).OnFocusLeave(func() { a.commitBoardDrafts() })
+							pct := float32(doneCount) * 100 / float32(len(drawerChecklist))
+							barCol := s.Palette.Accent
+							if doneCount == len(drawerChecklist) {
+								barCol = s.Palette.Success
+							}
+							ui.Column().Key("board-drawer-checklist").Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(4), s.Radius(10), s.Background(s.Palette.
+								Surface.Alpha(0.5)), s.BorderWidth(1), s.BorderColor(s.Palette.
+								Border.Alpha(0.6))).Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Padding(0, 4, 2, 4)).Children(func() {
+									ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(3), s.Radius(1.5), s.Background(s.Palette.Border.Alpha(0.5)), s.Overflow(s.Clip)).Children(func() {
+										ui.Box().Key("board-drawer-chk-fill").Style(s.Height(3), s.Width(s.Percent(pct)), s.Radius(1.5), s.Background(barCol), ui.Animate(&ui.Transition{Animation: boardSpring, Width: true, Colors: true}))
+									})
+									ui.Textf("%d/%d", doneCount, len(drawerChecklist)).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.
+										TextMuted), s.SingleLine(true), s.NoShrink(true))
+								})
+								for _, item := range drawerChecklist {
+									rowBtn := ui.ButtonBase().Key(fmt.Sprintf("board-drawer-chk-%s-%d", task.ID, item.LineIndex)).
+										Label(item.Text).
+										Role(ui.RoleCheckBox).Checked(item.Checked).
+										Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(7), s.Radius(6), s.Align(s.Center), s.Justify(s.Start), s.Cursor(s.CursorPointer)).Style(colorMotion())
+									rowBtn.Style(s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfaceHover)))
+									rowBtn.Children(func() {
+										if item.Checked {
+											ui.Icon(iconCheckCircle2).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Success), s.NoShrink(true))
+											ui.Text(item.Text).Style(s.FontSize(13.5), s.TextColor(s.Palette.TextMuted), s.Strikethrough(true), s.Grow(1), s.MinWidth(0))
+										} else {
+											ui.Icon(iconCircle).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+											ui.Text(item.Text).Style(s.FontSize(13.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
+										}
+									})
+									rowBtn.OnClick(func() {
+										picked := item
+										a.toggleBoardChecklistItem(task.ID, picked)
+									})
+								}
+							})
+						}
+						descEl := ui.TextAreaBase(draftSignal(&a.board.descDraft)).
+							Placeholder(tr("补充任务背景、目标或验收标准…")).Key("board-drawer-desc").
+							Label(tr("任务描述")).
+							Ref(&a.board.descInput).
+							Style(s.Height(96), s.Width(s.Fill), s.Padding(9, 11), s.Radius(8), s.FontSize(14.5), s.LineHeight(1.45)).FocusRing(false).Style(colorMotion())
+						descEl.Style(
+							s.Background(s.Palette.Surface.Alpha(0.45)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.6)),
+							s.Hover(s.Background(s.Palette.Surface.Alpha(0.65)), s.BorderColor(s.Palette.Border)),
+							s.Focused(s.Background(s.Palette.Background), s.BorderColor(s.Palette.Accent),
+								s.Shadow(s.BoxShadow{Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})),
+						).OnFocusLeave(func() { a.commitBoardDrafts() })
+					})
 				})
 
 				// TODO(mygo 1.0): .Background(s.Palette.Border.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -476,14 +506,33 @@ func (a *app) boardDetailDrawer() {
 					composerFocused := a.board.noteInput.Focused()
 					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 					composer.Style(s.Background(s.Palette.Surface.Alpha(0.45)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.6)), s.When(func() bool { return composerFocused }, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Shadow(s.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})), s.When(func() bool { return !(composerFocused) }, s.Hover(s.Background(s.Palette.Surface.Alpha(0.65)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))))
+					notePreview := ui.NewSignal(false)
 					composer.Children(func() {
-						// TODO(mygo 1.0): ui.TextAreaBase takes a signal in 1.0, not a pointer: keep a.board.noteDraft in a *ui.Signal and pass it
-						ui.TextAreaBase(draftSignal(&a.board.noteDraft)).
-							Placeholder(tr("记录进展或给 Agent 留备注…")).Key("board-drawer-note-input").
-							Label(tr("备注")).
-							Ref(&a.board.noteInput).
-							Style(s.Height(60), s.Width(s.Fill), s.FontSize(15), s.LineHeight(1.4)).FocusRing(false)
-						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+						ui.DynamicOn(notePreview.Get, func(preview bool) {
+							if preview {
+								text := a.board.noteDraft
+								ui.Box().Key("board-drawer-note-preview-view").
+									Style(s.Width(s.Fill), s.MinHeight(64), s.Padding(2, 0)).
+									Children(func() {
+										if strings.TrimSpace(text) == "" {
+											ui.Text(tr("暂无内容可预览")).Style(s.FontSize(13.5), s.TextColor(s.Palette.TextMuted))
+											return
+										}
+										markdown.View(text, boardMarkdownOptions(nil)).
+											Key("board-drawer-note-md-preview").
+											Style(s.Width(s.Fill))
+									})
+								return
+							}
+							ui.TextAreaBase(draftSignal(&a.board.noteDraft)).
+								Placeholder(tr("记录进展或给 Agent 留备注…")).Key("board-drawer-note-input").
+								Label(tr("备注")).
+								Ref(&a.board.noteInput).
+								Style(s.Height(64), s.Width(s.Fill), s.FontSize(14.5), s.LineHeight(1.45)).FocusRing(false)
+						})
+						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+							boardMarkdownToggle("board-drawer-note-preview", notePreview)
+							ui.Box().Style(s.Grow(1))
 							shortcut := "Ctrl+↩"
 							if runtime.GOOS == "darwin" {
 								shortcut = "⌘↩"
@@ -494,6 +543,7 @@ func (a *app) boardDetailDrawer() {
 								a.live()
 								return strings.TrimSpace(a.board.noteDraft) == ""
 							}).OnClick(func() {
+								notePreview.Set(false)
 								submitNote()
 							})
 						})
@@ -608,6 +658,7 @@ func (a *app) boardNoteCard(task boardTask, idx int, n boardNote) {
 				}
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if !editing {
+					copyIconButton("board-note-copy-"+n.ID, tr("复制备注"), n.Text)
 					editBtn := ui.ButtonBase().Key("board-note-edit-" + n.ID).Label(tr("编辑备注")).Tooltip(tr("编辑备注"))
 					styleActionIcon(editBtn, iconPencil, 22, 13, s.Palette.TextMuted, false).OnClick(func() {
 						a.board.editingNoteID = n.ID
@@ -623,13 +674,26 @@ func (a *app) boardNoteCard(task boardTask, idx int, n boardNote) {
 			})
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if editing {
-				// TODO(mygo 1.0): ui.TextAreaBase takes a signal in 1.0, not a pointer: keep a.board.editingNoteText in a *ui.Signal and pass it
-				// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
-				ui.TextAreaBase(draftSignal(&a.board.editingNoteText)).Key("board-note-edit-input-"+n.ID).
-					Label(tr("编辑备注")).
-					Ref(&a.board.editNoteInput).
-					Style(s.Height(64), s.Width(s.Fill), s.FontSize(15), s.LineHeight(1.4)).FocusRing(false).AutoFocus()
-				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				editPreview := ui.NewSignal(false)
+				ui.DynamicOn(editPreview.Get, func(preview bool) {
+					if preview {
+						ui.Box().Key("board-note-edit-preview-view-"+n.ID).
+							Style(s.Width(s.Fill), s.MinHeight(68), s.Padding(2, 0)).
+							Children(func() {
+								markdown.View(a.board.editingNoteText, boardMarkdownOptions(nil)).
+									Key("board-note-edit-md-preview-" + n.ID).
+									Style(s.Width(s.Fill))
+							})
+						return
+					}
+					ui.TextAreaBase(draftSignal(&a.board.editingNoteText)).Key("board-note-edit-input-"+n.ID).
+						Label(tr("编辑备注")).
+						Ref(&a.board.editNoteInput).
+						Style(s.Height(68), s.Width(s.Fill), s.FontSize(14.5), s.LineHeight(1.45)).FocusRing(false).AutoFocus()
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+					boardMarkdownToggle("board-note-edit-preview-"+n.ID, editPreview)
+					ui.Box().Style(s.Grow(1))
 					shortcut := "Ctrl+↩"
 					if runtime.GOOS == "darwin" {
 						shortcut = "⌘↩"
@@ -653,34 +717,95 @@ func (a *app) boardNoteCard(task boardTask, idx int, n boardNote) {
 	})
 }
 
-func (a *app) boardNoteMarkdownOptions(taskID string, n boardNote) *markdown.Options {
+func boardMarkdownToggle(key string, preview *ui.Signal[bool]) {
+	label := func() string {
+		if preview.Get() {
+			return tr("编辑")
+		}
+		return tr("预览")
+	}
+	b := ui.ButtonBase().Key(key).Label(label).
+		Style(s.Height(22), s.Padding(0, 7), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
+			s.NoShrink(true), s.Cursor(s.CursorPointer), colorMotion(),
+			s.TextColor(s.Palette.TextMuted),
+			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+			s.When(preview.Get, s.Background(s.Palette.Accent.Alpha(0.12)), s.TextColor(s.Palette.Accent)),
+		).
+		OnClick(func() { preview.Set(!preview.Peek()) })
+	b.Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(500), s.SingleLine(true))
+	})
+}
+
+func boardMarkdownOptions(onTask func(line int, checked bool)) *markdown.Options {
+	codeBg := s.LightDark(s.RGBA(15, 23, 42, 0.055), s.RGBA(255, 255, 255, 0.08))
+	blockBg := s.LightDark(s.RGBA(15, 23, 42, 0.035), s.RGBA(255, 255, 255, 0.045))
+	tableHdr := s.LightDark(s.RGBA(15, 23, 42, 0.04), s.RGBA(255, 255, 255, 0.055))
+	borderCol := s.Palette.Border.Alpha(0.65)
 	return &markdown.Options{
 		PreserveLineBreaks: true,
 		WrapCode:           true,
 		Theme: &markdown.Theme{
-			FontSize:         14.5,
-			LineHeight:       1.45,
-			CodeFont:         currentMonoFont(),
-			CodeLineHeight:   1.4,
-			BlockSpacing:     8,
-			ItemSpacing:      4,
-			CodeBlockPadding: 10,
+			FontSize:            14,
+			LineHeight:          1.5,
+			CodeFont:            currentMonoFont(),
+			CodeLineHeight:      1.42,
+			CodeSize:            0.88,
+			InlineCodeSize:      0.9,
+			InlineCodeMargin:    0.12,
+			InlineCodePadding:   0.18,
+			BlockSpacing:        0.65,
+			ItemSpacing:         0.25,
+			ListIndent:          1.5,
+			Text:                s.Palette.Text,
+			Muted:               s.Palette.TextMuted,
+			Link:                s.Palette.Accent,
+			LinkWeight:          500,
+			Strong:              s.Palette.Text,
+			StrongWeight:        600,
+			Code:                s.Palette.Text,
+			CodeBackground:      codeBg,
+			QuoteBar:            s.Palette.Border,
+			QuoteBarWidth:       2.5,
+			QuoteText:           s.Palette.TextMuted,
+			Rule:                borderCol,
+			CodeBlockBackground: blockBg,
+			CodeBlockBorder:     borderCol,
+			CodeBlockRadius:     7,
+			CodeBlockPadding:    0.72,
+			CodeColors:          markdown.DefaultCodeColors(),
+			TableBorder:         borderCol,
+			TableHeader:         tableHdr,
+			TableCellPadding:    [2]float32{0.55, 0.35},
+			Checkbox:            s.Palette.Accent,
+			Headings: [6]markdown.HeadingStyle{
+				{Size: 1.18, Weight: 600, Top: 0.9, Bottom: 0.35},
+				{Size: 1.12, Weight: 600, Top: 0.8, Bottom: 0.3},
+				{Size: 1.06, Weight: 600, Top: 0.7, Bottom: 0.25},
+				{Size: 1.0, Weight: 600, Top: 0.6, Bottom: 0.2},
+				{Size: 0.96, Weight: 600, Top: 0.5, Bottom: 0.2},
+				{Size: 0.92, Weight: 600, Top: 0.5, Bottom: 0.2, Color: s.Palette.TextMuted},
+			},
 		},
-		OnTask: func(line int, checked bool) {
-			next, ok := toggleMarkdownTaskLine(n.Text, line, checked)
-			if !ok || next == n.Text {
-				return
-			}
-			a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
-				bf, _, err := boardUpdateNote(taskID, n.ID, next, path)
-				return bf, err
-			}, func(err error) {
-				if err != nil {
-					a.setBanner(err.Error(), "")
-				}
-			})
-		},
+		OnTask: onTask,
 	}
+}
+
+func (a *app) boardNoteMarkdownOptions(taskID string, n boardNote) *markdown.Options {
+	return boardMarkdownOptions(func(line int, checked bool) {
+		itemText, ok := markdownTaskItemText(n.Text, line)
+		if !ok {
+			return
+		}
+		a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
+			bf, _, err := boardToggleNoteTask(taskID, n.ID, line, itemText, checked, path)
+			return bf, err
+		}, func(err error) {
+			if err != nil {
+				a.setBanner(err.Error(), "")
+			}
+		})
+	})
 }
 
 func toggleMarkdownTaskLine(src string, line int, checked bool) (string, bool) {

@@ -120,10 +120,13 @@ func TestSettingsPreferencesAndProjectFetchPersist(t *testing.T) {
 	userConfigDir = func() (string, error) { return config, nil }
 	defer func() { userConfigDir = old }()
 	a := newApp()
+	if !a.refsInline {
+		t.Fatal("newApp should default refsInline to true")
+	}
 	a.sessionReady = true
 	a.restoreDisabled = true
 	a.fileView, a.diffLayout = 1, 1
-	a.refsInline = true
+	a.refsInline = false
 	a.diffIgnoreWhitespace = true
 	a.autoFetch = "5"
 	a.language = "en"
@@ -589,36 +592,34 @@ func TestSettingsRefsPositionSwitchesCommitColumns(t *testing.T) {
 	tab.commits = []commit{{hash: h, subject: "feat: demo"}}
 	tab.refs = map[[20]byte][]refInfo{h: {{kind: refBranch, name: "main"}}}
 	a := &app{
-		tabs:     []*repoTab{tab},
-		active:   0,
-		settings: settingsState{open: true, page: settingsPageDiff},
-		dispatch: func(func()) {},
+		tabs:       []*repoTab{tab},
+		active:     0,
+		refsInline: true,
+		settings:   settingsState{open: true, page: settingsPageDiff},
+		dispatch:   func(func()) {},
 	}
 	tt := ui.NewTester(a.view, 1100, 760)
 	defer retireTester(tt)
 	tt.Frame()
 
-	// 默认图谱左侧独立列
-	if a.refsInline {
-		t.Fatal("refsInline should default to false")
-	}
-	if !tt.HasText("引用") || tt.HasText("描述 / 引用") {
-		t.Fatalf("expected separate refs column by default: %q", tt.Texts())
-	}
-
-	clickControl(t, tt, "引用位置")
-	if err := tt.ChooseMenuItem("描述行内"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !a.refsInline {
-		t.Fatal("choosing 描述行内 did not enable refsInline")
-	}
+	// 默认描述行内
 	if !tt.HasText("描述 / 引用") {
-		t.Fatalf("expected inline refs column header 描述 / 引用: %q", tt.Texts())
+		t.Fatalf("expected inline refs column header 描述 / 引用 by default: %q", tt.Texts())
 	}
 	if !tt.HasText("HEAD") || !tt.HasText("main") || !tt.HasText("feat: demo") {
 		t.Fatalf("inline refs mode should keep badges and subject visible: %q", tt.Texts())
+	}
+
+	clickControl(t, tt, "引用位置")
+	if err := tt.ChooseMenuItem("图谱左侧"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.refsInline {
+		t.Fatal("choosing 图谱左侧 did not disable refsInline")
+	}
+	if !tt.HasText("引用") || tt.HasText("描述 / 引用") {
+		t.Fatalf("expected separate refs column after switching to 图谱左侧: %q", tt.Texts())
 	}
 }
 

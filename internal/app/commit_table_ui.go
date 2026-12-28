@@ -600,18 +600,18 @@ func (a *app) commitHeaderMenu(m *ui.Menu, tab *repoTab) {
 	specs := a.commitColumnSpecs(tab)
 	for _, spec := range specs {
 		id := spec.col.ID
-		visible := a.commitColumnVisible(id, spec.defaultVisible)
+		visible := a.commitColumnVisibleFor(tab, id, spec.defaultVisible)
 		item := m.Item(spec.col.Title).Checked(visible)
 		if id == "subject" {
 			item.Disabled(true)
 			continue
 		}
 		item.OnClick(func() {
-			a.setCommitColumnVisible(id, !visible)
+			a.setCommitColumnVisibleFor(tab, id, !visible)
 		})
 	}
 	m.Separator()
-	canReset := len(a.commitColVisibility) > 0 || (tab != nil && (len(tab.list.columnLayout().Widths) > 0 || len(tab.list.columnLayout().Order) > 0))
+	canReset := a.hasCommitColumnOverrides(tab) || (tab != nil && (len(tab.list.columnLayout().Widths) > 0 || len(tab.list.columnLayout().Order) > 0))
 	m.Item(tr("恢复默认列")).Disabled(!canReset).OnClick(func() {
 		a.resetCommitColumns(tab)
 	})
@@ -636,13 +636,36 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 		if selected {
 			background = s.Palette.Accent
 		}
-		ui.Box().Style(s.Grow(1), s.MinHeight(28), s.AlignSelf(s.Stretch)).Draw(func(p *ui.Painter, r ui.Rect) {
+		box := ui.Box().Style(s.Grow(1), s.MinHeight(28), s.AlignSelf(s.Stretch))
+		if tab.list.top != nil {
+			// 工作区行插到最上面或移除时，已有行的图层可能只被搬动而不会重绘；
+			// 监听本行与工作区连线的变化，只在连线状态真的改变时触发重绘。
+			if worktree {
+				ui.Watch(tab.list.top.Get, func(_, _ commitGraphTop) {
+					box.Repaint()
+				})
+			} else {
+				hash := item.hash
+				ui.Watch(func() rowWorktreeEdge {
+					_ = tab.list.top.Get()
+					row := i
+					if r := tab.rowIndex(hash); r >= 0 {
+						row = r
+					}
+					return tab.rowWorktreeEdge(row)
+				}, func(_, _ rowWorktreeEdge) {
+					box.Repaint()
+				})
+			}
+		}
+		box.Draw(func(p *ui.Painter, r ui.Rect) {
 			full := ui.Rect{X: r.X - padX, Y: r.Y - padY, W: r.W + padX*2, H: r.H + padY*2}
 			bg := background
 			if !selected && rowHovered(full) {
 				bg = s.Palette.SurfaceHover
 			}
 			if worktree {
+				tab.syncWorktreeCommit()
 				paintWorktreeCommit(p, full, item, bg)
 				return
 			}
@@ -721,7 +744,7 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 			} else if tab.incoming[item.hash] {
 				iconBadge("sync-in-"+hashHex(item.hash), iconDownload, s.Palette.TextMuted, tr("远端独有"))
 			}
-			if !hasProvCol && !a.isCommitColumnExplicitlyHidden("provenance") {
+			if !hasProvCol && !a.isCommitColumnExplicitlyHiddenFor(tab, "provenance") {
 				a.renderProvenancePill(tab, item, selected, 220)
 			}
 			text := item.subject

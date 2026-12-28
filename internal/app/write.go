@@ -89,11 +89,11 @@ func createBranch(ctx context.Context, dir, name string, hash [20]byte, checkout
 	if trackRemote != "" {
 		start := "refs/remotes/" + trackRemote
 		if checkout {
-			flag := "-b"
+			flag := "-c"
 			if overwrite {
-				flag = "-B"
+				flag = "-C"
 			}
-			_, err := runGit(ctx, dir, "checkout", flag, name, "--track", start)
+			_, err := runGit(ctx, dir, "switch", flag, name, "--track", start)
 			return err
 		}
 		args := []string{"branch"}
@@ -104,18 +104,20 @@ func createBranch(ctx context.Context, dir, name string, hash [20]byte, checkout
 		_, err := runGit(ctx, dir, args...)
 		return err
 	}
+	if checkout {
+		flag := "-c"
+		if overwrite {
+			flag = "-C"
+		}
+		_, err := runGit(ctx, dir, "switch", flag, name, hashHex(hash))
+		return err
+	}
 	args := []string{"branch"}
 	if overwrite {
 		args = append(args, "-f")
 	}
 	args = append(args, name, hashHex(hash))
-	if _, err := runGit(ctx, dir, args...); err != nil {
-		return err
-	}
-	if !checkout {
-		return nil
-	}
-	_, err := runGit(ctx, dir, "checkout", name)
+	_, err := runGit(ctx, dir, args...)
 	return err
 }
 

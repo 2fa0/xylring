@@ -19,6 +19,7 @@ type provenanceTable = prov.Table
 
 var (
 	parseProvenance         = prov.Parse
+	normalizeAgent          = prov.NormalizeAgent
 	normalizeModel          = prov.NormalizeModel
 	validateProvenanceModel = prov.ValidateModel
 
@@ -36,11 +37,11 @@ func (q historyQuery) matchesProvenance(p provenance) bool {
 	if p.Agent == "" {
 		return false
 	}
-	value := p.Agent
+	term := strings.ToLower(q.term)
 	if q.kind == "模型" {
-		value = normalizeModel(p.Model)
+		return strings.Contains(strings.ToLower(normalizeModel(p.Model)), term) || strings.Contains(strings.ToLower(p.Model), term)
 	}
-	return strings.Contains(strings.ToLower(value), strings.ToLower(q.term))
+	return strings.Contains(strings.ToLower(normalizeAgent(p.Agent)), term) || strings.Contains(strings.ToLower(p.Agent), term)
 }
 
 // Probe the actual pretty-format capability for the resolved Git executable.

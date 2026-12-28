@@ -132,7 +132,7 @@ func (t *repoTab) metadataBytes() int64 {
 		seenFiles[&files[0]] = true
 		n += int64(cap(files)) * int64(unsafe.Sizeof(fileChange{}))
 		for _, f := range files {
-			n += int64(len(f.path) + len(f.oldPath) + len(f.worktreeVersion))
+			n += int64(len(f.path) + len(f.oldPath) + len(f.worktreeVersion) + len(f.indexVersion))
 		}
 	}
 	n += int64(cap(t.fileRows.indices)+cap(t.fileRows.rowByFile)) * int64(unsafe.Sizeof(int(0)))

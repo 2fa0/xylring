@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/2fa0/xylring/internal/crashlog"
@@ -126,20 +127,21 @@ type app struct {
 	summaryRunning   map[string]bool
 	summaryCancel    context.CancelFunc
 
-	showCompare          bool
-	compareModalOpen     *ui.Signal[bool]
-	compareModalBusy     *ui.Signal[bool]
-	compareModalError    *ui.Signal[string]
-	compareFrom          string
-	compareTo            string
-	compareErr           string
-	compareThree         bool
-	fileView             int // 0 list, 1 tree
-	diffLayout           int // 0 split, 1 unified
-	refsInline           bool
-	commitColVisibility  map[string]bool
-	diffIgnoreWhitespace bool
-	diffWrap             bool
+	showCompare             bool
+	compareModalOpen        *ui.Signal[bool]
+	compareModalBusy        *ui.Signal[bool]
+	compareModalError       *ui.Signal[string]
+	compareFrom             string
+	compareTo               string
+	compareErr              string
+	compareThree            bool
+	fileView                int // 0 list, 1 tree
+	diffLayout              int // 0 split, 1 unified
+	refsInline              bool
+	commitColVisibility     map[string]bool
+	repoCommitColVisibility map[string]map[string]bool
+	diffIgnoreWhitespace    bool
+	diffWrap                bool
 
 	showWrite bool
 	write     commitWrite
@@ -148,44 +150,53 @@ type app struct {
 	fetch        fetchDialog
 	folderImport folderImportDialog
 
-	sessionLoaded      bool
-	sessionReady       bool
-	sessionDone        chan struct{}
-	sessionWrites      chan savedSession
-	restoreCancel      context.CancelFunc
-	restoreDone        chan struct{}
-	lastSession        *savedSession
-	sessionDirty       bool
-	sessionResults     chan error
-	preservedRepos     []savedRepo
-	preservedActive    string
-	preservedFound     []string
-	preservedFoundFrom string
-	showOperation      bool
-	op                 repoOperation
-	opCancel           context.CancelFunc
-	showDiscard        bool
-	discard            discardDialog
-	showWorktreeRemove bool
-	wtRemove           worktreeDialog
-	wtProbing          map[string]bool
-	wtProbedAt         map[string]time.Time
-	showPush           bool
-	push               pushDialog
-	annual             annualView
-	showBoard          bool
-	board              boardState
-	quitGuard          closeGuardState
-	docker             dockerDialogState
-	dockerWrites       dockerWriteState
-	writes             map[int]string // 正在跑的 Git 写操作，见 startGitWrite
-	writeSeq           int
+	sessionLoaded       bool
+	sessionReady        bool
+	sessionRecoveryName string
+	sessionLoadKind     sessionLoadKind
+	sessionLoadErr      error
+	closing             atomic.Bool
+	sessionDone         chan struct{}
+	sessionWrites       chan savedSession
+	restoreCancel       context.CancelFunc
+	restoreDone         chan struct{}
+	lastSession         *savedSession
+	sessionDirty        bool
+	sessionResults      chan error
+	preservedRepos      []savedRepo
+	preservedActive     string
+	preservedFound      []string
+	preservedFoundFrom  string
+	showOperation       bool
+	op                  repoOperation
+	opCancel            context.CancelFunc
+	showDiscard         bool
+	discardMu           sync.Mutex
+	discard             discardDialog
+	showWorktreeRemove  bool
+	wtRemove            worktreeDialog
+	wtProbing           map[string]bool
+	wtProbedAt          map[string]time.Time
+	showPush            bool
+	push                pushDialog
+	annual              annualView
+	showBoard           bool
+	board               boardState
+	quitGuard           closeGuardState
+	docker              dockerDialogState
+	dockerWrites        dockerWriteState
+	writes              map[int]string // 正在跑的 Git 写操作，见 startGitWrite
+	writeSeq            int
 }
 
 type discardDialog struct {
-	repo string
-	open bool
-	file fileChange
+	repo    string
+	open    bool
+	file    fileChange
+	plan    *discardPlan
+	loading bool
+	loadErr string
+	gen     uint64
 }
 
 // pushDialog 记着确认推送时那颗按钮指向的仓库和分支：弹窗开着的时候用户可能换了标签页。
@@ -251,21 +262,25 @@ func (a *app) applyViewTheme() {
 }
 
 func newApp() *app {
-	session := loadSession()
+	session, loadKind, loadErr, name := sessionForStartup()
 	mode := normalizeThemeMode(session.ThemeMode)
 	a := &app{
-		themeMode:      mode,
-		recent:         loadRecent(),
-		persist:        true,
-		repoSummaries:  make(map[string]repoSummary),
-		summaryRunning: make(map[string]bool),
+		themeMode:           mode,
+		recent:              loadRecent(),
+		persist:             true,
+		refsInline:          true,
+		sessionRecoveryName: name,
+		sessionLoadKind:     loadKind,
+		sessionLoadErr:      loadErr,
+		repoSummaries:       make(map[string]repoSummary),
+		summaryRunning:      make(map[string]bool),
 	}
 	if p := session.Preferences; p != nil {
 		if validLanguage(p.Language) {
 			a.language = p.Language
 		}
 		a.restoreDisabled, a.fileView, a.diffLayout = p.RestoreDisabled, p.FileView, p.DiffLayout
-		a.refsInline = p.RefsInline
+		a.refsInline = !p.RefsSeparate
 		a.diffIgnoreWhitespace = p.IgnoreWhitespace
 		a.diffWrap = p.Wrap
 		if validAutoFetch(p.AutoFetch) {
@@ -286,6 +301,7 @@ func newApp() *app {
 	a.repoColors = session.RepoColors
 	a.repoGroupByColor = session.RepoGroupByColor
 	a.commitColVisibility = sanitizeCommitColumnVisibility(session.CommitColumns)
+	a.repoCommitColVisibility = sanitizeRepoCommitColumnVisibility(session.RepoCommitColumns)
 	a.gitExecutable = setGitExecutablePath(a.gitExecutable)
 	a.gitPathDraft = a.gitExecutable
 	for path, value := range a.repoAutoFetch {
@@ -435,6 +451,7 @@ type windowPage struct {
 // 页面上的进入动画也只在换页时播一次。
 type pageKey struct {
 	page    windowPage
+	dark    bool
 	view    workspaceView
 	found   int
 	recent  string
@@ -444,7 +461,8 @@ type pageKey struct {
 }
 
 func (a *app) currentPageKey() pageKey {
-	k := pageKey{page: a.windowPage.Get()}
+	// 侧栏和提交列表在构建时派生局部主题，外观变化时需要重新取色。
+	k := pageKey{page: a.windowPage.Get(), dark: a.viewContext.Theme().Dark}
 	if k.page.home {
 		// 主页仍是在构建时读普通字段的：最近仓库、后台摘要和 Git 检测的结果变了就要重做。
 		k.view = a.workspaceView.Get()
@@ -1323,6 +1341,9 @@ func Run(assets Assets) {
 		configureWindowRendering(a.win)
 		paths := normalizePaths(os.Args[1:], "")
 		a.restoreSessionWithRepos(len(paths) == 0)
+		if err := a.restoreBoardDrafts(); err != nil {
+			a.setBanner(err.Error(), "")
+		}
 		// 先把 Git 探明白，缺 Git 时首页直接说清楚原因。
 		a.checkGit(false)
 		for _, path := range paths {
@@ -1332,6 +1353,7 @@ func Run(assets Assets) {
 		a.win.OnFocus(a.focusRepo)
 		a.win.OnClose(a.closeGuardHook)
 		a.win.OnClosed(func() {
+			a.closing.Store(true)
 			a.commitBoardDrafts()
 			a.flushSessionOnClose()
 			a.closed = true
@@ -1363,13 +1385,19 @@ func Run(assets Assets) {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+	a.closing.Store(true)
 	a.flushSessionOnClose()
+	if a.recentWrites != nil {
+		close(a.recentWrites)
+		a.recentWrites = nil
+	}
 	if a.sessionDone != nil {
 		<-a.sessionDone
 	}
-	if a.board.jobTail != nil {
-		<-a.board.jobTail
+	if a.recentDone != nil {
+		<-a.recentDone
 	}
+	a.finishBoardWrites()
 	log.Print("stopped")
 	crashlog.MarkClean()
 }

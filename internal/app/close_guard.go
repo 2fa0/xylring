@@ -31,6 +31,8 @@ func (a *app) startGitWrite(label string) int {
 
 func (a *app) finishGitWrite(id int) { delete(a.writes, id) }
 
+const unsavedBoardDrafts = "有未保存的看板草稿"
+
 // quitBusy 说明这一刻退出会放过哪个写操作。只认真正改仓库或远端状态的 Git 调用：
 // fetch、读取历史和 diff 都能干净取消，看板写入在 OnClosed 里有 commitBoardDrafts
 // 冲刷并在退出前等队列跑完；准备对话框里的读操作、打开弹窗时的查状态，都不会写东西。
@@ -41,7 +43,13 @@ func (a *app) quitBusy() string {
 			label, newest = name, id
 		}
 	}
-	return label
+	if label != "" {
+		return label
+	}
+	if a.hasFailedBoardDrafts() {
+		return unsavedBoardDrafts
+	}
+	return ""
 }
 
 // closeGuardHook 挂在窗口关上之前：有写操作在跑，或 Windows 上关闭主窗口时先拦住问一句再退。
@@ -74,6 +82,9 @@ func (a *app) closeGuardHookForOS(e *mygo.CloseEvent, goos string) {
 // 已经交给 Git 的子进程不会被取消，所以不能说「退出会中断」。操作在确认期间结束时这句话
 // 跟着变，不放着一个已经不成立的旧操作名；若本就是空闲时触发的关闭确认，则直接提示确认关闭。
 func closeGuardText(busy string, idle bool) string {
+	if busy == unsavedBoardDrafts {
+		return tr("看板草稿尚未保存，仍要退出吗？")
+	}
 	if busy != "" {
 		return fmt.Sprintf(tr("%s，退出不会取消这次操作。"), trMessage(busy))
 	}

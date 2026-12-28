@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -30,6 +31,16 @@ func enrichWorktreeStatus(ctx context.Context, dir string, files []fileChange) (
 		return files, nil
 	}
 	staged, unstaged := worktreeNumStats(ctx, dir)
+	indexPaths := make([]string, 0, len(files))
+	for _, f := range files {
+		if f.extra != "未跟踪" {
+			indexPaths = append(indexPaths, f.path)
+			if f.oldPath != "" && f.oldPath != f.path {
+				indexPaths = append(indexPaths, f.oldPath)
+			}
+		}
+	}
+	indexVersions := worktreeIndexVersions(ctx, dir, indexPaths)
 	scratch := make([]byte, 64<<10)
 	for i := range files {
 		if err := ctx.Err(); err != nil {
@@ -37,6 +48,12 @@ func enrichWorktreeStatus(ctx context.Context, dir string, files []fileChange) (
 		}
 		f := &files[i]
 		f.stagedStat = staged[f.path]
+		if f.extra != "未跟踪" {
+			f.indexVersion = indexVersions[f.path]
+			if f.oldPath != "" && f.oldPath != f.path {
+				f.indexVersion += "\x00" + indexVersions[f.oldPath]
+			}
+		}
 		countLines := f.extra == "未跟踪"
 		stamp, note, lines, err := fingerprintWorktreeFile(dir, f.path, scratch, countLines)
 		f.worktreeVersion = stamp
@@ -263,6 +280,53 @@ func porcelainState(x, y byte) (string, string) {
 	return "M", "已修改"
 }
 
+func worktreeIndexVersions(ctx context.Context, dir string, paths []string) map[string]string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(paths))
+	byPath := make(map[string][]string, len(paths))
+	const batchSize = 200
+	for start := 0; start < len(paths); start += batchSize {
+		if ctx.Err() != nil {
+			return out
+		}
+		end := min(len(paths), start+batchSize)
+		args := append([]string{"--no-optional-locks", "--literal-pathspecs", "ls-files", "--stage", "-z", "--"}, paths[start:end]...)
+		raw, err := runGit(ctx, dir, args...)
+		if err != nil {
+			continue
+		}
+		for _, rec := range bytes.Split(raw, []byte{0}) {
+			if len(rec) == 0 {
+				continue
+			}
+			meta, p, ok := strings.Cut(string(rec), "\t")
+			if !ok || p == "" {
+				continue
+			}
+			fields := strings.Fields(meta)
+			if len(fields) < 3 {
+				continue
+			}
+			byPath[p] = append(byPath[p], fields[2]+":"+fields[0]+":"+fields[1])
+		}
+	}
+	for p, entries := range byPath {
+		slices.Sort(entries)
+		out[p] = strings.Join(entries, ",")
+	}
+	return out
+}
+
+func pathWithinBase(base, abs string) bool {
+	relPath, err := filepath.Rel(base, abs)
+	if err != nil {
+		return false
+	}
+	return relPath != ".." && !strings.HasPrefix(relPath, ".."+string(filepath.Separator))
+}
+
 func openWorktreeFile(dir, rel string) (*os.File, int64, string, error) {
 	if rel == "" {
 		return nil, 0, "", nil
@@ -276,7 +340,7 @@ func openWorktreeFile(dir, rel string) (*os.File, int64, string, error) {
 	if err != nil {
 		return nil, 0, "", err
 	}
-	if relPath, err := filepath.Rel(base, abs); err != nil || strings.HasPrefix(relPath, "..") {
+	if !pathWithinBase(base, abs) {
 		return nil, 0, "", errors.New("路径超出仓库")
 	}
 	info, err := os.Lstat(abs)

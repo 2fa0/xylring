@@ -161,7 +161,7 @@ func (a *app) setRecent(out []string) {
 		go func() {
 			defer close(done)
 			for paths := range writes {
-				if err := writeJSON(p, paths); err != nil {
+				if err := writeJSON(p, paths); err != nil && !a.closing.Load() {
 					a.post(func() {
 						if !a.closed {
 							a.setBanner("保存最近仓库失败："+err.Error(), "")

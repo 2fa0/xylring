@@ -105,9 +105,8 @@ func TestWorktreeRowJoinsHeadLane(t *testing.T) {
 			tab.worktreeCount = 1
 			tab.worktreeFiles = []fileChange{{path: "a.go", indexStatus: 'M', workStatus: 'M'}}
 			tab.publishCommitRows()
-			// 行插到最上面之后，框架有时只搬动已有行的图层、不重绘它们：
-			// 改一次宽度强制整屏重绘，相当于真实窗口随后的某次重绘。
-			tt.Resize(901, 500)
+			// 只推进一帧，不改窗口尺寸：插入工作区行后已有 HEAD 行必须自己重绘并向上接线。
+			tt.Frame()
 			img := tt.Image()
 			wt, ok := tt.Find(tr("未提交改动"))
 			if !ok {
@@ -135,6 +134,29 @@ func TestWorktreeRowJoinsHeadLane(t *testing.T) {
 				}
 				if !ink {
 					t.Fatalf("工作区行与 HEAD 行在 y=%d 断开", y)
+				}
+			}
+			// 移除工作区行后，HEAD 行上方的连线也要在同一帧重绘中消失。
+			tab.worktreeCount = 0
+			tab.worktreeFiles = nil
+			tab.publishCommitRows()
+			tt.Frame()
+			img = tt.Image()
+			head, ok = tt.Find("merge")
+			if !ok {
+				t.Fatal("移除工作区行后 head 行没有显示")
+			}
+			header, ok = tt.Find(tr("图谱"))
+			if !ok {
+				t.Fatal("移除工作区行后图谱列没有显示")
+			}
+			x = header.X + lanePad + laneGap/2 + float32(tab.commits[0].nodeCol)*laneGap
+			for y := int(head.Y) - 6; y <= int(head.Y); y++ {
+				for px := int(x) - 2; px <= int(x)+2; px++ {
+					r, g, b, _ := img.At(px, y).RGBA()
+					if max(r, g, b)-min(r, g, b) > 0x1800 {
+						t.Fatalf("移除工作区行后 HEAD 行上方 y=%d 仍残留连线", y)
+					}
 				}
 			}
 		})

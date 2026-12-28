@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 MYGO = "github.com/egoist/mygo"
-MYGO_VERSION = "v1.0.0-beta.12"
+MYGO_VERSION = "v1.0.0-beta.17"
 LEGACY_SOURCE_TAG = "v0.12.2"  # Last release using the 0.11 UI API.
 LEGACY_UI = f"{MYGO}/legacyui"
 LOBE = "github.com/lobehub/lobe-mygo"

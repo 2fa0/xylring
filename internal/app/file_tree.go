@@ -32,7 +32,6 @@ type rawFileNode struct {
 }
 
 func slashPath(p string) string {
-	p = strings.ReplaceAll(p, "\\", "/")
 	return strings.Trim(p, "/")
 }
 

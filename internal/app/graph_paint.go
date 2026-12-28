@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 
@@ -57,24 +58,131 @@ func sanitizeCommitColumnVisibility(src map[string]bool) map[string]bool {
 	return out
 }
 
+func sanitizeRepoCommitColumnVisibility(src map[string]map[string]bool) map[string]map[string]bool {
+	if len(src) == 0 {
+		return nil
+	}
+	var out map[string]map[string]bool
+	for path, cols := range src {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		cleaned := sanitizeCommitColumnVisibility(cols)
+		if len(cleaned) == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]map[string]bool, len(src))
+		}
+		out[path] = cleaned
+	}
+	return out
+}
+
+func cloneRepoCommitColumns(src map[string]map[string]bool) map[string]map[string]bool {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]bool, len(src))
+	for path, cols := range src {
+		if len(cols) > 0 {
+			out[path] = maps.Clone(cols)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func repoCommitColumnsEqual(a, b map[string]map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for path, colsA := range a {
+		colsB, ok := b[path]
+		if !ok || !maps.Equal(colsA, colsB) {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *repoTab) hasCommitProvenance() bool {
+	if t == nil || !t.provenance.HasAny() {
+		return false
+	}
+	for i := range t.commits {
+		if t.commits[i].prov != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) commitColumnOverrideFor(tab *repoTab, id string) (visible bool, explicitlySet bool) {
+	if tab != nil && tab.path != "" {
+		if cols := a.repoCommitColVisibility[tab.path]; cols != nil {
+			if v, ok := cols[id]; ok {
+				return v, true
+			}
+		}
+	}
+	if v, ok := a.commitColVisibility[id]; ok {
+		return v, true
+	}
+	return false, false
+}
+
 func (a *app) commitColumnVisible(id string, defaultVisible bool) bool {
+	return a.commitColumnVisibleFor(nil, id, defaultVisible)
+}
+
+func (a *app) commitColumnVisibleFor(tab *repoTab, id string, defaultVisible bool) bool {
 	if id == "subject" {
 		return true
 	}
-	if v, ok := a.commitColVisibility[id]; ok {
+	if v, ok := a.commitColumnOverrideFor(tab, id); ok {
 		return v
 	}
 	return defaultVisible
 }
 
 func (a *app) isCommitColumnExplicitlyHidden(id string) bool {
-	v, ok := a.commitColVisibility[id]
+	return a.isCommitColumnExplicitlyHiddenFor(nil, id)
+}
+
+func (a *app) isCommitColumnExplicitlyHiddenFor(tab *repoTab, id string) bool {
+	v, ok := a.commitColumnOverrideFor(tab, id)
 	return ok && !v
 }
 
+func (a *app) hasCommitColumnOverrides(tab *repoTab) bool {
+	if tab != nil && tab.path != "" && len(a.repoCommitColVisibility[tab.path]) > 0 {
+		return true
+	}
+	return len(a.commitColVisibility) > 0
+}
+
 func (a *app) setCommitColumnVisible(id string, visible bool) {
+	a.setCommitColumnVisibleFor(nil, id, visible)
+}
+
+func (a *app) setCommitColumnVisibleFor(tab *repoTab, id string, visible bool) {
 	defer a.updateWindowPage()
 	if !validCommitColumnID(id) {
+		return
+	}
+	if tab != nil && tab.path != "" {
+		if a.repoCommitColVisibility == nil {
+			a.repoCommitColVisibility = make(map[string]map[string]bool)
+		}
+		if a.repoCommitColVisibility[tab.path] == nil {
+			a.repoCommitColVisibility[tab.path] = make(map[string]bool)
+		}
+		a.repoCommitColVisibility[tab.path][id] = visible
+		a.sessionDirty = true
 		return
 	}
 	if a.commitColVisibility == nil {
@@ -86,6 +194,12 @@ func (a *app) setCommitColumnVisible(id string, visible bool) {
 
 func (a *app) resetCommitColumns(tab *repoTab) {
 	defer a.updateWindowPage()
+	if tab != nil && tab.path != "" && len(a.repoCommitColVisibility[tab.path]) > 0 {
+		delete(a.repoCommitColVisibility, tab.path)
+		if len(a.repoCommitColVisibility) == 0 {
+			a.repoCommitColVisibility = nil
+		}
+	}
 	a.commitColVisibility = nil
 	if tab != nil {
 		tab.list.setLayout(ui.TableLayout{})
@@ -99,7 +213,9 @@ func (a *app) commitColumnSpecs(tab *repoTab) []commitColumnSpec {
 	hideHash := mainW > 0 && mainW < 560
 	hideAuthor := mainW > 0 && mainW < 480
 	hideDate := mainW > 0 && mainW < 390
-	showProv := tab != nil && tab.provenance.HasAny()
+	showProv := tab != nil && tab.hasCommitProvenance()
+	provDefault := !narrow && showProv
+	provVisible := a.commitColumnVisibleFor(tab, "provenance", provDefault)
 	showGraph := tab == nil || tab.query.filePath == ""
 	lanes := 1
 	if tab != nil {
@@ -117,9 +233,7 @@ func (a *app) commitColumnSpecs(tab *repoTab) []commitColumnSpec {
 				add(ui.TableColumn{ID: "graph", Title: tr("图谱"), Width: graphWidth(lanes), MinWidth: 56}, true)
 			}
 			add(ui.TableColumn{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 160}, true)
-			if showProv {
-				add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 156, MinWidth: 110}, false)
-			}
+			add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 156, MinWidth: 110}, false)
 			add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 128, MinWidth: 100}, !hideDate)
 			add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 96, MinWidth: 60}, !hideAuthor)
 			add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 84, MinWidth: 70}, !hideHash)
@@ -130,9 +244,7 @@ func (a *app) commitColumnSpecs(tab *repoTab) []commitColumnSpec {
 			add(ui.TableColumn{ID: "graph", Title: tr("图谱"), Width: graphWidth(lanes), MinWidth: 56}, true)
 		}
 		add(ui.TableColumn{ID: "subject", Title: tr("描述"), MinWidth: 116}, true)
-		if showProv {
-			add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 156, MinWidth: 110}, false)
-		}
+		add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 156, MinWidth: 110}, false)
 		add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 112, MinWidth: 92}, !hideDate)
 		add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 72, MinWidth: 56}, !hideAuthor)
 		add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 72, MinWidth: 64}, !hideHash)
@@ -144,8 +256,8 @@ func (a *app) commitColumnSpecs(tab *repoTab) []commitColumnSpec {
 			add(ui.TableColumn{ID: "graph", Title: tr("图谱"), Width: graphWidth(lanes), MinWidth: 56}, true)
 		}
 		add(ui.TableColumn{ID: "subject", Title: tr("描述 / 引用"), MinWidth: 200}, true)
-		if showProv {
-			add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 228, MinWidth: 130}, true)
+		add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 228, MinWidth: 130}, provDefault)
+		if provVisible {
 			add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 144, MinWidth: 120}, true)
 			add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 108, MinWidth: 80}, true)
 			add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 112, MinWidth: 88}, true)
@@ -162,8 +274,8 @@ func (a *app) commitColumnSpecs(tab *repoTab) []commitColumnSpec {
 		add(ui.TableColumn{ID: "graph", Title: tr("图谱"), Width: graphWidth(lanes), MinWidth: 56}, true)
 	}
 	add(ui.TableColumn{ID: "subject", Title: tr("描述"), MinWidth: 160}, true)
-	if showProv {
-		add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 216, MinWidth: 120}, true)
+	add(ui.TableColumn{ID: "provenance", Title: tr("年轮"), Width: 216, MinWidth: 120}, provDefault)
+	if provVisible {
 		add(ui.TableColumn{ID: "date", Title: tr("日期"), Width: 140, MinWidth: 112}, true)
 		add(ui.TableColumn{ID: "author", Title: tr("作者"), Width: 104, MinWidth: 76}, true)
 		add(ui.TableColumn{ID: "hash", Title: tr("哈希"), Width: 96, MinWidth: 76}, true)
@@ -179,7 +291,7 @@ func (a *app) commitColumns(tab *repoTab) []ui.TableColumn {
 	specs := a.commitColumnSpecs(tab)
 	cols := make([]ui.TableColumn, 0, len(specs))
 	for _, spec := range specs {
-		if a.commitColumnVisible(spec.col.ID, spec.defaultVisible) {
+		if a.commitColumnVisibleFor(tab, spec.col.ID, spec.defaultVisible) {
 			cols = append(cols, spec.col)
 		}
 	}

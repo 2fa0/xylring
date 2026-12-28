@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"maps"
 	"os"
@@ -30,22 +31,23 @@ type savedProvenance struct {
 	Attribution  string `json:"Attribution,omitempty"`
 }
 type savedSession struct {
-	Preferences      *appPreferences   `json:"preferences,omitempty"`
-	RepoAutoFetch    map[string]string `json:"repo_auto_fetch,omitempty"`
-	RepoColors       map[string]string `json:"repo_colors,omitempty"`
-	RepoGroupByColor bool              `json:"repo_group_by_color,omitempty"`
-	CommitColumns    map[string]bool   `json:"commit_columns,omitempty"`
-	ThemeMode        string            `json:"theme_mode,omitempty"`
-	RingSkipNotice   bool              `json:"ring_skip_notice,omitempty"`
-	RecentProvenance []savedProvenance `json:"recent_provenance,omitempty"`
-	Repos            []savedRepo
-	RecoveredDrafts  []savedRepo `json:"recovered_drafts,omitempty"`
-	Active           string
-	RepoOrder        []string `json:"repo_order,omitempty"`
-	Found            []string `json:"found,omitempty"`
-	FoundFrom        string   `json:"found_from,omitempty"`
-	BoardSort        string   `json:"board_sort,omitempty"`
-	BoardDrawerWidth float32  `json:"board_drawer_width,omitempty"`
+	Preferences       *appPreferences            `json:"preferences,omitempty"`
+	RepoAutoFetch     map[string]string          `json:"repo_auto_fetch,omitempty"`
+	RepoColors        map[string]string          `json:"repo_colors,omitempty"`
+	RepoGroupByColor  bool                       `json:"repo_group_by_color,omitempty"`
+	CommitColumns     map[string]bool            `json:"commit_columns,omitempty"`
+	RepoCommitColumns map[string]map[string]bool `json:"repo_commit_columns,omitempty"`
+	ThemeMode         string                     `json:"theme_mode,omitempty"`
+	RingSkipNotice    bool                       `json:"ring_skip_notice,omitempty"`
+	RecentProvenance  []savedProvenance          `json:"recent_provenance,omitempty"`
+	Repos             []savedRepo
+	RecoveredDrafts   []savedRepo `json:"recovered_drafts,omitempty"`
+	Active            string
+	RepoOrder         []string `json:"repo_order,omitempty"`
+	Found             []string `json:"found,omitempty"`
+	FoundFrom         string   `json:"found_from,omitempty"`
+	BoardSort         string   `json:"board_sort,omitempty"`
+	BoardDrawerWidth  float32  `json:"board_drawer_width,omitempty"`
 }
 
 // restoredRepoUsable decides whether a saved repository stays in the session.
@@ -64,17 +66,96 @@ func restoredRepoUsable(root, want string, err error) bool {
 	return err == nil && root == want
 }
 
-func loadSession() savedSession {
+type sessionLoadKind uint8
+
+const (
+	sessionOK sessionLoadKind = iota
+	sessionMissing
+	sessionReadError
+	sessionDecodeError
+)
+
+func (k sessionLoadKind) failed() bool {
+	return k == sessionReadError || k == sessionDecodeError
+}
+
+func loadSessionDetailed() (savedSession, sessionLoadKind, error) {
+	s, kind, err, _ := sessionForStartup()
+	return s, kind, err
+}
+
+// Keep the primary failure visible even when the fallback is readable.
+// Never reuse a damaged recovery file as a write destination.
+func sessionForStartup() (savedSession, sessionLoadKind, error, string) {
+	s, kind, err := readSessionFile("session.json")
+	if !kind.failed() {
+		return s, kind, err, "session.json"
+	}
+	recovered, name, _ := readRecovery[savedSession]("session-recovery")
+	return recovered, kind, err, name
+}
+
+// A corrupt or unreadable backup stays untouched. On subsequent launches
+// follow the same sequence to find the first usable recovery file.
+func readRecovery[T any](base string) (T, string, error) {
+	var zero T
+	name := base + ".json"
+	var firstErr error
+	for i := 2; ; i++ {
+		path, err := configFile(name)
+		if err != nil {
+			return zero, "", err
+		}
+		data, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			return zero, name, firstErr
+		}
+		if err == nil {
+			var value T
+			if err = json.Unmarshal(data, &value); err == nil {
+				return value, name, nil
+			}
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+		// Only advance past an existing file, never loop on a directory I/O error.
+		if _, statErr := os.Lstat(path); statErr != nil {
+			return zero, "", err
+		}
+		name = fmt.Sprintf("%s-%d.json", base, i)
+	}
+}
+
+func readSessionFile(name string) (savedSession, sessionLoadKind, error) {
 	var s savedSession
-	p, e := configFile("session.json")
+	p, e := configFile(name)
 	if e != nil {
-		return s
+		return s, sessionReadError, e
 	}
 	b, e := os.ReadFile(p)
-	if e == nil {
-		_ = json.Unmarshal(b, &s)
+	if e != nil {
+		if os.IsNotExist(e) {
+			return s, sessionMissing, nil
+		}
+		return s, sessionReadError, e
 	}
+	if e := json.Unmarshal(b, &s); e != nil {
+		return savedSession{}, sessionDecodeError, e
+	}
+	return s, sessionOK, nil
+}
+
+func loadSession() savedSession {
+	s, _, _ := loadSessionDetailed()
 	return s
+}
+
+func (a *app) sessionOutputName() string {
+	if a.sessionLoadKind.failed() {
+		return a.sessionRecoveryName
+	}
+	return "session.json"
 }
 func (a *app) queueSession() {
 	a.queueSessionWithPending(false)
@@ -111,23 +192,27 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	if !allowPendingRestore && !a.sessionDirty {
 		return
 	}
+	if a.sessionLoadKind.failed() && !a.sessionDirty && len(a.tabs) == 0 && len(a.recoveredDrafts) == 0 {
+		return
+	}
 	found, foundFrom := a.sessionFound()
 	snapshotPreferences := prefs
 	s := savedSession{
-		Preferences:      &snapshotPreferences,
-		RepoAutoFetch:    a.repoAutoFetch,
-		RepoColors:       a.repoColors,
-		RepoGroupByColor: a.repoGroupByColor,
-		CommitColumns:    a.commitColVisibility,
-		ThemeMode:        a.themeMode,
-		RingSkipNotice:   a.ringSkipNotice,
-		Repos:            make([]savedRepo, 0, len(a.tabs)),
-		RecoveredDrafts:  slices.Clone(a.recoveredDrafts),
-		RepoOrder:        a.repoOrder,
-		Found:            found,
-		FoundFrom:        foundFrom,
-		BoardSort:        string(a.board.sortMode),
-		BoardDrawerWidth: a.board.drawerWidth,
+		Preferences:       &snapshotPreferences,
+		RepoAutoFetch:     a.repoAutoFetch,
+		RepoColors:        a.repoColors,
+		RepoGroupByColor:  a.repoGroupByColor,
+		CommitColumns:     a.commitColVisibility,
+		RepoCommitColumns: a.repoCommitColVisibility,
+		ThemeMode:         a.themeMode,
+		RingSkipNotice:    a.ringSkipNotice,
+		Repos:             make([]savedRepo, 0, len(a.tabs)),
+		RecoveredDrafts:   slices.Clone(a.recoveredDrafts),
+		RepoOrder:         a.repoOrder,
+		Found:             found,
+		FoundFrom:         foundFrom,
+		BoardSort:         string(a.board.sortMode),
+		BoardDrawerWidth:  a.board.drawerWidth,
 	}
 	for _, p := range a.recentProvenance {
 		s.RecentProvenance = append(s.RecentProvenance, savedProvenance{Agent: p.Agent, Model: p.Model})
@@ -142,7 +227,11 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	}
 	s.Active = a.sessionActive()
 	if a.sessionWrites == nil {
-		p, err := configFile("session.json")
+		name := a.sessionOutputName()
+		if name == "" {
+			return
+		}
+		p, err := configFile(name)
 		if err != nil {
 			a.setBanner("保存会话失败："+err.Error(), "")
 			return
@@ -159,6 +248,7 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	s.RepoAutoFetch = maps.Clone(s.RepoAutoFetch)
 	s.RepoColors = maps.Clone(s.RepoColors)
 	s.CommitColumns = maps.Clone(s.CommitColumns)
+	s.RepoCommitColumns = cloneRepoCommitColumns(s.RepoCommitColumns)
 	s.RepoOrder = slices.Clone(s.RepoOrder)
 	s.Found = slices.Clone(s.Found)
 	a.lastSession = &s
@@ -183,6 +273,7 @@ func (a *app) sessionStateChanged(prefs appPreferences) bool {
 		!slices.Equal(last.RepoOrder, a.repoOrder) ||
 		!maps.Equal(last.RepoAutoFetch, a.repoAutoFetch) || !maps.Equal(last.RepoColors, a.repoColors) ||
 		!maps.Equal(last.CommitColumns, a.commitColVisibility) ||
+		!repoCommitColumnsEqual(last.RepoCommitColumns, a.repoCommitColVisibility) ||
 		last.RepoGroupByColor != a.repoGroupByColor ||
 		!slices.Equal(last.RecoveredDrafts, a.recoveredDrafts) ||
 		len(last.RecentProvenance) != len(a.recentProvenance) {
@@ -417,7 +508,17 @@ func sessionRepoFields(t *repoTab) (savedRepo, [20]byte) {
 }
 
 func (a *app) restoreSessionWithRepos(openRepos bool) {
-	s := loadSession()
+	s, kind, err, name := sessionForStartup()
+	a.sessionRecoveryName = name
+	a.sessionLoadKind = kind
+	a.sessionLoadErr = err
+	if kind.failed() {
+		if name == "" {
+			a.setBanner(tr("无法读取会话及恢复文件，已暂停自动保存"), "")
+		} else {
+			a.setBanner(tr("原会话无法读取，已切换到恢复文件"), "")
+		}
+	}
 	a.applySharedSessionState(s)
 	a.preserveSessionRepos(s)
 	a.sessionLoaded = true

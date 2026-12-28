@@ -101,6 +101,7 @@ var (
 	iconFlag         = uikit.IconFlag
 	iconContainer    = uikit.IconContainer
 	iconStar         = uikit.IconStar
+	iconPin          = uikit.IconPin
 	iconRotateCcw    = uikit.IconRotateCcw
 	iconArrowUpDown  = uikit.IconArrowUpDown
 	iconTreeRings    = uikit.IconTreeRings

@@ -65,6 +65,24 @@ func TestAnnualScope(t *testing.T) {
 	if s := d.summarize("", true, 3); s.longest != 1 || s.active != 2 {
 		t.Fatal("month")
 	}
+	if got := formatGroupedInt(2193724); got != "2,193,724" {
+		t.Fatalf("formatGroupedInt: %q", got)
+	}
+	if labels := annualRepoLabels([]string{"/a/demo-app", "/b/demo-app", "/c/web-app"}); labels[1] != "a/demo-app" || labels[2] != "b/demo-app" || labels[3] != "web-app" {
+		t.Fatalf("annualRepoLabels: %v", labels)
+	}
+	// Case-only duplicates fold to the dominant spelling.
+	var folded annualData
+	for i, agent := range []string{"Pi", "Pi", "pi"} {
+		folded.commits = append(folded.commits, annualCommit{
+			hash: hashN(byte(i + 20)), path: "demo",
+			at:     time.Date(2024, 5, i+1, 10, 0, 0, 0, time.Local),
+			origin: provenance{Agent: agent},
+		})
+	}
+	if fs := folded.summarize("", true, 0); fs.agents["Pi"] != 3 || fs.agents["pi"] != 0 {
+		t.Fatalf("case fold: %+v", fs.agents)
+	}
 }
 func TestAnnualUI(t *testing.T) {
 	withTempBoardConfig(t)

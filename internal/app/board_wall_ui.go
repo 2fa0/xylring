@@ -277,9 +277,14 @@ type boardWallLayout struct {
 const (
 	boardLaneGap               = float32(12)
 	boardLaneCardGap           = float32(10)
+	boardLanePinDividerGap     = float32(24)
 	boardLaneStackCutoff       = float32(720)
 	boardShelvesDefaultPercent = float32(42)
 )
+
+func boardIsPinBoundary(cards []boardWallCard, ci int) bool {
+	return ci > 0 && cards[ci-1].task.Pinned && !cards[ci].task.Pinned
+}
 
 // boardCardSignature changes when anything that sizes the card changes, so a
 // measured height is reused only for the same content.
@@ -424,7 +429,11 @@ func (a *app) boardWallRelayout(l *boardWallLayout) {
 		var y float32
 		for ci := range lane.cards {
 			if ci > 0 {
-				y += boardLaneCardGap
+				if boardIsPinBoundary(lane.cards, ci) {
+					y += boardLanePinDividerGap
+				} else {
+					y += boardLaneCardGap
+				}
 			}
 			lane.cards[ci].y = y
 			y += lane.cards[ci].height
@@ -821,6 +830,27 @@ func (a *app) boardSwimlane(laneIdx int, lane *boardLaneLayout, stacked, filteri
 			}, func(vis window) {
 				for ci := vis.first; ci < vis.end; ci++ {
 					card := &lane.cards[ci]
+					if boardIsPinBoundary(lane.cards, ci) {
+						pinLine := woodColor(t).Alpha(0.24)
+						if t.Dark {
+							pinLine = woodColor(t).Alpha(0.22)
+						}
+						pinGlyph := woodColor(t).Alpha(0.62)
+						if t.Dark {
+							pinGlyph = woodColor(t).Alpha(0.58)
+						}
+						ui.Row().Key("board-lane-pin-divider-"+string(st)).
+							Style(style.Position(style.Absolute), style.Left(0),
+								style.Top(func() float32 { _ = a.board.wallMeasure.Get(); return card.y - boardLanePinDividerGap }),
+								style.Width(style.Fill), style.Height(boardLanePinDividerGap),
+								style.Padding(0, 8), style.Gap(8), style.Align(style.Center)).
+							IgnoreInput(true).
+							Children(func() {
+								ui.Box().Style(style.Grow(1), style.Height(1), style.Background(pinLine))
+								ui.Icon(iconPin).Style(style.Width(11), style.Height(11), style.TextColor(pinGlyph), style.NoShrink(true))
+								ui.Box().Style(style.Grow(1), style.Height(1), style.Background(pinLine))
+							})
+					}
 					ui.Box().Key("board-lane-slot-"+card.task.ID).Style(style.Position(style.Absolute), style.Left(0),
 						style.Top(func() float32 { _ = a.board.wallMeasure.Get(); return card.y }), style.Width(style.Fill),
 					).Children(func() {
@@ -1160,6 +1190,116 @@ func drawBoardDropLine(p *ui.Painter, r ui.Rect, after bool, accent style.Color)
 	p.Fill(ui.Rect{X: r.X + 4, Y: y - 1, W: r.W - 4, H: 2}, accent, 1)
 }
 
+// formatBoardCardExcerpt strips lightweight Markdown syntax so card previews
+// stay readable without exposing raw hashes, fences, or link targets.
+func formatBoardCardExcerpt(src string) string {
+	lines := strings.Split(src, "\n")
+	parts := make([]string, 0, len(lines))
+	inFence := false
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if line == "" {
+			continue
+		}
+		if !inFence {
+			// Skip thematic breaks.
+			if isMarkdownRule(line) {
+				continue
+			}
+			// Strip blockquote prefixes.
+			for strings.HasPrefix(line, ">") {
+				line = strings.TrimSpace(strings.TrimPrefix(line, ">"))
+			}
+			// Strip ATX heading markers.
+			if hashes := strings.TrimLeft(line, "#"); hashes != line && (hashes == "" || strings.HasPrefix(hashes, " ")) {
+				line = strings.TrimSpace(hashes)
+			}
+			// Strip bullet / ordered list prefixes.
+			line = stripMarkdownListPrefix(line)
+			line = stripMarkdownInline(line)
+		}
+		line = strings.TrimSpace(line)
+		if line != "" {
+			parts = append(parts, line)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func isMarkdownRule(line string) bool {
+	trimmed := strings.ReplaceAll(line, " ", "")
+	if len(trimmed) < 3 {
+		return false
+	}
+	ch := trimmed[0]
+	if ch != '-' && ch != '*' && ch != '_' {
+		return false
+	}
+	for i := 1; i < len(trimmed); i++ {
+		if trimmed[i] != ch {
+			return false
+		}
+	}
+	return true
+}
+
+func stripMarkdownListPrefix(line string) string {
+	if len(line) >= 2 && (line[0] == '-' || line[0] == '*' || line[0] == '+') && line[1] == ' ' {
+		return strings.TrimSpace(line[2:])
+	}
+	i := 0
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	if i > 0 && i+1 < len(line) && (line[i] == '.' || line[i] == ')') && line[i+1] == ' ' {
+		return strings.TrimSpace(line[i+2:])
+	}
+	return line
+}
+
+func stripMarkdownInline(s string) string {
+	// Convert ![alt](url) -> alt and [text](url) -> text.
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '!' && i+1 < len(s) && s[i+1] == '[' {
+			if end := strings.IndexByte(s[i+2:], ']'); end >= 0 {
+				closePos := i + 2 + end
+				if closePos+1 < len(s) && s[closePos+1] == '(' {
+					if paren := strings.IndexByte(s[closePos+2:], ')'); paren >= 0 {
+						b.WriteString(s[i+2 : closePos])
+						i = closePos + 2 + paren + 1
+						continue
+					}
+				}
+			}
+		}
+		if s[i] == '[' {
+			if end := strings.IndexByte(s[i+1:], ']'); end >= 0 {
+				closePos := i + 1 + end
+				if closePos+1 < len(s) && s[closePos+1] == '(' {
+					if paren := strings.IndexByte(s[closePos+2:], ')'); paren >= 0 {
+						b.WriteString(s[i+1 : closePos])
+						i = closePos + 2 + paren + 1
+						continue
+					}
+				}
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	out := b.String()
+	for _, token := range []string{"**", "__", "~~", "`"} {
+		out = strings.ReplaceAll(out, token, "")
+	}
+	return out
+}
+
 func formatBoardRelativeTime(ts time.Time) string {
 	d := time.Since(ts)
 	switch {
@@ -1226,23 +1366,6 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 	actionHoverBg := style.Palette.SurfaceHover
 	actionPillBg := style.Palette.Surface.Alpha(0.88)
 
-	if isFocus {
-		accentOnCard = style.Hex("#60A5FA")
-		if t.Dark {
-			primaryText = style.Hex("#F5F6FA")
-			mutedText = style.Hex("#A5AAB8")
-		} else {
-			primaryText = style.Hex("#F4F5F7")
-			mutedText = style.Hex("#A1A6B3")
-		}
-		chipBg = style.RGBA(255, 255, 255, 0.08)
-		chipHoverBg = style.RGBA(255, 255, 255, 0.14)
-		chipBorder = style.RGBA(255, 255, 255, 0.14)
-		dividerCol = style.RGBA(255, 255, 255, 0.14)
-		actionHoverBg = style.RGBA(255, 255, 255, 0.14)
-		actionPillBg = style.RGBA(255, 255, 255, 0.09)
-	}
-
 	// The card is a group, not one big button: its copy, pin, done and
 	// checklist actions must stay reachable to assistive technology, which
 	// reads nothing inside a button. A click anywhere else still opens it.
@@ -1269,14 +1392,12 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 	switch {
 	case isFocus:
 		if t.Dark {
-			// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
-			card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#252A3A"), To: style.Hex("#1A1D28"), Angle: 155, Oklab: true}))
+			card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#23211D"), To: style.Hex("#1B1916"), Angle: 180}))
+			card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 245, 232, 0.08), Inset: true}))
 		} else {
-			// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
-			card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#222633"), To: style.Hex("#171922"), Angle: 155, Oklab: true}))
+			card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#FFFCF6"), To: style.Hex("#FAF5EB"), Angle: 180}))
+			card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.95), Inset: true}))
 		}
-		// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.14), Inset: true}))
 	case t.Dark:
 		// TODO(mygo 1.0): .LinearGradient is an attribute now: put ui.GradientFill(…) in the element's Style, given a signal or a function of the state
 		card.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex("#1D2028"), To: style.Hex("#171920"), Angle: 180}))
@@ -1293,18 +1414,7 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
-		switch {
-		case isFocus:
-			p.FillRadialGradient(r, ui.RadialGradient{
-				Center: ui.Point{X: 0.15, Y: 0.0},
-				Radius: min(max(r.W*0.65, 160), 280),
-				Oklab:  true,
-				Stops: []ui.GradientStop{
-					{Color: style.Palette.Warning.Alpha(0.14), At: 0},
-					{Color: style.Transparent, At: 1},
-				},
-			}, radius)
-		case task.Status == boardReview || task.Status == boardDoing:
+		if task.Status == boardReview || task.Status == boardDoing {
 			glowAlpha := float32(0.065)
 			if t.Dark {
 				glowAlpha = 0.10
@@ -1328,22 +1438,22 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 		style.When(func() bool { return hovered.Get() && !dragging.Get() }, style.Y(-2)),
 		style.When(dragging.Get, style.Opacity(0.42), style.Cursor(style.CursorGrabbing)),
 	)
+	pinCol := woodColor(t)
 	switch {
 	case selected:
 		card.Style(style.BorderWidth(2), style.BorderColor(style.Palette.Accent),
 			style.Shadow(style.BoxShadow{Spread: 3, Color: style.Palette.Accent.Alpha(0.20)}),
 		)
 	case isFocus:
-		card.Style(style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, 0.14)),
-			ui.BorderGradient(ui.LinearGradient{From: style.Palette.Warning.Alpha(0.55), To: style.RGBA(255, 255, 255, 0.08), Angle: 165, Oklab: true}),
+		card.Style(style.BorderWidth(1), style.BorderColor(style.LightDark(pinCol.Alpha(0.22), pinCol.Alpha(0.24))),
 			style.Shadow(
-				style.BoxShadow{Y: 2, Blur: 6, Color: style.RGBA(15, 23, 42, 0.18)},
-				style.BoxShadow{Y: 10, Blur: 24, Spread: -4, Color: style.RGBA(15, 23, 42, 0.22)},
+				style.BoxShadow{Y: 2, Blur: 5, Color: style.LightDark(style.RGBA(15, 23, 42, 0.05), style.RGBA(0, 0, 0, 0.24))},
+				style.BoxShadow{Y: 8, Blur: 20, Spread: -4, Color: style.LightDark(style.RGBA(15, 23, 42, 0.06), style.RGBA(0, 0, 0, 0.28))},
 			),
-			style.Hover(style.BorderColor(style.Palette.Warning.Alpha(0.85)),
+			style.Hover(style.BorderColor(pinCol.Alpha(0.45)),
 				style.Shadow(
-					style.BoxShadow{Y: 4, Blur: 10, Color: style.RGBA(15, 23, 42, 0.22)},
-					style.BoxShadow{Y: 16, Blur: 34, Spread: -4, Color: style.RGBA(15, 23, 42, 0.30)},
+					style.BoxShadow{Y: 4, Blur: 8, Color: style.LightDark(style.RGBA(15, 23, 42, 0.06), style.RGBA(0, 0, 0, 0.30))},
+					style.BoxShadow{Y: 13, Blur: 29, Spread: -4, Color: style.LightDark(style.RGBA(15, 23, 42, 0.11), style.RGBA(0, 0, 0, 0.40))},
 				)),
 		)
 	default:
@@ -1511,27 +1621,19 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 						}
 						cancelCopy = c.After(2*time.Second, func() { copied.Set(false) })
 					})
-					pinTip, pinIcon := tr("置顶聚焦"), iconStar
+					pinTip := tr("置顶聚焦")
 					if task.Pinned {
-						pinTip, pinIcon = tr("取消置顶"), iconStarFilled
+						pinTip = tr("取消置顶")
 					}
-					actionButton("board-card-pin-", pinTip, func() bool { return task.Pinned }, func() *ui.SVG { return pinIcon },
-						style.Palette.Warning, actionHoverBg, 13, togglePin)
+					actionButton("board-card-pin-", pinTip, func() bool { return task.Pinned }, func() *ui.SVG { return iconPin },
+						pinCol, actionHoverBg, 13, togglePin)
 					actionButton("board-card-check-", tr("标记为已完成"), func() bool { return false }, func() *ui.SVG { return iconCircle },
 						style.Palette.Success, style.Palette.Success.Alpha(0.16), 14, toggleDone)
 				})
 			})
 
 			// Title
-			titleSize := float32(14.5)
-			titleWeight := 600
-			titleLH := float32(1.38)
-			if hero {
-				titleSize = 16
-				titleWeight = 700
-				titleLH = 1.35
-			}
-			ui.Text(task.Title).Style(style.FontSize(titleSize), style.FontWeight(style.Weight(titleWeight)), style.LineHeight(titleLH), style.MaxLines(2), style.Width(style.Fill), style.MinWidth(0), style.TextColor(primaryText))
+			ui.Text(task.Title).Style(style.FontSize(14.5), style.FontWeight(600), style.LineHeight(1.38), style.MaxLines(2), style.Width(style.Fill), style.MinWidth(0), style.TextColor(primaryText))
 
 			// Priority & Due chips
 			dueParsed, dueState, hasDue := boardTaskDueInfo(task.DueDate, task.Status == boardDone || task.Archived, time.Now())
@@ -1579,9 +1681,6 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 					barCol = style.Palette.Success
 				}
 				trackCol := style.Palette.Border.Alpha(0.5)
-				if isFocus {
-					trackCol = style.RGBA(255, 255, 255, 0.14)
-				}
 
 				ui.Column().Key("board-card-checklist-"+task.ID).Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
 					ui.Row().Key("board-card-chk-prog-"+task.ID).Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Padding(0, 4, 2, 4)).Children(func() {
@@ -1626,7 +1725,9 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 					}
 				})
 			} else if desc := strings.TrimSpace(task.Description); desc != "" {
-				ui.Text(desc).Style(style.FontSize(12.5), style.LineHeight(1.45), style.MaxLines(3), style.Width(style.Fill), style.MinWidth(0), style.TextColor(mutedText))
+				if excerpt := formatBoardCardExcerpt(desc); excerpt != "" {
+					ui.Text(excerpt).Style(style.FontSize(12.5), style.LineHeight(1.45), style.MaxLines(3), style.Width(style.Fill), style.MinWidth(0), style.TextColor(mutedText))
+				}
 			}
 
 			// Embedded Recent Commits (latest 1–2)

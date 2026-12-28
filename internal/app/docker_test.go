@@ -133,7 +133,10 @@ else:
 	t.Setenv("FAKE_DOCKER_LOG", logPath)
 	oldConfig := userConfigDir
 	userConfigDir = func() (string, error) { return filepath.Join(dir, "config"), nil }
-	t.Cleanup(func() { userConfigDir = oldConfig })
+	t.Cleanup(func() {
+		waitDockerNamesSave()
+		userConfigDir = oldConfig
+	})
 	resetDockerResolution()
 	t.Cleanup(resetDockerResolution)
 	target := repoTarget{

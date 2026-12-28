@@ -99,6 +99,16 @@ func enrichDockerWorktreeStatus(ctx context.Context, key string, files []fileCha
 		return files, nil, nil
 	}
 	staged, unstaged := worktreeNumStats(ctx, key)
+	indexPaths := make([]string, 0, len(files))
+	for _, f := range files {
+		if f.extra != "未跟踪" {
+			indexPaths = append(indexPaths, f.path)
+			if f.oldPath != "" && f.oldPath != f.path {
+				indexPaths = append(indexPaths, f.oldPath)
+			}
+		}
+	}
+	indexVersions := worktreeIndexVersions(ctx, key, indexPaths)
 	versions := make([]string, len(files))
 	hashAt := map[int]string{}
 	var hashPaths []string
@@ -128,6 +138,12 @@ func enrichDockerWorktreeStatus(ctx context.Context, key string, files []fileCha
 		}
 		f := &files[i]
 		f.stagedStat = staged[f.path]
+		if f.extra != "未跟踪" {
+			f.indexVersion = indexVersions[f.path]
+			if f.oldPath != "" && f.oldPath != f.path {
+				f.indexVersion += "\x00" + indexVersions[f.oldPath]
+			}
+		}
 		if h, ok := hashAt[i]; ok {
 			f.worktreeVersion = "h:" + h
 		} else {

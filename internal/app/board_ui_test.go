@@ -393,18 +393,19 @@ func TestBoardContextWallFocusTabsAndPinnedOrdering(t *testing.T) {
 
 func TestBoardContextWallCardChecklistCommitAndCopyContext(t *testing.T) {
 	withTempBoardConfig(t)
+	repo := filepath.Join(t.TempDir(), "missing")
 	_, created, err := boardAddTask(
 		"卡片直接交互验证",
 		"- [ ] 补齐检查项测试\n- [x] 完成数据模型",
 		boardDoing,
-		[]string{"/tmp/xylring"},
+		[]string{repo},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	commitHash := "abcdef1234567890abcdef1234567890abcdef12"
 	if _, _, err := boardLinkCommit(created.ID, boardCommitLink{
-		Repo:    "/tmp/xylring",
+		Repo:    repo,
 		Hash:    commitHash,
 		Subject: "feat: context wall card",
 		Agent:   "Codex",
@@ -415,9 +416,10 @@ func TestBoardContextWallCardChecklistCommitAndCopyContext(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	updates := make(chan func(), 16)
 	a := &app{
 		showBoard: true,
-		dispatch:  func(fn func()) { fn() },
+		dispatch:  func(fn func()) { updates <- fn },
 	}
 	a.ensureBoardLoaded()
 
@@ -472,6 +474,7 @@ func TestBoardContextWallCardChecklistCommitAndCopyContext(t *testing.T) {
 	if err := tt.Click("abcdef1 feat: context wall card"); err != nil {
 		t.Fatalf("click embedded commit chip: %v", err)
 	}
+	waitUpdates(t, updates, func() bool { return a.bannerPath == repo })
 	tt.Frame()
 	if a.board.selectedID != "" {
 		t.Fatalf("clicking embedded commit should not open drawer, selectedID=%q", a.board.selectedID)
@@ -2454,5 +2457,58 @@ func TestBoardDrawerNoteMarkdownRenderingAndTaskToggle(t *testing.T) {
 	got, ok = toggleMarkdownTaskLine(got, 2, false)
 	if !ok || got != "1. [x] ordered\r\n> - [ ] quoted" {
 		t.Fatalf("unexpected quoted toggle: ok=%v got=%q", ok, got)
+	}
+}
+
+func TestBoardMarkdownOptionsAndCardExcerpt(t *testing.T) {
+	opts := boardMarkdownOptions(nil)
+	if opts.Theme == nil {
+		t.Fatal("expected markdown theme")
+	}
+	// MyGo markdown.Theme spacing fields are in ems, not pixels.
+	if opts.Theme.BlockSpacing >= 2 || opts.Theme.ItemSpacing >= 1 || opts.Theme.CodeBlockPadding >= 2 {
+		t.Fatalf("markdown theme spacing looks like pixels instead of ems: block=%v item=%v codePad=%v",
+			opts.Theme.BlockSpacing, opts.Theme.ItemSpacing, opts.Theme.CodeBlockPadding)
+	}
+
+	raw := "# 背景\n> 重点 **加粗** 与 `code`、~~废弃~~\n- 查看 [设计稿](https://example.com/spec) 和 ![草图](https://example.com/img.png)\n---\n```go\nfmt.Println(\"ok\")\n```"
+	got := formatBoardCardExcerpt(raw)
+	want := "背景 重点 加粗 与 code、废弃 查看 设计稿 和 草图 fmt.Println(\"ok\")"
+	if got != want {
+		t.Fatalf("formatBoardCardExcerpt mismatch:\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestBoardDrawerDescriptionMarkdownPreviewToggle(t *testing.T) {
+	withTempBoardConfig(t)
+	_, task, err := boardAddTask("描述预览", "## 验收标准\n- [ ] 检查 **加粗**\n- [x] 已完成", boardTodo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{showBoard: true}
+	a.ensureBoardLoaded()
+	a.selectBoardTask(task.ID)
+
+	tt := ui.NewTester(a.view, 1280, 820)
+	defer retireTester(tt)
+	tt.Frame()
+
+	// Default stays editable so existing text-field workflows keep working.
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "任务描述"); !ok {
+		t.Fatalf("expected description text field in default edit mode")
+	}
+	if err := tt.Click("预览"); err != nil {
+		t.Fatalf("click description preview: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("验收标准") || !tt.HasText("编辑") {
+		t.Fatalf("expected rendered markdown description in preview mode: %q", tt.Texts())
+	}
+	if err := tt.Click("编辑"); err != nil {
+		t.Fatalf("click back to edit: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "任务描述"); !ok {
+		t.Fatalf("expected description text field after toggling back to edit")
 	}
 }

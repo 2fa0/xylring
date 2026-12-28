@@ -69,6 +69,7 @@ var (
 	IconFlag         = lucide.Flag()
 	IconContainer    = lucide.Box()
 	IconStar         = lucide.Star()
+	IconPin          = lucide.Pin()
 	IconRotateCcw    = lucide.RotateCcw()
 	IconArrowUpDown  = lucide.ArrowUpDown()
 )

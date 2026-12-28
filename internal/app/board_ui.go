@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"runtime"
 	"slices"
@@ -37,110 +38,113 @@ func (a *app) boardScreenSnapshot() boardScreenState {
 }
 
 type boardState struct {
-	screen             *ui.Signal[boardScreenState]
-	searchText         *ui.Signal[string]
-	jobTail            chan struct{}
-	jobs               int
-	loading            bool
-	draftWrites        map[string]boardDraftWrite
-	filterKey          boardFilterKey
-	filtered           [][]boardTask
-	filteredTotal      int
-	loaded             bool
-	loadedPath         string
-	boardInstance      uint64
-	file               boardFile
-	loadErr            string
-	lastMod            time.Time
-	lastSize           int64
-	polling            bool
-	repoFilter         string
-	sortMode           boardSortMode
-	holdExpanded       bool
-	doneExpanded       bool
-	shelvesPercent     float32
-	search             string
-	searchInput        ui.Element
-	quickTitle         string
-	quickInput         ui.Element
-	quickSaving        bool
-	showArchived       bool
-	selectedID         string
-	editTaskID         string
-	titleDraft         string
-	titleInput         ui.Element
-	descDraft          string
-	descInput          ui.Element
-	noteDraft          string
-	noteInput          ui.Element
-	noteDrafts         map[string]string
-	editingNoteID      string
-	editingNoteText    string
-	editNoteInput      ui.Element
-	drawerStatusIdx    int
-	drawerPriorityOpen bool
-	drawerDueOpen      bool
-	drawerDuePicker    time.Time
-	deleteTaskID       string
-	deleteNoteTaskID   string
-	deleteNoteID       string
-	writeGen           int
-	showNewModal       bool
-	newSaving          bool
-	newTitle           string
-	newDesc            string
-	newStatus          boardStatus
-	newStatusIdx       int
-	newPriority        boardPriority
-	newPriorityOpen    bool
-	newDueDate         string
-	newDueOpen         bool
-	newDuePicker       time.Time
-	newRepos           []string
-	newErr             string
-	showLinkModal      bool
-	linkRepo           string
-	linkRef            string
-	linkInput          ui.Element
-	linkRefSig         *ui.Signal[string]
-	linkErr            string
-	linkBusy           bool
-	showSnippet        bool
-	showImportModal    bool
-	importPlan         boardImportPlan
-	importModeIdx      int
-	importErr          string
-	importBusy         bool
-	showBackupsModal   bool
-	backups            []boardBackupInfo
-	backupsErr         string
-	showStorageModal   bool
-	storageErr         string
-	showSwitchDirModal bool
-	switchTargetDir    string
-	switchTargetCount  int
-	switchDirErr       string
-	storageInfo        boardStorageInfo
-	storageLoaded      bool
-	storageNeedsRepair bool
-	storageBusy        bool
-	commitValid        map[string]bool
-	checkingLinks      map[string]bool
-	recentUpdated      map[string]time.Time
-	dataGen            int
-	wall               boardWallLayout
-	wallScroll         *ui.ScrollState
-	wallMeasure        *ui.Signal[uint64]
-	measureQueued      bool
-	wallFocus          string
-	laneScrolls        [3]*ui.ScrollState
-	wallHandles        map[string]*ui.Element
-	wallHeights        map[string]boardWallHeight
-	wallPending        []boardWallPending
-	refreshAt          time.Time
-	refreshPending     bool
-	drawerWidth        float32
-	drawerWidthSig     *ui.Signal[float32]
+	screen               *ui.Signal[boardScreenState]
+	searchText           *ui.Signal[string]
+	jobTail              chan struct{}
+	jobs                 int
+	loading              bool
+	draftRecoveryName    string
+	draftRecoveryBlocked bool
+	draftWrites          map[boardDraftKey]boardDraftWrite
+	draftSeq             uint64
+	filterKey            boardFilterKey
+	filtered             [][]boardTask
+	filteredTotal        int
+	loaded               bool
+	loadedPath           string
+	boardInstance        uint64
+	file                 boardFile
+	loadErr              string
+	lastMod              time.Time
+	lastSize             int64
+	polling              bool
+	repoFilter           string
+	sortMode             boardSortMode
+	holdExpanded         bool
+	doneExpanded         bool
+	shelvesPercent       float32
+	search               string
+	searchInput          ui.Element
+	quickTitle           string
+	quickInput           ui.Element
+	quickSaving          bool
+	showArchived         bool
+	selectedID           string
+	editTaskID           string
+	titleDraft           string
+	titleInput           ui.Element
+	descDraft            string
+	descInput            ui.Element
+	noteDraft            string
+	noteInput            ui.Element
+	noteDrafts           map[string]string
+	editingNoteID        string
+	editingNoteText      string
+	editNoteInput        ui.Element
+	drawerStatusIdx      int
+	drawerPriorityOpen   bool
+	drawerDueOpen        bool
+	drawerDuePicker      time.Time
+	deleteTaskID         string
+	deleteNoteTaskID     string
+	deleteNoteID         string
+	writeGen             int
+	showNewModal         bool
+	newSaving            bool
+	newTitle             string
+	newDesc              string
+	newStatus            boardStatus
+	newStatusIdx         int
+	newPriority          boardPriority
+	newPriorityOpen      bool
+	newDueDate           string
+	newDueOpen           bool
+	newDuePicker         time.Time
+	newRepos             []string
+	newErr               string
+	showLinkModal        bool
+	linkRepo             string
+	linkRef              string
+	linkInput            ui.Element
+	linkRefSig           *ui.Signal[string]
+	linkErr              string
+	linkBusy             bool
+	showSnippet          bool
+	showImportModal      bool
+	importPlan           boardImportPlan
+	importModeIdx        int
+	importErr            string
+	importBusy           bool
+	showBackupsModal     bool
+	backups              []boardBackupInfo
+	backupsErr           string
+	showStorageModal     bool
+	storageErr           string
+	showSwitchDirModal   bool
+	switchTargetDir      string
+	switchTargetCount    int
+	switchDirErr         string
+	storageInfo          boardStorageInfo
+	storageLoaded        bool
+	storageNeedsRepair   bool
+	storageBusy          bool
+	commitValid          map[string]bool
+	checkingLinks        map[string]bool
+	recentUpdated        map[string]time.Time
+	dataGen              int
+	wall                 boardWallLayout
+	wallScroll           *ui.ScrollState
+	wallMeasure          *ui.Signal[uint64]
+	measureQueued        bool
+	wallFocus            string
+	laneScrolls          [3]*ui.ScrollState
+	wallHandles          map[string]*ui.Element
+	wallHeights          map[string]boardWallHeight
+	wallPending          []boardWallPending
+	refreshAt            time.Time
+	refreshPending       bool
+	drawerWidth          float32
+	drawerWidthSig       *ui.Signal[float32]
 }
 
 const boardDrawerMinWidth float32 = 420
@@ -246,9 +250,114 @@ func (a *app) currentBoardStorageInfo() boardStorageInfo {
 	return a.board.storageInfo
 }
 
+func (a *app) boardDraftScope() string {
+	if a.board.file.InstanceID != "" {
+		return "id:" + a.board.file.InstanceID
+	}
+	return fmt.Sprintf("path:%s:%d", a.board.loadedPath, a.board.boardInstance)
+}
+
+func (a *app) boardDraftKey(id string) boardDraftKey {
+	return boardDraftKey{board: a.boardDraftScope(), id: id}
+}
+
+func (a *app) hasFailedBoardDrafts() bool {
+	for _, d := range a.board.draftWrites {
+		if d.failed {
+			return true
+		}
+	}
+	return false
+}
+
+type recoveredBoardDraft struct {
+	Board       string `json:"board"`
+	TaskID      string `json:"task_id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	HasTitle    bool   `json:"has_title"`
+	HasDesc     bool   `json:"has_desc"`
+}
+
+func (a *app) restoreBoardDrafts() error {
+	drafts, name, err := readRecovery[[]recoveredBoardDraft]("board-drafts-recovery")
+	a.board.draftRecoveryName = name
+	a.board.draftRecoveryBlocked = name == ""
+	if err != nil {
+		return err
+	}
+	a.board.draftWrites = make(map[boardDraftKey]boardDraftWrite, len(drafts))
+	for _, d := range drafts {
+		key := boardDraftKey{board: d.Board, id: d.TaskID}
+		a.board.draftWrites[key] = boardDraftWrite{title: d.Title, description: d.Description, hasTitle: d.HasTitle, hasDesc: d.HasDesc, failed: true}
+	}
+	return nil
+}
+
+// The queue tail synchronizes reads of the final results even when the
+// window has closed and the UI callbacks can no longer run.
+func (a *app) finishBoardWrites() {
+	if a.board.jobTail != nil {
+		<-a.board.jobTail
+	}
+	if len(a.board.draftWrites) == 0 {
+		return
+	}
+	for key, d := range a.board.draftWrites {
+		if d.failed || d.err == nil {
+			continue
+		}
+		if *d.err == nil {
+			delete(a.board.draftWrites, key)
+		} else {
+			d.failed = true
+			a.board.draftWrites[key] = d
+		}
+	}
+	a.saveFailedBoardDrafts()
+}
+
+func (a *app) saveFailedBoardDrafts() {
+	if !a.persist || a.board.draftRecoveryBlocked {
+		return
+	}
+	var out []recoveredBoardDraft
+	for k, d := range a.board.draftWrites {
+		if !d.failed {
+			continue
+		}
+		out = append(out, recoveredBoardDraft{
+			Board:       k.board,
+			TaskID:      k.id,
+			Title:       d.title,
+			Description: d.description,
+			HasTitle:    d.hasTitle,
+			HasDesc:     d.hasDesc,
+		})
+	}
+	name := a.board.draftRecoveryName
+	if name == "" {
+		name = "board-drafts-recovery.json"
+	}
+	p, err := configFile(name)
+	if err == nil {
+		if len(out) == 0 {
+			err = os.Remove(p)
+			if os.IsNotExist(err) {
+				return
+			}
+		} else {
+			err = writeJSON(p, out)
+		}
+	}
+	if err != nil {
+		log.Print(err)
+		a.setBanner(err.Error(), "")
+	}
+}
+
 func (a *app) resetBoardAfterReplace() {
 	a.board.boardInstance++
-	a.board.draftWrites = nil
 	a.board.deleteTaskID = ""
 	a.board.deleteNoteID = ""
 	a.board.deleteNoteTaskID = ""
@@ -337,14 +446,14 @@ func (a *app) applyBoardFile(bf boardFile) {
 	// A snapshot can arrive from another process while the drawer is open. Keep
 	// anything the user typed but has not saved yet; refresh the rest.
 	titleDirty := !hasPrev || a.board.titleDraft != prevTask.Title
-	queued := a.board.draftWrites[t.ID]
-	if queued.token != nil {
-		titleDirty = queued.token.Title != nil || titleDirty
+	queued := a.board.draftWrites[a.boardDraftKey(t.ID)]
+	if queued.token != nil || queued.failed {
+		titleDirty = queued.hasTitle || titleDirty
 	}
 	if !titleDirty && !a.board.titleInput.Focused() {
 		a.board.titleDraft = t.Title
 	}
-	descDirty := !hasPrev || a.board.descDraft != prevTask.Description || queued.token != nil && queued.token.Description != nil
+	descDirty := !hasPrev || a.board.descDraft != prevTask.Description || (queued.token != nil || queued.failed) && queued.hasDesc
 	if !descDirty && !a.board.descInput.Focused() {
 		a.board.descDraft = t.Description
 	}
@@ -370,8 +479,13 @@ func (a *app) syncBoardDrafts(t boardTask) {
 	a.board.editTaskID = t.ID
 	a.board.titleDraft = t.Title
 	a.board.descDraft = t.Description
-	if queued, ok := a.board.draftWrites[t.ID]; ok {
-		a.board.titleDraft, a.board.descDraft = queued.title, queued.description
+	if queued, ok := a.board.draftWrites[a.boardDraftKey(t.ID)]; ok {
+		if queued.hasTitle {
+			a.board.titleDraft = queued.title
+		}
+		if queued.hasDesc {
+			a.board.descDraft = queued.description
+		}
 	}
 	a.board.drawerStatusIdx = boardStatusIndex(t.Status)
 	a.board.noteDraft = ""
@@ -405,6 +519,7 @@ func (a *app) stashNoteDraft() {
 
 func (a *app) forgetBoardTaskDraft(id string) {
 	delete(a.board.noteDrafts, id)
+	delete(a.board.draftWrites, a.boardDraftKey(id))
 	if a.board.editTaskID == id {
 		a.board.noteDraft = ""
 	}
@@ -436,8 +551,17 @@ func (a *app) closeBoardDrawer() {
 	a.board.deleteNoteID = ""
 }
 
+type boardDraftKey struct {
+	board string
+	id    string
+}
+
 type boardDraftWrite struct {
 	title, description string
+	hasTitle, hasDesc  bool
+	version            uint64
+	failed             bool
+	errText            string
 	token              *boardTaskPatch
 	err                *error
 }
@@ -455,51 +579,76 @@ func (a *app) commitBoardDrafts() *error {
 	if !ok {
 		return nil
 	}
-	base, queued := a.board.draftWrites[id]
-	if !queued {
-		base.title, base.description = cur.Title, cur.Description
+	key := a.boardDraftKey(id)
+	base, queued := a.board.draftWrites[key]
+	cmpTitle, cmpDesc := cur.Title, cur.Description
+	if queued && !base.failed {
+		cmpTitle, cmpDesc = base.title, base.description
 	}
 	title, desc := strings.TrimSpace(a.board.titleDraft), a.board.descDraft
 	if title == "" {
 		a.setBanner(tr("任务标题不能为空"), "")
-		title = base.title
+		title = cmpTitle
 		a.board.titleDraft = title
 	}
 	patch := &boardTaskPatch{}
-	if title != base.title {
+	if title != cmpTitle {
 		patch.Title = &title
 	}
-	if desc != base.description {
+	if desc != cmpDesc {
 		patch.Description = &desc
 	}
 	if patch.Title == nil && patch.Description == nil {
+		if base.failed {
+			delete(a.board.draftWrites, key)
+			a.saveFailedBoardDrafts()
+			return nil
+		}
 		return base.err
 	}
-	if queued && base.token.Title != nil {
+	if queued && base.hasTitle {
 		patch.Title = &title
 	}
-	if queued && base.token.Description != nil {
+	if queued && base.hasDesc {
 		patch.Description = &desc
 	}
 	if a.board.draftWrites == nil {
-		a.board.draftWrites = make(map[string]boardDraftWrite)
+		a.board.draftWrites = make(map[boardDraftKey]boardDraftWrite)
 	}
+	a.board.draftSeq++
+	version := a.board.draftSeq
 	var writeErr error
-	a.board.draftWrites[id] = boardDraftWrite{title: title, description: desc, token: patch, err: &writeErr}
+	a.board.draftWrites[key] = boardDraftWrite{
+		title:       title,
+		description: desc,
+		hasTitle:    patch.Title != nil,
+		hasDesc:     patch.Description != nil,
+		version:     version,
+		token:       patch,
+		err:         &writeErr,
+	}
 	a.changeBoard(func(path boardWriteTarget) (boardFile, error) {
 		var bf boardFile
 		bf, _, writeErr = boardUpdateTask(id, *patch, path)
 		return bf, writeErr
 	}, func(err error) {
-		if a.board.draftWrites[id].token == patch {
-			delete(a.board.draftWrites, id)
-			if err == nil && a.board.editTaskID == id && strings.TrimSpace(a.board.titleDraft) == title {
+		curDraft, exists := a.board.draftWrites[key]
+		if !exists || curDraft.version != version {
+			return
+		}
+		if err == nil {
+			delete(a.board.draftWrites, key)
+			if a.board.editTaskID == id && a.boardDraftKey(id) == key && strings.TrimSpace(a.board.titleDraft) == title {
 				a.board.titleDraft = title
 			}
+			a.saveFailedBoardDrafts()
+			return
 		}
-		if err != nil {
-			a.setBanner(err.Error(), "")
-		}
+		curDraft.failed = true
+		curDraft.errText = err.Error()
+		a.board.draftWrites[key] = curDraft
+		a.saveFailedBoardDrafts()
+		a.setBanner(err.Error(), "")
 	})
 	return &writeErr
 }

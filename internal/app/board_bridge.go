@@ -89,6 +89,8 @@ var (
 	boardUnlinkCommit        = board.BoardUnlinkCommit
 	boardAddNote             = board.BoardAddNote
 	boardUpdateNote          = board.BoardUpdateNote
+	boardToggleNoteTask      = board.BoardToggleNoteTask
+	markdownTaskItemText     = board.MarkdownTaskItemText
 	boardDeleteNote          = board.BoardDeleteNote
 	boardMoveNote            = board.BoardMoveNote
 	boardMatchesFilter       = board.BoardMatchesFilter

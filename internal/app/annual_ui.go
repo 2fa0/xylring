@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	prov "github.com/2fa0/xylring/internal/provenance"
@@ -16,13 +17,14 @@ import (
 )
 
 type annualView struct {
-	open, busy, all        bool
-	year, month, gen, page int
-	paths                  []string
-	path                   string
-	cancel                 context.CancelFunc
-	data                   annualData
-	stats                  annualStats
+	open, busy, all            bool
+	expandAgents, expandModels bool
+	year, month, gen, page     int
+	paths                      []string
+	path                       string
+	cancel                     context.CancelFunc
+	data                       annualData
+	stats                      annualStats
 }
 
 func (v *annualView) close() {
@@ -35,8 +37,129 @@ func (v *annualView) close() {
 func (v *annualView) filter(month int) {
 	v.month = month
 	v.page = 0
+	v.expandAgents, v.expandModels = false, false
 	v.stats = v.data.summarize(v.path, v.all, month)
 	v.gen++
+}
+
+func formatGroupedInt(n int) string {
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	raw := strconv.Itoa(n)
+	if len(raw) <= 3 {
+		if neg {
+			return "−" + raw
+		}
+		return raw
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteString("−")
+	}
+	rem := len(raw) % 3
+	if rem > 0 {
+		b.WriteString(raw[:rem])
+		b.WriteByte(',')
+	}
+	for i := rem; i < len(raw); i += 3 {
+		if i > rem {
+			b.WriteByte(',')
+		}
+		b.WriteString(raw[i : i+3])
+	}
+	return b.String()
+}
+
+func pathSuffix(p string, depth int) string {
+	clean := filepath.Clean(p)
+	parts := strings.Split(clean, string(filepath.Separator))
+	filtered := parts[:0]
+	for _, part := range parts {
+		if part != "" {
+			filtered = append(filtered, part)
+		}
+	}
+	if len(filtered) == 0 {
+		return p
+	}
+	if depth >= len(filtered) {
+		return strings.Join(filtered, "/")
+	}
+	return strings.Join(filtered[len(filtered)-depth:], "/")
+}
+
+func annualRepoLabels(paths []string) []string {
+	labels := make([]string, len(paths)+1)
+	labels[0] = tr("已打开的本地仓库")
+	depths := make([]int, len(paths))
+	for i := range paths {
+		depths[i] = 1
+	}
+	for {
+		groups := make(map[string][]int, len(paths))
+		for i, p := range paths {
+			lbl := pathSuffix(p, depths[i])
+			labels[i+1] = lbl
+			groups[lbl] = append(groups[lbl], i)
+		}
+		expanded := false
+		for _, idxs := range groups {
+			if len(idxs) <= 1 {
+				continue
+			}
+			for _, i := range idxs {
+				if depths[i] < strings.Count(filepath.Clean(paths[i]), string(filepath.Separator))+1 {
+					depths[i]++
+					expanded = true
+				}
+			}
+		}
+		if !expanded {
+			break
+		}
+	}
+	return labels
+}
+
+func annualPalette(th *ui.Theme) [4]s.Color {
+	if th.Dark {
+		return [4]s.Color{
+			s.Hex("#34B89E"), // Recorded AI
+			s.Hex("#6AA0EA"), // Detected AI
+			s.Hex("#E09A52"), // Human
+			s.Hex("#7E8694"), // Unknown
+		}
+	}
+	return [4]s.Color{
+		s.Hex("#188976"), // Recorded AI
+		s.Hex("#4B82D1"), // Detected AI
+		s.Hex("#C9823A"), // Human
+		s.Hex("#9EA6B3"), // Unknown
+	}
+}
+
+func annualSourceColor(src prov.Source, colors [4]s.Color) s.Color {
+	switch src {
+	case prov.Recorded:
+		return colors[0]
+	case prov.Detected:
+		return colors[1]
+	case prov.Human:
+		return colors[2]
+	default:
+		return colors[3]
+	}
+}
+
+func annualCard(el ui.Element) ui.Element {
+	return el.Style(
+		s.Background(s.Palette.Surface.Alpha(0.55)),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border.Alpha(0.55)),
+		s.Radius(10),
+	)
 }
 
 func (a *app) annualButton() {
@@ -85,44 +208,25 @@ func (a *app) loadAnnual(year int) {
 
 func (a *app) annualModal() {
 	v := &a.annual
-	a.keyedModal("annual", &v.open, tr("我的编程年轮"), 760, false, func() {
+	a.keyedModal("annual", &v.open, tr("我的编程年轮"), 820, false, func() {
 		if len(v.paths) == 0 {
-			ui.Text(tr("请先打开一个本地仓库。"))
+			ui.Text(tr("请先打开一个本地仓库。")).Style(s.TextColor(s.Palette.TextMuted))
 			return
 		}
 		if v.busy {
 			uikit.BusyRow("annual-progress", tr("正在统计提交…"), "")
 			return
 		}
-		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Button("‹").Label(tr("上一年")).Key("annual-prev").Disabled(v.year <= 1970).OnClick(func() { a.loadAnnual(v.year - 1) })
-			ui.Text(strconv.Itoa(v.year)).Style(s.FontWeight(600), s.FontSize(17))
-			ui.Button("›").Label(tr("下一年")).Key("annual-next").Disabled(v.year >= time.Now().Year()).OnClick(func() { a.loadAnnual(v.year + 1) })
-			authors := tr("仅本人")
-			if v.all {
-				authors = tr("全部作者")
-			}
-			ui.Button(authors).Key("annual-author").Tooltip(tr("按已打开仓库的 Git 邮箱匹配本人")).OnClick(func() { v.all = !v.all; v.filter(0) })
-			options := append([]string{tr("已打开的本地仓库")}, v.paths...)
-			selected := ui.NewSignal(options[slices.Index(v.paths, v.path)+1])
-			ui.Select(selected, options).Key("annual-repo").Style(s.Grow(1), s.MinWidth(0)).OnChange(func() {
-				i := slices.Index(options, selected.Peek())
-				v.path = ""
-				if i > 0 {
-					v.path = v.paths[i-1]
-				}
-				v.filter(0)
-			})
-		})
+		a.annualFilterBar()
 		for _, msg := range v.data.errors {
-			ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.SingleLine(true)).Tooltip(msg)
+			ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.FontSize(12), s.SingleLine(true)).Tooltip(msg)
 		}
 		if !v.all && len(v.data.emails) == 0 {
-			ui.Text(tr("未读取到 Git 邮箱，可切换至全部作者。"))
+			ui.Text(tr("未读取到 Git 邮箱，可切换至全部作者。")).Style(s.TextColor(s.Palette.TextMuted))
 			return
 		}
 		if slices.Max(v.stats.months[:]) == 0 {
-			ui.Text(tr("当前范围内没有提交。"))
+			ui.Text(tr("当前范围内没有提交。")).Style(s.TextColor(s.Palette.TextMuted))
 			return
 		}
 		v.summary()
@@ -135,82 +239,348 @@ func (a *app) annualModal() {
 	}, v.close)
 }
 
-func annualMetric(label, value string, dot ...s.Color) {
-	ui.Row().Style(s.Align(s.Center), s.Width(s.Fill), s.Gap(8)).Children(func() {
-		if len(dot) > 0 {
-			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(dot[0]))
+func (a *app) annualFilterBar() {
+	v := &a.annual
+	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Width(s.Fill)).Children(func() {
+		// Grouped year stepper pill.
+		ui.Row().Style(
+			s.Align(s.Center), s.Gap(0), s.Radius(8), s.NoShrink(true),
+			s.Background(s.Palette.Surface.Alpha(0.65)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.65)),
+			s.Padding(2),
+		).Children(func() {
+			prev := ui.ButtonBase().Key("annual-prev").Label(tr("上一年")).Disabled(v.year <= 1970).
+				Style(s.Width(26), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
+				OnClick(func() { a.loadAnnual(v.year - 1) })
+			prev.Children(func() {
+				ui.Text("‹").Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
+			})
+			ui.Text(strconv.Itoa(v.year)).Style(s.FontWeight(600), s.FontSize(14), s.FontFeatures("tnum"), s.Padding(0, 10))
+			next := ui.ButtonBase().Key("annual-next").Label(tr("下一年")).Disabled(v.year >= time.Now().Year()).
+				Style(s.Width(26), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
+				OnClick(func() { a.loadAnnual(v.year + 1) })
+			next.Children(func() {
+				ui.Text("›").Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
+			})
+		})
+
+		authors := tr("仅本人")
+		if v.all {
+			authors = tr("全部作者")
 		}
-		ui.Text(label).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(13), s.Grow(1), s.SingleLine(true)).Tooltip(label)
-		ui.Text(value).Style(s.FontFeatures("tnum"), s.FontWeight(600), s.FontSize(14))
+		authorBtn := ui.Button(authors).Key("annual-author").Tooltip(tr("按已打开仓库的 Git 邮箱匹配本人")).Style(s.NoShrink(true), s.Height(30), s.Padding(0, 12)).OnClick(func() {
+			v.all = !v.all
+			v.filter(0)
+		})
+		if v.all {
+			authorBtn.Style(s.Background(s.Palette.Accent.Alpha(0.12)), s.BorderColor(s.Palette.Accent.Alpha(0.35)))
+		}
+
+		ui.Box().Style(s.Grow(1), s.MinWidth(0))
+
+		options := annualRepoLabels(v.paths)
+		idx := slices.Index(v.paths, v.path) + 1
+		selected := ui.NewSignal(options[idx])
+		sel := ui.Select(selected, options).Key("annual-repo").Style(s.Width(260), s.MinWidth(160), s.MaxWidth(320))
+		if v.path != "" {
+			sel.Tooltip(v.path)
+		}
+		sel.OnChange(func() {
+			i := slices.Index(options, selected.Peek())
+			v.path = ""
+			if i > 0 {
+				v.path = v.paths[i-1]
+			}
+			v.filter(0)
+		})
+	})
+}
+
+func annualKpiCard(label string, body func()) {
+	ui.Column().Style(
+		s.Grow(1), s.Basis(0), s.MinWidth(0),
+		s.Padding(9, 11), s.Gap(4), s.Radius(8),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.5)),
+	).Children(func() {
+		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+		body()
+	})
+}
+
+func annualLegendCell(label string, value int, dot s.Color, muted bool) {
+	fg := s.Palette.Text
+	if muted {
+		fg = s.Palette.TextMuted
+	}
+	ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
+		dotAlpha := float32(1)
+		if muted {
+			dotAlpha = 0.55
+		}
+		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(dot.Alpha(dotAlpha)), s.NoShrink(true))
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.SingleLine(true)).Tooltip(label)
+		ui.Text(formatGroupedInt(value)).Style(s.FontSize(12.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(fg), s.NoShrink(true))
 	})
 }
 
 func (v *annualView) summary() {
+	th := ui.Current().Theme()
+	colors := annualPalette(th)
+	wood := woodColor(th)
 	st := &v.stats
 	n := len(st.rows)
-	ai := n - st.human - st.unknown
-	ui.Row().Style(s.Gap(20), s.Align(s.Center)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Basis(0), s.Align(s.Center)).Children(func() {
-			v.drawRings()
+	recorded := n - st.human - st.unknown - st.detected
+	ai := recorded + st.detected
+
+	// Hero card: concentric rings on the left, structured KPIs + attribution on the right.
+	annualCard(ui.Row()).Style(
+		s.Width(s.Fill), s.Gap(22), s.Padding(16, 18), s.Align(s.Center),
+	).Children(func() {
+		ui.Column().Style(s.Width(276), s.NoShrink(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+			v.drawRings(colors, wood)
 		})
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Basis(0), s.Gap(7)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text(strconv.Itoa(n)).Style(s.FontSize(32), s.FontWeight(700))
-				ui.Text(tr("次提交")).Style(s.TextColor(s.Palette.TextMuted))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(10)).Children(func() {
+			// Primary headline figure.
+			ui.Row().Style(s.Align(s.End), s.Gap(8)).Children(func() {
+				ui.Text(formatGroupedInt(n)).Style(s.FontSize(34), s.FontWeight(700), s.FontFeatures("tnum"), s.LineHeight(1.0))
+				ui.Text(tr("次提交")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Padding(0, 0, 4, 0))
+				if v.month > 0 {
+					ui.Row().Style(
+						s.Padding(2, 8), s.Radius(999), s.Margin(0, 0, 4, 4),
+						s.Background(wood.Alpha(0.14)),
+						s.BorderWidth(1), s.BorderColor(wood.Alpha(0.28)),
+					).Children(func() {
+						ui.Text(fmt.Sprintf(tr("%d 月"), v.month)).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(wood))
+					})
+				}
 			})
-			annualMetric(tr("代码行"), fmt.Sprintf("+%d   −%d", st.added, st.deleted))
-			annualMetric(tr("活跃天数"), strconv.Itoa(st.active))
-			annualMetric(tr("最长连续天数"), strconv.Itoa(st.longest))
+
+			// 2x2 KPI grid.
+			ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+				annualKpiCard(tr("活跃天数"), func() {
+					ui.Text(fmt.Sprintf(tr("%d 天"), st.active)).Style(s.FontSize(15), s.FontWeight(600), s.FontFeatures("tnum"))
+				})
+				annualKpiCard(tr("最长连续"), func() {
+					ui.Text(fmt.Sprintf(tr("%d 天"), st.longest)).Style(s.FontSize(15), s.FontWeight(600), s.FontFeatures("tnum"))
+				})
+			})
+			ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+				annualKpiCard(tr("最活跃时段"), func() {
+					peak := "—"
+					if n > 0 {
+						h := slices.Index(st.hours[:], slices.Max(st.hours[:]))
+						peak = fmt.Sprintf("%02d:00 – %02d:00", h, (h+1)%24)
+					}
+					ui.Text(peak).Style(s.FontSize(15), s.FontWeight(600), s.FontFeatures("tnum"), s.SingleLine(true))
+				})
+				annualKpiCard(tr("代码行"), func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text("+"+formatGroupedInt(st.added)).Style(s.FontSize(13.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(s.Palette.Success), s.SingleLine(true))
+						ui.Text("−"+formatGroupedInt(st.deleted)).Style(s.FontSize(13.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(s.Palette.Danger), s.SingleLine(true))
+					})
+				})
+			})
+
 			if n == 0 {
 				return
 			}
-			h := slices.Index(st.hours[:], slices.Max(st.hours[:]))
-			annualMetric(tr("最活跃时段"), fmt.Sprintf("%02d:00 – %02d:00", h, (h+1)%24))
-			ui.Row().Style(s.Height(6), s.Width(s.Fill), s.Radius(3)).Children(func() {
-				for i, count := range []int{ai - st.detected, st.detected, st.human, st.unknown} {
-					if count > 0 {
-						ui.Box().Style(s.Grow(float32(count)), s.Height(6), s.Background(annualColors[i]))
+
+			// Attribution breakdown card.
+			ui.Column().Style(
+				s.Width(s.Fill), s.Padding(10, 12), s.Gap(9), s.Radius(8),
+				s.Background(s.Palette.Background),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.5)),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(tr("AI 参与")).Style(s.FontSize(12.5), s.FontWeight(600), s.Grow(1))
+					ui.Text(fmt.Sprintf("%s · %.1f%%", formatGroupedInt(ai), 100*float64(ai)/float64(n))).
+						Style(s.FontSize(12.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(colors[0]))
+					// Only show attributed rate when human commits make it distinct from AI share.
+					if st.human > 0 {
+						ui.Text(fmt.Sprintf("· %s %.1f%%", tr("已归因"), 100*float64(n-st.unknown)/float64(n))).
+							Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
 					}
-				}
+				})
+				ui.Row().Style(s.Height(8), s.Width(s.Fill), s.Gap(2), s.Radius(4), s.Overflow(s.Clip)).Children(func() {
+					segments := []struct {
+						count int
+						color s.Color
+					}{
+						{recorded, colors[0]},
+						{st.detected, colors[1]},
+						{st.human, colors[2]},
+						{st.unknown, colors[3].Alpha(0.45)},
+					}
+					for _, seg := range segments {
+						if seg.count > 0 {
+							ui.Box().Style(s.Grow(float32(seg.count)), s.Height(8), s.Radius(3), s.Background(seg.color))
+						}
+					}
+				})
+				ui.Column().Style(s.Gap(5), s.Width(s.Fill)).Children(func() {
+					ui.Row().Style(s.Gap(16), s.Width(s.Fill)).Children(func() {
+						annualLegendCell(tr("已记录 AI"), recorded, colors[0], false)
+						annualLegendCell(tr("自动识别 AI"), st.detected, colors[1], false)
+					})
+					ui.Row().Style(s.Gap(16), s.Width(s.Fill)).Children(func() {
+						annualLegendCell(tr("人工声明"), st.human, colors[2], false)
+						annualLegendCell(tr("来源未知"), st.unknown, colors[3], true)
+					})
+				})
 			})
-			annualMetric(tr("AI 参与"), fmt.Sprintf("%d  ·  %.1f%%", ai, 100*float64(ai)/float64(n)))
-			annualMetric(tr("已记录的 AI 提交"), strconv.Itoa(ai-st.detected), annualColors[0])
-			annualMetric(tr("自动识别的 AI 提交"), strconv.Itoa(st.detected), annualColors[1])
-			annualMetric(tr("人工声明"), strconv.Itoa(st.human), annualColors[2])
-			annualMetric(tr("来源未知"), strconv.Itoa(st.unknown), annualColors[3])
-			annualMetric(tr("溯源覆盖率"), fmt.Sprintf("%.1f%%", 100*float64(n-st.unknown)/float64(n)))
 		})
 	})
-	ui.Row().Style(s.Gap(3)).Children(func() {
+
+	// Monthly rhythm bar selector.
+	v.monthRhythmBar(colors, wood)
+
+	// Balanced Agent & Model distribution cards.
+	if len(st.agents) > 0 || len(st.models) > 0 {
+		ui.Row().Style(s.Gap(12), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
+			if len(st.agents) > 0 {
+				v.rankCard("agents", tr("Agent 分布"), st.agents, colors[0], &v.expandAgents)
+			}
+			if len(st.models) > 0 {
+				v.rankCard("models", tr("模型分布"), st.models, colors[1], &v.expandModels)
+			}
+		})
+	}
+}
+
+func (v *annualView) monthRhythmBar(colors [4]s.Color, wood s.Color) {
+	st := &v.stats
+	peakMonth := slices.Max(st.months[:])
+	annualCard(ui.Row()).Style(s.Width(s.Fill), s.Padding(10, 10, 8, 10), s.Gap(4)).Children(func() {
 		for i, count := range st.months {
 			m := i + 1
-			btn := ui.Button(strconv.Itoa(m)).Key(fmt.Sprintf("annual-month-%d", m)).Label(fmt.Sprintf(tr("%d 月"), m)).Style(s.Grow(1), s.MinWidth(0), s.Padding(4, 0)).Disabled(count == 0)
-			if v.month == m {
-				btn.Style(s.Background(s.Palette.Accent.Alpha(.22)))
+			selected := v.month == m
+			dimmed := v.month != 0 && !selected
+			bg := s.Transparent
+			border := s.Transparent
+			if selected {
+				bg = wood.Alpha(0.14)
+				border = wood.Alpha(0.45)
 			}
-			btn.OnClick(func() { v.filter(m) })
+			tip := fmt.Sprintf(tr("%d 月 · %d 次提交"), m, count)
+			btn := ui.ButtonBase().Key(fmt.Sprintf("annual-month-%d", m)).
+				Label(strconv.Itoa(m)).
+				Tooltip(tip).
+				Disabled(count == 0).
+				Style(
+					s.Grow(1), s.Basis(0), s.MinWidth(0),
+					s.Padding(6, 2, 5, 2), s.Radius(7),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+				).OnClick(func() { v.filter(m) })
+			btn.Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(5)).Children(func() {
+					const maxBarH = float32(34)
+					barH := float32(2)
+					if count > 0 && peakMonth > 0 {
+						barH = max(4, maxBarH*float32(count)/float32(peakMonth))
+					}
+					// Compute attribution split inside this month's mini bar.
+					var mRec, mDet, mHum, mUnk int
+					for _, day := range st.calendar[i] {
+						mRec += day[prov.Recorded]
+						mDet += day[prov.Detected]
+						mHum += day[prov.Human]
+						mUnk += day[prov.Unknown]
+					}
+					ui.Column().Style(s.Width(s.Fill), s.Height(maxBarH), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+						if count == 0 {
+							ui.Box().Style(s.Width(20), s.Height(2), s.Radius(1), s.Background(s.Palette.Border.Alpha(0.65)))
+							return
+						}
+						alpha := float32(1)
+						if dimmed {
+							alpha = 0.35
+						}
+						ui.Column().Style(s.Width(24), s.Height(barH), s.Radius(4), s.Overflow(s.Clip), s.Gap(0)).Children(func() {
+							segs := []struct {
+								n int
+								c s.Color
+							}{
+								{mRec, colors[0].Alpha(alpha)},
+								{mDet, colors[1].Alpha(alpha)},
+								{mHum, colors[2].Alpha(alpha)},
+								{mUnk, colors[3].Alpha(0.5 * alpha)},
+							}
+							for _, seg := range segs {
+								if seg.n > 0 {
+									ui.Box().Style(s.Grow(float32(seg.n)), s.Width(s.Fill), s.Background(seg.c))
+								}
+							}
+						})
+					})
+					numColor := s.Palette.TextMuted
+					numWeight := 500
+					if selected {
+						numColor = wood
+						numWeight = 700
+					} else if count == 0 {
+						numColor = s.Palette.TextMuted.Alpha(0.45)
+					}
+					ui.Text(strconv.Itoa(m)).Style(s.FontSize(11.5), s.FontWeight(numWeight), s.FontFeatures("tnum"), s.TextColor(numColor))
+				})
+			})
 		}
-	})
-	ui.Row().Style(s.Gap(24), s.Align(s.Start)).Children(func() {
-		annualRank(tr("Agent 分布"), st.agents)
-		annualRank(tr("模型分布"), st.models)
 	})
 }
 
-func annualRank(title string, counts map[string]int) {
-	if len(counts) == 0 {
-		return
-	}
+func (v *annualView) rankCard(key, title string, counts map[string]int, accent s.Color, expanded *bool) {
+	const limit = 6
 	names := make([]string, 0, len(counts))
 	for k := range counts {
 		names = append(names, k)
 	}
 	slices.Sort(names)
 	slices.SortStableFunc(names, func(a, b string) int { return counts[b] - counts[a] })
-	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Basis(0), s.Gap(4)).Children(func() {
-		ui.Text(title).Style(s.FontWeight(600))
-		for _, name := range names {
-			annualMetric(name, strconv.Itoa(counts[name]))
+	maxCount := counts[names[0]]
+	shown := names
+	hasMore := len(names) > limit
+	if hasMore && !*expanded {
+		shown = names[:limit]
+	}
+
+	annualCard(ui.Column()).Key("annual-rank-"+key).Style(
+		s.Grow(1), s.MinWidth(0), s.Basis(0),
+		s.Padding(12, 14), s.Gap(6),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Margin(0, 0, 2, 0)).Children(func() {
+			ui.Text(title).Style(s.FontSize(13), s.FontWeight(600), s.Grow(1))
+			if hasMore {
+				toggleLabel := fmt.Sprintf(tr("展开全部 (%d)"), len(names))
+				if *expanded {
+					toggleLabel = tr("收起")
+				}
+				ui.ButtonBase().Key("annual-toggle-"+key).Label(toggleLabel).
+					Style(s.Padding(2, 6), s.Radius(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
+					OnClick(func() { *expanded = !*expanded; v.gen++ }).
+					Children(func() {
+						ui.Text(toggleLabel).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
+					})
+			}
+		})
+		for _, name := range shown {
+			n := counts[name]
+			pct := float32(100) * float32(n) / float32(max(1, maxCount))
+			ui.Row().Style(
+				s.Width(s.Fill), s.Height(24), s.Padding(0, 8), s.Radius(5),
+				s.Align(s.Center), s.Gap(8), s.Overflow(s.Clip),
+			).Children(func() {
+				ui.Box().Style(
+					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0),
+					s.Width(s.Percent(max(2, pct))),
+					s.Radius(5),
+					s.Background(accent.Alpha(0.13)),
+				)
+				ui.Text(name).Style(s.FontSize(12.5), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(name)
+				ui.Text(formatGroupedInt(n)).Style(s.FontSize(12.5), s.FontWeight(600), s.FontFeatures("tnum"), s.NoShrink(true))
+			})
 		}
 	})
 }
@@ -222,53 +592,117 @@ func (a *app) annualRows() {
 	if len(rows) == 0 {
 		return
 	}
+	colors := annualPalette(ui.Current().Theme())
 	start := v.page * size
-	for _, c := range rows[start:min(start+size, len(rows))] {
-		label := c.at.Format("01-02") + "   " + shortHash(c.hash) + "   " + c.subject
-		source := c.origin.Description()
-		if source == "" {
-			source = tr("来源未知")
-		}
-		ui.ButtonBase().Key("annual-"+hashHex(c.hash)).Label(label).Tooltip(filepath.Base(c.path)+" · "+label+"\n"+source).Style(s.Width(s.Fill), s.Padding(5, 6), s.Radius(5), s.Gap(8), s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() {
-			v.close()
-			a.openRoot(c.path)
-			if tab := a.activeTab(); tab != nil {
-				tab.contentTab = 0
-				a.locateCommitInGraph(tab, c.hash)
+	pageRows := rows[start:min(start+size, len(rows))]
+	totalPages := (len(rows) + size - 1) / size
+
+	annualCard(ui.Column()).Key("annual-commits").Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill), s.Padding(10, 14), s.Align(s.Center),
+			s.BorderColor(s.Palette.Border.Alpha(0.45)), s.BorderWidth(0, 0, 1, 0),
+		).Children(func() {
+			ui.Text(tr("提交记录")).Style(s.FontSize(13), s.FontWeight(600), s.Grow(1))
+			if totalPages > 1 {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Button(tr("上一页")).Key("annual-back").Disabled(start == 0).Style(s.Height(24), s.Padding(0, 8), s.FontSize(12)).OnClick(func() { v.page--; v.gen++ })
+					ui.Textf("%d / %d", v.page+1, totalPages).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"))
+					ui.Button(tr("下一页")).Key("annual-more").Disabled(start+size >= len(rows)).Style(s.Height(24), s.Padding(0, 8), s.FontSize(12)).OnClick(func() { v.page++; v.gen++ })
+				})
 			}
-		}).Children(func() {
-			ui.Text(label).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.FontSize(13))
-			ui.Text(source).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MaxWidth(s.Percent(38)), s.FontSize(12))
 		})
-	}
-	if len(rows) > size {
-		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Button(tr("上一页")).Key("annual-back").Disabled(start == 0).OnClick(func() { v.page--; v.gen++ })
-			ui.Textf("%d / %d", v.page+1, (len(rows)+size-1)/size)
-			ui.Button(tr("下一页")).Key("annual-more").Disabled(start+size >= len(rows)).OnClick(func() { v.page++; v.gen++ })
-		})
-	}
+		for i, c := range pageRows {
+			src := c.origin.Source()
+			source := c.origin.Description()
+			if source == "" {
+				source = tr("来源未知")
+			}
+			dateStr := c.at.Format("01-02")
+			hashStr := shortHash(c.hash)
+			tip := filepath.Base(c.path) + " · " + dateStr + " " + hashStr + " " + c.subject + "\n" + source
+			row := ui.ButtonBase().Key("annual-"+hashHex(c.hash)).
+				Label(c.subject).
+				Tooltip(tip).
+				Style(
+					s.Width(s.Fill), s.Padding(8, 14), s.Gap(10), s.Align(s.Center),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+				).OnClick(func() {
+				v.close()
+				a.openRoot(c.path)
+				if tab := a.activeTab(); tab != nil {
+					tab.contentTab = 0
+					a.locateCommitInGraph(tab, c.hash)
+				}
+			})
+			if i > 0 {
+				row.Style(s.BorderColor(s.Palette.Border.Alpha(0.32)), s.BorderWidth(1, 0, 0, 0))
+			}
+			row.Children(func() {
+				ui.Text(dateStr).Style(s.Width(42), s.NoShrink(true), s.Font(currentMonoFont()), s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
+				ui.Text(hashStr).Style(s.Width(60), s.NoShrink(true), s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text(c.subject).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(12.5))
+				dotCol := annualSourceColor(src, colors)
+				dotAlpha := float32(1)
+				labelCol := s.Palette.TextMuted
+				if src == prov.Unknown {
+					dotAlpha = 0.65
+					labelCol = s.Palette.TextMuted.Alpha(0.9)
+				}
+				ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MaxWidth(s.Percent(34)), s.NoShrink(true)).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol.Alpha(dotAlpha)), s.NoShrink(true))
+					ui.Text(source).Style(s.FontSize(11.5), s.TextColor(labelCol), s.SingleLine(true), s.MinWidth(0))
+				})
+			})
+		}
+	})
 }
 
-var annualColors = []s.Color{s.Hex("#188976"), s.Hex("#578BD2"), s.Hex("#C88139"), s.Hex("#89919D")}
-
-// Each month is one growth ring. Use the same polar transform for picking.
+// Each month is one gently organic concentric growth ring.
+// Use the same polar transform for drawing and pointer picking.
 func ringScale(theta float64) float64 {
-	return 1 + .037*math.Sin(3*theta+.4) + .024*math.Sin(5*theta) + .014*math.Cos(9*theta)
+	return 1 + .008*math.Sin(3*theta+.4) + .005*math.Sin(5*theta-.3)
 }
-func (v *annualView) drawRings() {
+
+func (v *annualView) drawRings(colors [4]s.Color, wood s.Color) {
 	st := &v.stats
 	year, month := v.year, v.month
 	hover := ui.NewSignal(0)
-	box := ui.Box().Key("annual-rings").Style(s.Width(s.Fill), s.Height(280), s.Cursor(s.CursorPointer))
+	maxDay := 1
+	for _, cal := range st.calendar {
+		for _, counts := range cal {
+			sum := 0
+			for _, n := range counts {
+				sum += n
+			}
+			if sum > maxDay {
+				maxDay = sum
+			}
+		}
+	}
+	peakDay := math.Log1p(float64(maxDay))
+	if peakDay <= 0 {
+		peakDay = 1
+	}
+
+	ringGeometry := func(r ui.Rect) (cx, cy, innerR, step float64) {
+		cx, cy = float64(r.X+r.W/2), float64(r.Y+r.H/2)
+		maxR := float64(min(r.W, r.H))/2 - 12
+		innerR = maxR * 0.24
+		step = (maxR - innerR) / 12.6
+		return
+	}
+
+	box := ui.Box().Key("annual-rings").Style(s.Width(264), s.Height(264), s.Cursor(s.CursorPointer))
 	pick := func(x, y float32) int {
 		r := box.Bounds()
-		dx, dy := float64(x-r.W/2), float64(y-r.H/2)
-		step := float64(min(r.W, r.H)) / 29
-		if step <= 0 {
+		if r.W <= 0 || r.H <= 0 {
 			return 0
 		}
-		m := int(math.Round(math.Hypot(dx, dy)/ringScale(math.Atan2(dy, dx))/step - 1))
+		_, _, innerR, step := ringGeometry(ui.Rect{W: r.W, H: r.H})
+		dx, dy := float64(x-r.W/2), float64(y-r.H/2)
+		dist := math.Hypot(dx, dy) / ringScale(math.Atan2(dy, dx))
+		m := int(math.Round((dist-innerR)/step + 0.15))
 		if m < 1 || m > 12 || st.months[m-1] == 0 {
 			return 0
 		}
@@ -286,29 +720,70 @@ func (v *annualView) drawRings() {
 		}
 	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		step := float64(min(r.W, r.H)) / 29
-		peak := math.Log1p(float64(slices.Max(st.months[:])))
+		cx, cy, innerR, step := ringGeometry(r)
+		maxR := innerR + step*12.6
+		hovered := hover.Get()
+
+		// Subtle radial cardinal hairlines (top = day 1, clockwise).
+		for _, angle := range []float64{-math.Pi / 2, 0, math.Pi / 2, math.Pi} {
+			var tick ui.Path
+			cosA, sinA := math.Cos(angle), math.Sin(angle)
+			tick.MoveTo(float32(cx+(innerR+2)*cosA), float32(cy+(innerR+2)*sinA))
+			tick.LineTo(float32(cx+(maxR+3)*cosA), float32(cy+(maxR+3)*sinA))
+			p.StrokePath(&tick, 0.75, wood.Alpha(0.09))
+		}
+
+		// Warm pith core.
+		var pith ui.Path
+		pith.Circle(float32(cx), float32(cy), float32(innerR-2))
+		p.FillPathRadialGradient(&pith, ui.RadialGradient{
+			Stops: []ui.GradientStop{
+				{Color: wood.Alpha(0.16), At: 0},
+				{Color: wood.Alpha(0.03), At: 1},
+			},
+			Center: ui.Point{X: 0.5, Y: 0.45},
+			Radius: float32(innerR - 2),
+			Oklab:  true,
+		})
+		p.StrokePath(&pith, 1, wood.Alpha(0.24))
+
+		// 12 concentric monthly rings.
 		for i, count := range st.months {
-			radius := step * float64(i+2)
-			var path ui.Path
-			for j := 0; j <= 160; j++ {
-				theta := float64(j) * math.Pi / 80
+			m := i + 1
+			radius := innerR + step*(float64(i)+0.85)
+			var track ui.Path
+			const steps = 180
+			for j := 0; j <= steps; j++ {
+				theta := float64(j) * 2 * math.Pi / steps
 				d := radius * ringScale(theta)
-				x, y := r.X+r.W/2+float32(d*math.Cos(theta)), r.Y+r.H/2+float32(d*math.Sin(theta))
+				x, y := float32(cx+d*math.Cos(theta)), float32(cy+d*math.Sin(theta))
 				if j == 0 {
-					path.MoveTo(x, y)
+					track.MoveTo(x, y)
 				} else {
-					path.LineTo(x, y)
+					track.LineTo(x, y)
 				}
 			}
-			width := float32(1 + .48*step*math.Log1p(float64(count))/peak)
-			alpha := float32(1)
-			if month != 0 && month != i+1 {
-				alpha = .35
+			track.Close()
+
+			focused := (hovered > 0 && hovered == m) || (hovered == 0 && month == m)
+			dimmed := (hovered > 0 && hovered != m) || (hovered == 0 && month != 0 && month != m)
+
+			trackAlpha := float32(0.16)
+			trackW := float32(max(1.0, step*0.14))
+			if focused {
+				trackAlpha = 0.38
+				trackW = float32(max(1.4, step*0.20))
+			} else if dimmed {
+				trackAlpha = 0.08
 			}
-			p.StrokePath(&path, width, annualColors[3].Alpha(.18*alpha))
+			p.StrokePath(&track, trackW, wood.Alpha(trackAlpha))
 			if count == 0 {
 				continue
+			}
+
+			arcAlpha := float32(1)
+			if dimmed {
+				arcAlpha = 0.25
 			}
 			days := time.Date(year, time.Month(i+2), 0, 0, 0, 0, 0, time.UTC).Day()
 			arc := 2 * math.Pi / float64(days)
@@ -320,37 +795,83 @@ func (v *annualView) drawRings() {
 				if total == 0 {
 					continue
 				}
+				intensity := math.Log1p(float64(total)) / peakDay
+				baseW := float32(step * (0.34 + 0.28*intensity))
+				if focused {
+					baseW = float32(min(step*0.72, float64(baseW)+1.0))
+				}
 				start := float64(day)*arc - math.Pi/2
+				// Count distinct attribution kinds on this day to choose clean caps.
+				kinds := 0
+				for _, source := range []prov.Source{prov.Recorded, prov.Detected, prov.Human, prov.Unknown} {
+					if counts[source] > 0 {
+						kinds++
+					}
+				}
+				capStyle := ui.RoundCap
+				if kinds > 1 {
+					capStyle = ui.ButtCap
+				}
 				for index, source := range []prov.Source{prov.Recorded, prov.Detected, prov.Human, prov.Unknown} {
 					n := counts[source]
 					if n == 0 {
 						continue
 					}
-					length := arc * float64(n) / float64(total)
+					segLen := arc * float64(n) / float64(total)
 					var mark ui.Path
-					for j := 0; j <= 6; j++ {
-						theta := start + length*float64(j)/6
+					mark.Cap(capStyle)
+					const segSteps = 8
+					for j := 0; j <= segSteps; j++ {
+						theta := start + segLen*float64(j)/segSteps
 						d := radius * ringScale(theta)
-						x, y := r.X+r.W/2+float32(d*math.Cos(theta)), r.Y+r.H/2+float32(d*math.Sin(theta))
+						x, y := float32(cx+d*math.Cos(theta)), float32(cy+d*math.Sin(theta))
 						if j == 0 {
 							mark.MoveTo(x, y)
 						} else {
 							mark.LineTo(x, y)
 						}
 					}
-					p.StrokePath(&mark, min(float32(.8*step), width+float32(math.Log1p(float64(total)))), annualColors[index].Alpha(alpha))
-					start += length
+					strokeW := baseW
+					col := colors[index]
+					if source == prov.Unknown {
+						strokeW = float32(max(1.8, float64(baseW)*0.68))
+						col = col.Alpha(0.52 * arcAlpha)
+					} else {
+						col = col.Alpha(arcAlpha)
+					}
+					p.StrokePath(&mark, strokeW, col)
+					start += segLen
 				}
 			}
 		}
 	})
-	ui.Text(func() string {
-		if m := hover.Get(); m > 0 {
-			return fmt.Sprintf(tr("%d 月 · %d 次提交"), m, st.months[m-1])
-		}
-		if v.month > 0 {
-			return fmt.Sprintf(tr("%d 月"), v.month)
-		}
-		return tr("1 月 → 12 月")
-	}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	box.Children(func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Text(func() string {
+				if m := hover.Get(); m > 0 {
+					return fmt.Sprintf(tr("%d 月"), m)
+				}
+				if v.month > 0 {
+					return fmt.Sprintf(tr("%d 月"), v.month)
+				}
+				return strconv.Itoa(v.year)
+			}).Style(s.FontSize(13.5), s.FontWeight(700), s.FontFeatures("tnum"), s.TextColor(wood))
+		})
+	})
+
+	ui.Row().Style(
+		s.Padding(2, 10), s.Radius(999),
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.45)),
+	).Children(func() {
+		ui.Text(func() string {
+			if m := hover.Get(); m > 0 {
+				return fmt.Sprintf(tr("%d 月 · %d 次提交"), m, st.months[m-1])
+			}
+			if v.month > 0 {
+				return fmt.Sprintf(tr("%d 月 · %d 次提交"), v.month, st.months[v.month-1])
+			}
+			return tr("1 月 → 12 月")
+		}).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
+	})
 }
