@@ -69,6 +69,17 @@ if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
 fi
 build_dirty="false"
 
+# 优先使用环境变量指定的 macOS 签名身份；未指定时自动检测本机自签证书，
+# 找不到则回退 ad-hoc（-），不影响没有该证书的协作者构建。
+if [ -z "${XYLRING_SIGN_IDENTITY+x}" ]; then
+  if security find-identity -p codesigning 2>/dev/null | grep -q '"Xylring Code Signing"'; then
+    XYLRING_SIGN_IDENTITY="Xylring Code Signing"
+  else
+    XYLRING_SIGN_IDENTITY="-"
+  fi
+fi
+sign_identity="${XYLRING_SIGN_IDENTITY:--}"
+
 printf '\033]0;打包 Xylring\007'
 echo "Xylring ${version}"
 echo
@@ -77,14 +88,18 @@ echo "  • macOS Apple 芯片（arm64）磁盘镜像"
 echo "  • macOS Intel 芯片（amd64 / x86_64）磁盘镜像"
 echo "  • Windows 10 & 11 x64 安装程序与免安装压缩包"
 echo
-echo "目标电脑需要已安装 Git。这些包没有发行签名和公证。"
+if [ "$sign_identity" = "-" ]; then
+  echo "目标电脑需要已安装 Git。macOS 包使用 ad-hoc 签名，未配置发行公证。"
+else
+  echo "目标电脑需要已安装 Git。macOS 包使用本地证书签名（未经过 Apple 公证）。"
+fi
 echo
 
 cd "$APP_DIR" || fail "无法进入 cmd/xylring-main/。"
 
 started=$(date +%s)
 # makensis 在 LANG 为空或 C 时写安装包会崩溃（NSIS bug 1165）。
-LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 go tool mygo build -platform darwin/arm64,darwin/amd64,windows/amd64 -skip-notarize
+LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 go tool mygo build -platform darwin/arm64,darwin/amd64,windows/amd64 -sign "$sign_identity" -skip-notarize
 build_status=$?
 echo
 

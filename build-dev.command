@@ -39,9 +39,23 @@ if [ -z "$version" ]; then
   version="dev"
 fi
 
+# 优先使用环境变量指定的 macOS 签名身份；未指定时自动检测本机自签证书，
+# 找不到则保留 mygo 默认的 ad-hoc 签名。
+if [ -z "${XYLRING_SIGN_IDENTITY+x}" ]; then
+  if security find-identity -p codesigning 2>/dev/null | grep -q '"Xylring Code Signing"'; then
+    XYLRING_SIGN_IDENTITY="Xylring Code Signing"
+  else
+    XYLRING_SIGN_IDENTITY="-"
+  fi
+fi
+sign_identity="${XYLRING_SIGN_IDENTITY:--}"
+
 printf '\033]0;快速构建 Xylring (Dev)\007'
 echo "Xylring ${version} (macOS arm64 + Windows x64 快速测试包)"
 echo "仅编译 darwin/arm64 与 windows/amd64，跳过 DMG、NSIS 安装包、公证与更新包签名。"
+if [ "$sign_identity" != "-" ]; then
+  echo "macOS 签名：本地证书（离线签名，保持系统授权不丢失）"
+fi
 echo
 
 cd "$APP_DIR" || fail "无法进入 cmd/xylring-main/。"
@@ -77,6 +91,12 @@ if command -v ditto >/dev/null 2>&1; then
   ditto "$mac_app" "$staging/Xylring.app" || fail "无法复制 macOS 应用包。"
 else
   cp -R "$mac_app" "$staging/Xylring.app" || fail "无法复制 macOS 应用包。"
+fi
+
+# 快速测试包不生成 DMG / 更新包，直接在复制后的 .app 上做离线签名，
+# 不依赖时间戳服务器，同时让 Designated Requirement 在版本间保持稳定。
+if [ "$sign_identity" != "-" ]; then
+  codesign --force --deep --sign "$sign_identity" "$staging/Xylring.app" || fail "macOS 本地证书签名失败。"
 fi
 
 payload="$staging/Xylring"
