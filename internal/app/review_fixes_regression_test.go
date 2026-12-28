@@ -403,21 +403,32 @@ func TestFSWatchRetainsPollingForTrackedSkippedDirs(t *testing.T) {
 	}
 }
 
-func TestBlameClearsOldLinesAndOriginOnFileSwitch(t *testing.T) {
+func TestBlameTabReusesOrCreatesPerFileAndTarget(t *testing.T) {
 	a := &app{dispatch: func(func()) {}}
-	p := a.ensureBlame()
-	p.repo.Set("/tmp/repo-a")
-	p.target.Set("HEAD")
-	p.filePath.Set("old.go")
-	p.lines.Set([]blameLine{{line: 1, hash: "abcdef12", text: "old"}})
-	p.origin.Set(blameOrigin{repo: "/tmp/repo-a", filePath: "old.go", line: 1})
-
-	a.openInlineBlame("/tmp/repo-a", "HEAD", "new.go", 5)
-	if len(p.lines.Peek()) != 0 {
-		t.Fatalf("expected old blame lines cleared on file switch, got %d", len(p.lines.Peek()))
+	repo := &repoTab{id: 1, path: "/tmp/repo-a"}
+	a.openBlameTab(repo, "HEAD", "old.go", 3)
+	if len(repo.fileTabs) != 1 || !repo.fileTabs[0].blameView {
+		t.Fatalf("expected 1 blame tab created, got %d", len(repo.fileTabs))
 	}
-	if p.origin.Peek().filePath != "" {
-		t.Fatalf("expected old blame origin cleared on file switch, got %+v", p.origin.Peek())
+	repo.fileTabs[0].blame.lines.Set([]blameLine{{line: 1, hash: "abcdef12", text: "old"}})
+	repo.fileTabs[0].blame.origin.Set(blameOrigin{repo: "/tmp/repo-a", filePath: "old.go", line: 1})
+
+	// Switching to a different file creates a fresh blame tab with clean state.
+	a.openBlameTab(repo, "HEAD", "new.go", 5)
+	if len(repo.fileTabs) != 2 || repo.contentTab != 2 {
+		t.Fatalf("expected second blame tab active, got len=%d contentTab=%d", len(repo.fileTabs), repo.contentTab)
+	}
+	if len(repo.fileTabs[1].blame.lines.Peek()) != 0 {
+		t.Fatalf("expected empty lines on new blame tab, got %d", len(repo.fileTabs[1].blame.lines.Peek()))
+	}
+	if repo.fileTabs[1].blame.origin.Peek().filePath != "" {
+		t.Fatalf("expected empty origin on new blame tab, got %+v", repo.fileTabs[1].blame.origin.Peek())
+	}
+
+	// Re-opening an already-open blame tab reuses it instead of duplicating.
+	a.openBlameTab(repo, "HEAD", "old.go", 2)
+	if len(repo.fileTabs) != 2 || repo.contentTab != 1 {
+		t.Fatalf("expected reuse of first blame tab, got len=%d contentTab=%d", len(repo.fileTabs), repo.contentTab)
 	}
 }
 

@@ -450,7 +450,7 @@ func (a *app) dockerActionBlocked(t *repoTab) bool {
 // dockerHistoryOnly 只放行只读的历史类操作。
 func dockerOperationAllowedInContainer(action string) bool {
 	switch action {
-	case "Blame", "行历史":
+	case "行历史":
 		return true
 	}
 	return false

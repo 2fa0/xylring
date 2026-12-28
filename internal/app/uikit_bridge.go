@@ -25,6 +25,7 @@ var (
 	openBoardImportDialog = uikit.OpenBoardImportDialog
 
 	styleActionIcon = uikit.StyleActionIcon
+	focusRingAttr   = uikit.FocusRingAttr
 	copyIconButton  = uikit.CopyIconButton
 	appModal        = uikit.AppModal
 	busyRow         = uikit.BusyRow

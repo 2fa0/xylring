@@ -111,6 +111,16 @@ func (a *app) appCommands() []appCommand {
 			},
 		},
 		{
+			id:       "toggle-source-view",
+			label:    "切换源码视图",
+			shortcut: "CmdOrCtrl+Shift+E",
+			group:    "导航",
+			enabled:  func(a *app) bool { return hasRepo(a) && (gitReady(a) || isDockerRepoPath(a.activeTab().path)) },
+			run: func(a *app) {
+				a.toggleSourceMode(a.activeTab())
+			},
+		},
+		{
 			id:       "shortcuts-sheet",
 			label:    "快捷键速查…",
 			shortcut: "",

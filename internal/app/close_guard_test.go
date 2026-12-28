@@ -24,7 +24,7 @@ func TestQuitBusyNamesTheRunningWrite(t *testing.T) {
 		{"board-writes-flush-on-close", func(a *app) { a.board.jobs = 3 }, ""},
 		// 准备对话框只读仓库：查状态、读补丁时 a.op.busy 为真，但还没有写。
 		{"preparing-dialog", func(a *app) { a.op.busy, a.write.busy = true, true }, ""},
-		// 只读的批量操作（Blame、行历史、查看 Stash）同样占着这些标记。
+		// 只读的批量操作（行历史、查看 Stash）同样占着这些标记。
 		{"read-only-operations", func(a *app) {
 			a.tabs[0].commitBusy = true
 			a.tabs[0].pullBusy = true
@@ -300,7 +300,7 @@ func waitForFile(t *testing.T, path string) {
 }
 
 // 对话框只读仓库时（查状态、读补丁）不是在写，不能拿它当退出理由；
-// 只读的批量操作（Blame）跑起来同样不算写。
+// 只读的批量操作（行历史）跑起来同样不算写。
 func TestReadOnlyWorkDoesNotHoldTheWindow(t *testing.T) {
 	dir, git := initTestRepo(t)
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base\n"), 0o600)
@@ -323,7 +323,10 @@ func TestReadOnlyWorkDoesNotHoldTheWindow(t *testing.T) {
 	}
 	waitUpdates(t, updates, func() bool { return !a.op.busy })
 
-	a.op.action = "Blame"
+	a.op.action = "行历史"
+	a.op.target = "HEAD"
+	a.op.path = "a.txt"
+	a.op.value = "1,1"
 	a.op.gen++
 	a.runOperation()
 	if got := a.quitBusy(); got != "" {

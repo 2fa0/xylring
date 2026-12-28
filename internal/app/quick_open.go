@@ -111,6 +111,10 @@ func (a *app) quickOpenModal() {
 	jump := func(filePath string, line int) {
 		p.open.Set(false)
 		if t := a.tabByPath(p.repo.Peek()); t != nil {
+			if t.sourceMode && t.contentTab == 0 {
+				a.jumpToSourceFile(t, filePath, line, true)
+				return
+			}
 			a.openFullFileTabAtLine(t, filePath, "worktree", "工作区", line)
 		}
 	}

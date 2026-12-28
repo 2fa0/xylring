@@ -50,6 +50,9 @@ type fileTabSnapshot struct {
 func (tab *fileDiffTab) close() {
 	tab.closed = true
 	tab.loadGen++
+	if tab.blame != nil {
+		tab.blame.gen++
+	}
 	if tab.cacheCancel != nil {
 		tab.cacheCancel()
 		tab.cacheCancel = nil
@@ -165,7 +168,7 @@ func (a *app) spillFileTabs(t *repoTab) {
 	}
 	var jobs []job
 	for _, tab := range t.fileTabs {
-		if a.fileTabVisible(t, tab) || tab.evicted || tab.cachePending || tab.closed || tab.source == nil && tab.fullContent.Buffer == nil && tab.fullImage == nil {
+		if a.fileTabVisible(t, tab) || tab.evicted || tab.cachePending || tab.closed || tab.blameView || tab.source == nil && tab.fullContent.Buffer == nil && tab.fullImage == nil {
 			continue
 		}
 		if tab.backing != "" {
@@ -236,6 +239,8 @@ func (a *app) restoreFileTab(t *repoTab, tab *fileDiffTab) {
 	tab.loadGen++
 	gen, path, file, full, ignore, rev := tab.loadGen, tab.backing, tab.file, tab.fullFile, tab.ignoreWhitespace, tab.fullRev
 	tab.note = "正在读取文件…"
+	tab.contentVer++
+	a.updateWindowPage()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -273,8 +278,10 @@ func (a *app) restoreFileTab(t *repoTab, tab *fileDiffTab) {
 				diff, simple, imgDiff, note = prepared.materialize()
 			}
 			tab.source, tab.diff, tab.simple, tab.imageDiff, tab.fullContent, tab.fullImage, tab.note = source, diff, simple, imgDiff, state, imgInfo, note
+			tab.contentVer++
 			tab.applyPendingLine()
 			a.trimInactiveHistory()
+			a.updateWindowPage()
 		})
 	}()
 }

@@ -256,6 +256,9 @@ type repoTab struct {
 	revealFileTab        bool
 	shownFileTab         int
 
+	sourceMode bool
+	source     *sourceViewState
+
 	details        *commitDetails
 	detailsOpen    bool
 	detailsShown   bool // drawn while the card opens or closes, before it is gone.
@@ -571,6 +574,9 @@ func (a *app) reorderRepos(items []string, rows []int, to int) {
 		newOrder[i] = grp.root
 	}
 	a.repoOrder = newOrder
+	if a.repoOrderRev != nil {
+		a.repoOrderRev.Set(a.repoOrderRev.Peek() + 1)
+	}
 	a.queueSession()
 }
 
@@ -639,6 +645,9 @@ func (t *repoTab) cancel() {
 	if t.detailsCancel != nil {
 		t.detailsCancel()
 		t.detailsCancel = nil
+	}
+	if t.source != nil {
+		t.source.cancel()
 	}
 }
 

@@ -32,7 +32,7 @@ func (a *app) installMenu() {
 		}},
 		mygo.Separator(),
 		&mygo.MenuItem{ID: "close-tab", Label: tr("关闭当前标签页或仓库"), Accelerator: "CmdOrCtrl+W", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.closeCurrentTab()
+			a.handleCloseTabShortcut()
 		}},
 	)
 	if runtime.GOOS != "darwin" {
@@ -63,6 +63,9 @@ func (a *app) installMenu() {
 			{ID: "toggle-sidebar", Label: tr("切换侧边栏"), Accelerator: "CmdOrCtrl+B", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.toggleSidebar()
 			}},
+			{ID: "toggle-source-view", Label: tr("切换源码视图"), Accelerator: "CmdOrCtrl+Shift+E", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.runCommandByID("toggle-source-view")
+			}},
 			mygo.Separator(),
 			{ID: "fetch", Label: tr("获取远程…"), Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
 				if tab := a.activeTab(); tab != nil {
@@ -70,9 +73,7 @@ func (a *app) installMenu() {
 				}
 			}},
 			{ID: "refresh", Label: tr("刷新"), Accelerator: "CmdOrCtrl+R", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
-				if tab := a.activeTab(); tab != nil {
-					a.refresh(tab)
-				}
+				a.handleRefreshShortcut()
 			}},
 			{ID: "compare", Label: tr("比较…"), Accelerator: "CmdOrCtrl+D", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) {
 				if tab := a.activeTab(); tab != nil {
@@ -137,13 +138,15 @@ func (a *app) syncMenu() {
 	busy := has && tab.loading
 	empty := tab == nil && len(a.found) <= 1
 	gitReady := a.gitReady()
+	onRepoPage := has && !a.showBoard && !a.annual.open && !a.isHomeScreen()
 	a.setMenuEnabled("toggle-sidebar", !empty)
-	a.setMenuEnabled("fetch", gitReady && has && !tab.unavailable && !isDockerRepoPath(tab.path) && !tab.remoteBusy() && !a.fetch.busy)
-	a.setMenuEnabled("refresh", gitReady && has && !busy)
-	a.setMenuEnabled("compare", gitReady && has && !tab.unavailable && !busy)
-	a.setMenuEnabled("quick-open", has && !tab.unavailable && (gitReady || isDockerRepoPath(tab.path)))
-	a.setMenuEnabled("repo-search", has && !tab.unavailable && (gitReady || isDockerRepoPath(tab.path)))
-	a.setMenuEnabled("close-tab", has)
+	a.setMenuEnabled("toggle-source-view", onRepoPage && !tab.unavailable)
+	a.setMenuEnabled("fetch", gitReady && onRepoPage && !tab.unavailable && !isDockerRepoPath(tab.path) && !tab.remoteBusy() && !a.fetch.busy)
+	a.setMenuEnabled("refresh", (a.annual.open && !a.annual.busy && len(a.annual.paths) > 0) || (gitReady && onRepoPage && !busy))
+	a.setMenuEnabled("compare", gitReady && onRepoPage && !tab.unavailable && !busy)
+	a.setMenuEnabled("quick-open", onRepoPage && !tab.unavailable && (gitReady || isDockerRepoPath(tab.path)))
+	a.setMenuEnabled("repo-search", onRepoPage && !tab.unavailable && (gitReady || isDockerRepoPath(tab.path)))
+	a.setMenuEnabled("close-tab", onRepoPage)
 }
 
 func (a *app) setMenuEnabled(id string, on bool) {

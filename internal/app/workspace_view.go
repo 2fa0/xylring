@@ -5,25 +5,29 @@ import "github.com/egoist/mygo/ui"
 // workspaceView captures the choices that mount different workspace panes.
 // Collections and editors keep their own signals for changes within a pane.
 type workspaceView struct {
-	tab             *repoTab
-	contentTab      int
-	fileTabs        int
-	fileView        int
-	diffLayout      int
-	diffWrap        bool
-	refsInline      bool
-	diffIgnoreSpace bool
-	sidebarHidden   bool
-	historyReady    bool
-	historyLoading  bool
-	historyPaging   bool
-	historyErr      string
-	repoUnavailable bool
-	inspecting      [20]byte
-	worktree        bool
-	diffOpen        bool
-	diffMaximized   bool
-	diffLoading     bool
+	tab               *repoTab
+	contentTab        int
+	fileTabVer        uint64
+	sourceMode        bool
+	sourceRev         string
+	fileTabs          int
+	fileView          int
+	diffLayout        int
+	diffWrap          bool
+	refsInline        bool
+	diffIgnoreSpace   bool
+	sidebarHidden     bool
+	historyReady      bool
+	historyLoading    bool
+	historyPaging     bool
+	historyErr        string
+	repoUnavailable   bool
+	inspecting        [20]byte
+	worktree          bool
+	diffOpen          bool
+	diffMaximized     bool
+	diffSidebarPinned bool
+	diffLoading       bool
 	// 改动列表的读取状态也在快照里：文件是后台读来的，读完之后视图要自己换下来，
 	// 不能等别的变化顺手重做才显示（compareLoading 挂着就是“正在读取改动…”。
 	compareLoading bool
@@ -69,12 +73,19 @@ func (a *app) workspaceSnapshot() workspaceView {
 	state.hasProvenance = tab.hasCommitProvenance()
 	state.historyQuery = tab.query
 	state.contentTab, state.fileTabs = tab.contentTab, len(tab.fileTabs)
+	if tab.contentTab >= 1 && tab.contentTab <= len(tab.fileTabs) && tab.fileTabs[tab.contentTab-1] != nil {
+		state.fileTabVer = tab.fileTabs[tab.contentTab-1].contentVer
+	}
+	state.sourceMode = tab.sourceMode
+	if tab.source != nil {
+		state.sourceRev = tab.source.rev
+	}
 	state.historyReady, state.historyLoading = tab.loaded, tab.loading && len(tab.commits) == 0
 	state.historyPaging = tab.loading && len(tab.commits) > 0
 	state.historyErr = tab.err
 	state.repoUnavailable, state.err, state.notice = tab.unavailable, tab.err, tab.notice
 	state.inspecting, state.worktree = tab.inspecting, tab.worktree
-	state.diffOpen, state.diffMaximized, state.diffLoading = tab.diffOpen, tab.diffMaximized, tab.diffLoading
+	state.diffOpen, state.diffMaximized, state.diffSidebarPinned, state.diffLoading = tab.diffOpen, tab.diffMaximized, tab.diffSidebarPinned, tab.diffLoading
 	state.compareLoading, state.compareErr, state.compareFiles = tab.compareLoading, tab.compareErr, len(tab.compareFiles)
 	state.git = a.gitSignature()
 	state.searchSuggest = tab.searchSuggestOpen

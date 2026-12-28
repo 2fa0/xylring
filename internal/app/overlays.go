@@ -43,25 +43,6 @@ func (a *app) ensureReflog() *reflogState {
 	return a.reflogState
 }
 
-func (a *app) ensureBlame() *blameState {
-	if a.blameState == nil {
-		a.blameState = &blameState{
-			open:             ui.NewSignal(false),
-			repo:             ui.NewSignal(""),
-			target:           ui.NewSignal(""),
-			filePath:         ui.NewSignal(""),
-			ignoreWhitespace: ui.NewSignal(false),
-			followRenames:    ui.NewSignal(true),
-			lines:            ui.NewSignalFunc([]blameLine(nil), nil),
-			busy:             ui.NewSignal(false),
-			errText:          ui.NewSignal(""),
-			origin:           ui.NewSignal(blameOrigin{}),
-			focusLine:        ui.NewSignal(0),
-		}
-	}
-	return a.blameState
-}
-
 func (a *app) ensureReviewInbox() *reviewInboxState {
 	if a.reviewInboxState == nil {
 		a.reviewInboxState = &reviewInboxState{

@@ -533,6 +533,103 @@ func TestNarrowDiffAutoCollapsesAndRestoresRepoSidebar(t *testing.T) {
 	}
 }
 
+func TestCodeReadingViewsKeepSidebarCollapsedAndStepBackWithEscape(t *testing.T) {
+	tab := graphTabForWrite()
+	tab.inspecting = tab.head
+	tab.compareFiles = []fileChange{{status: "M", path: "a.go"}}
+	tab.fileSel = -1
+	tab.diffOpen = false
+	tab.diffNote = "测试内容"
+	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
+
+	tt := ui.NewTester(a.view, 1280, 760)
+	defer retireTester(tt)
+	tt.Frame()
+
+	// 1. Browse mode shows repo sidebar.
+	if !a.repoSidebarVisible(1280, tab) {
+		t.Fatal("expected repo sidebar visible in graph mode")
+	}
+
+	// 2. Entering Diff auto-collapses repo sidebar.
+	a.openInspectFile(tab, 0)
+	tt.Frame()
+	if a.repoSidebarVisible(1280, tab) {
+		t.Fatal("expected repo sidebar collapsed in diff mode")
+	}
+
+	// 3. Opening Blame (行追溯) from Diff keeps sidebar collapsed and updates back button semantics.
+	blameState := newBlameTabState(tab.path, hashHex(tab.head), "a.go", 1)
+	blameTab := &fileDiffTab{
+		id:        1,
+		file:      fileChange{path: "a.go"},
+		blameView: true,
+		blame:     blameState,
+	}
+	tab.fileTabs = []*fileDiffTab{blameTab}
+	tab.contentTab = 1
+	a.updateWindowPage()
+	tt.Frame()
+	if a.repoSidebarVisible(1280, tab) {
+		t.Fatal("expected repo sidebar to stay collapsed when opening blame from diff")
+	}
+	if a.fileTabBackLabel(tab) != tr("返回 Diff") {
+		t.Fatalf("expected back label 返回 Diff while diff is open, got %q", a.fileTabBackLabel(tab))
+	}
+
+	// 4. First Esc closes Blame find bar if open, without leaving Blame.
+	blameState.findOpen.Set(true)
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if blameState.findOpen.Peek() {
+		t.Fatal("expected Esc to close blame find bar first")
+	}
+	if tab.contentTab != 1 {
+		t.Fatalf("expected Esc to stay on blame tab after closing find bar, got contentTab=%d", tab.contentTab)
+	}
+
+	// 5. Next Esc steps back to Diff while preserving the Blame tab and keeping sidebar collapsed.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tab.contentTab != 0 || !tab.diffOpen || len(tab.fileTabs) != 1 {
+		t.Fatalf("expected Esc to return to diff and preserve blame tab: contentTab=%d diffOpen=%v tabs=%d", tab.contentTab, tab.diffOpen, len(tab.fileTabs))
+	}
+	if a.repoSidebarVisible(1280, tab) {
+		t.Fatal("expected repo sidebar to remain collapsed after returning to diff")
+	}
+
+	// 6. Toggling sidebar inside Blame pins it temporarily without setting global sidebarHidden.
+	tab.contentTab = 1
+	a.updateWindowPage()
+	a.toggleSidebar()
+	tt.Frame()
+	if !a.repoSidebarVisible(1280, tab) {
+		t.Fatal("expected toggleSidebar inside blame to expand sidebar")
+	}
+	if a.sidebarHidden {
+		t.Fatal("toggling sidebar inside blame should not mutate global sidebarHidden")
+	}
+	// Returning to Diff preserves the pinned sidebar during the same reading session.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !a.repoSidebarVisible(1280, tab) {
+		t.Fatal("expected pinned sidebar to stay visible when stepping back from blame to diff")
+	}
+
+	// 7. Exiting Diff back to Graph restores sidebar and resets temporary pin.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tab.diffOpen || !a.repoSidebarVisible(1280, tab) {
+		t.Fatalf("expected Esc to exit diff and restore sidebar: diffOpen=%v visible=%v", tab.diffOpen, a.repoSidebarVisible(1280, tab))
+	}
+	if tab.diffSidebarPinned {
+		t.Fatal("expected diffSidebarPinned to reset after exiting code reading mode")
+	}
+	if a.fileTabBackLabel(tab) != tr("返回提交历史") {
+		t.Fatalf("expected back label 返回提交历史 when diff is closed, got %q", a.fileTabBackLabel(tab))
+	}
+}
+
 func TestDiffFindInView(t *testing.T) {
 	tab := newTab(1, "/tmp/test-repo")
 	tab.loaded = true

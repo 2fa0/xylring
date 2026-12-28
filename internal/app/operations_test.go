@@ -140,7 +140,6 @@ func TestRemoteIdentityCloneAndReadOperations(t *testing.T) {
 		{repo: dir, action: "新增远程", name: "test-remote", value: remote},
 		{repo: dir, action: "推送分支", remote: "test-remote", name: "review"},
 		{repo: dir, action: "设置身份", name: "Local Name", value: "local@example.com"},
-		{repo: dir, action: "Blame", target: hash, path: "f"},
 		{repo: dir, action: "行历史", target: hash, path: "f", value: "1,2"},
 	} {
 		if _, e := executeOperation(ctx, d); e != nil {

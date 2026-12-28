@@ -741,6 +741,7 @@ func (a *app) openRoot(root string) {
 		return
 	}
 	a.leaveBoard()
+	a.leaveAnnual()
 	a.showHome = false
 	for i, t := range a.tabs {
 		if t.path == root || sameWorktreePath(t.path, root) {
@@ -846,6 +847,7 @@ func (a *app) goHome() {
 	a.showWrite = false
 	a.stopFetch()
 	a.leaveBoard()
+	a.leaveAnnual()
 	a.showHome = true
 	a.updateWindowPage()
 }
@@ -956,6 +958,7 @@ func (a *app) reload(t *repoTab) {
 			}
 			t.hasMore = more
 			a.installHistory(t, meta, prepared)
+			a.refreshSourceView(t)
 			// Keep the commit that was at the top at the top, as new ones
 			// arrive above it; a remade table takes it when it mounts.
 			if location.top != zeroHash {

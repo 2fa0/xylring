@@ -7,7 +7,7 @@ import (
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"path/filepath"
 	"strings"
 
@@ -26,6 +26,33 @@ func isImageFile(path string) bool {
 		return true
 	}
 	return false
+}
+
+// isSVGFile 判断给定路径是否为矢量 SVG 文件（既可预览图像也可查看文本源码与行追溯）。
+func isSVGFile(path string) bool {
+	return strings.EqualFold(filepath.Ext(path), ".svg")
+}
+
+// isBinaryImageFile 判断给定路径是否为二进制位图图片文件（不含 SVG）。
+func isBinaryImageFile(path string) bool {
+	return isImageFile(path) && !isSVGFile(path)
+}
+
+// decodeImageSource 优先使用 MyGo 原生解码器；若不支持（如 WebP / BMP），则通过标准库与 x/image 解码并转码为 PNG。
+func decodeImageSource(data []byte) (ui.ImageSource, error) {
+	src, err := ui.DecodeImage(data)
+	if err == nil {
+		return src, nil
+	}
+	decoded, _, decErr := image.Decode(bytes.NewReader(data))
+	if decErr != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if encErr := png.Encode(&buf, decoded); encErr != nil {
+		return nil, encErr
+	}
+	return ui.DecodeImage(buf.Bytes())
 }
 
 // imageInfo 保存解析后的图片元数据及用于 UI 渲染的 ImageSource。
@@ -51,7 +78,7 @@ func (info *imageInfo) ensureDecoded() {
 	if info == nil || info.img != nil || len(info.data) == 0 {
 		return
 	}
-	if src, err := ui.DecodeImage(info.data); err == nil {
+	if src, err := decodeImageSource(info.data); err == nil {
 		info.img = src
 	}
 }
@@ -74,7 +101,7 @@ func decodeImageInfo(data []byte, path string) (*imageInfo, error) {
 	if cfgErr == nil && (cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxPreviewPixels/cfg.Height) {
 		return nil, errors.New(tr("图片分辨率超出预览上限"))
 	}
-	src, err := ui.DecodeImage(data)
+	src, err := decodeImageSource(data)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +219,7 @@ func (a *app) imageDiffControls(keyID int, imgDiff *imageDiff, viewMode *int, fi
 					s.Style(style.Background(bg))
 				}
 				s.Children(func() {
-					ui.Text(tr(names[i])).Style(style.FontSize(11), style.SingleLine(true))
+					ui.Text(tr(names[i])).Style(style.FontSize(12), style.SingleLine(true))
 				})
 			}
 		})
@@ -227,7 +254,7 @@ func (a *app) imageDiffControls(keyID int, imgDiff *imageDiff, viewMode *int, fi
 				return tr("1:1 尺寸")
 			}
 			return tr("自适应")
-		}).Style(style.FontSize(11), style.SingleLine(true))
+		}).Style(style.FontSize(12), style.SingleLine(true))
 	})
 	// TODO(mygo 1.0): this handler changes *fitActual, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	fitBtn.OnClick(func() {
@@ -249,7 +276,7 @@ func (a *app) renderImageCard(key string, title string, badge string, badgeColor
 	ui.Column().Key(key).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(0), style.Radius(theme.Radius), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Background(style.Palette.Surface)).Children(func() {
 		// 顶部信息栏
 		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 10), style.Gap(8), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.NoShrink(true), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-			ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(12), style.SingleLine(true))
+			ui.Text(title).Style(style.FontWeight(600), style.FontSize(12), style.SingleLine(true))
 			if badge != "" {
 				chipSoft(key+"-badge", tr(badge), badgeColor, false)
 			}
@@ -257,21 +284,21 @@ func (a *app) renderImageCard(key string, title string, badge string, badgeColor
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if info != nil {
 				if res := formatResolution(info); res != "" {
-					ui.Text(res).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-					ui.Text("·").Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+					ui.Text(res).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+					ui.Text("·").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				}
 				sizeStr := formatFileSize(info.size)
-				ui.Text(sizeStr).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				ui.Text(sizeStr).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				if compareInfo != nil && compareInfo.size != info.size {
 					diffStr, decreased := formatSizeDiff(compareInfo.size, info.size)
 					col := style.Palette.Accent
 					if decreased {
 						col = style.Palette.Success
 					}
-					ui.Textf("(%s)", diffStr).Style(style.FontSize(11), style.TextColor(col), style.SingleLine(true))
+					ui.Textf("(%s)", diffStr).Style(style.FontSize(12), style.TextColor(col), style.SingleLine(true))
 				}
 				if info.format != "" {
-					chip(key+"-format", info.format, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.5), FontSize: 10})
+					chip(key+"-format", info.format, chipStyle{Text: style.Palette.TextMuted, Background: style.Palette.Border.Alpha(0.5), FontSize: 12})
 				}
 			}
 		})

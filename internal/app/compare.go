@@ -1333,7 +1333,7 @@ func (t *repoTab) fileRowIndex(file int) int {
 // 计数只留在图谱里的未提交改动徽章，这里不再重复一遍。
 func (a *app) fileSectionRow(t *repoTab, side fileSide) {
 	ui.Row().Style(style.Width(style.Fill), style.MinHeight(26), style.Padding(4, 6), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Background)).Children(func() {
-		ui.Text(fileSideTitle(side)).Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+		ui.Text(fileSideTitle(side)).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 		ui.Box().Style(style.Grow(1), style.MinWidth(0))
 		a.bulkStageButton(t, side)
 	})
@@ -1399,7 +1399,7 @@ func (a *app) mountFileFlatList(t *repoTab) {
 				}
 				ui.Show(func() bool { return !hovered.Get() }, func() { fileTrailingMeta(f, false) })
 			})
-			ui.Text(dir).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
+			ui.Text(dir).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
 				style.Grow(1), style.MinWidth(0), style.When(item.Selected, style.TextColor(style.Palette.Text.Alpha(0.75))))
 			ui.Show(hovered, func() { a.fileHoverActions(t, r.file, true) })
 		})
@@ -1551,22 +1551,18 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, idx int) {
 		a.worktreeFileMenu(m, t, f)
 	}
 	if !t.worktree {
-		actions := []string{"Blame", "行历史", "恢复历史文件"}
-		if isDockerRepoPath(t.path) {
-			// 容器仓库只读历史，不提供恢复文件到工作区。
-			actions = actions[:2]
-		}
-		for _, action := range actions {
-			m.Item(tr(action) + "…").OnClick(func() {
-				a.openOperation(action, hashHex(t.diffTo), f.path)
+		m.Item(tr("行追溯")).OnClick(func() {
+			a.openBlameTab(t, hashHex(t.diffTo), f.path, 0)
+		})
+		// 容器仓库只读历史，不提供恢复文件到工作区。
+		if !isDockerRepoPath(t.path) {
+			m.Item(tr("恢复历史文件") + "…").OnClick(func() {
+				a.openOperation("恢复历史文件", hashHex(t.diffTo), f.path)
 			})
 		}
-		m.Item(tr("行内 Blame…")).OnClick(func() {
-			a.openInlineBlame(t.path, hashHex(t.diffTo), f.path, 0)
-		})
 	} else if t.worktree && f.extra != "未跟踪" {
-		m.Item(tr("行内 Blame…")).OnClick(func() {
-			a.openInlineBlame(t.path, "", f.path, 0)
+		m.Item(tr("行追溯")).OnClick(func() {
+			a.openBlameTab(t, "", f.path, 0)
 		})
 	}
 	m.Item(tr("查看此版本完整文件")).OnClick(func() {
@@ -1708,7 +1704,7 @@ func renderFindBarContent(bar ui.Element, f *editor.FindBar) {
 					Style(style.Padding(2, 4), style.NoShrink(true), style.Radius(radius),
 						style.When(value.Get, style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent)),
 					).KeepFocus()
-				b.Children(func() { ui.Text(tr(label)).Style(style.FontSize(11), style.SingleLine(true)) })
+				b.Children(func() { ui.Text(tr(label)).Style(style.FontSize(12), style.SingleLine(true)) })
 			}
 			toggle(f.CaseSensitive(), "Aa", "区分大小写")
 			toggle(f.WholeWord(), "ab", "全字匹配")
@@ -1718,7 +1714,7 @@ func renderFindBarContent(bar ui.Element, f *editor.FindBar) {
 			button := func(label, tip string, action func()) {
 				b := ui.ButtonBase().Key(tip).Label(tr(tip)).Tooltip(tr(tip)).
 					Style(style.Padding(2, 4), style.NoShrink(true), style.Radius(radius)).KeepFocus().OnClick(action)
-				b.Children(func() { ui.Text(tr(label)).Style(style.FontSize(11), style.SingleLine(true)) })
+				b.Children(func() { ui.Text(tr(label)).Style(style.FontSize(12), style.SingleLine(true)) })
 			}
 			button("↑", "上一个匹配", func() { commit(); f.Previous() })
 			button("↓", "下一个匹配", func() { commit(); f.Next() })
@@ -1730,7 +1726,7 @@ func renderFindBarContent(bar ui.Element, f *editor.FindBar) {
 				return " "
 			}
 			return status
-		}).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Role(ui.RoleStatus)
+		}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Role(ui.RoleStatus)
 	})
 }
 

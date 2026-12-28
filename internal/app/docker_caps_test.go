@@ -86,7 +86,7 @@ func TestDockerBlockedActionsDoNotStartWrites(t *testing.T) {
 	if !a.showDiscard {
 		t.Fatal("discard dialog should open for a container repository")
 	}
-	if !dockerOperationAllowedInContainer("Blame") || !dockerOperationAllowedInContainer("行历史") {
+	if !dockerOperationAllowedInContainer("行历史") {
 		t.Fatal("read-only history views should stay available")
 	}
 	for _, action := range []string{"合并", "变基", "暂存", "审阅并暂存", "外部合并工具", "硬重置", "恢复历史文件", "查看 Stash", "添加标签", "设置身份"} {

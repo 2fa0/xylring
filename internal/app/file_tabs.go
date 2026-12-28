@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -33,13 +34,17 @@ type fileDiffTab struct {
 	note             string
 	fullFile         bool
 	fullRev          string
+	fullRevRef       string
 	fullContent      editor.State
 	fullImage        *imageInfo
+	blameView        bool
+	blame            *blameTabState
 	pendingLine      int
 	backing          string
 	cachePending     bool
 	cacheCancel      context.CancelFunc
 	evicted          bool
+	contentVer       uint64
 	closed           bool
 }
 
@@ -120,6 +125,28 @@ func (a *app) openFileTab(t *repoTab) {
 	t.revealFileTab = true
 }
 
+func (a *app) returnToPrimaryContent(t *repoTab) {
+	if t == nil {
+		return
+	}
+	t.contentTab = 0
+	t.revealFileTab = true
+	if !a.hasInspectDiff(t) {
+		t.diffSidebarPinned = false
+	}
+	a.updateWindowPage()
+}
+
+func (a *app) fileTabBackLabel(t *repoTab) string {
+	if t != nil && t.sourceMode {
+		return tr("返回源码")
+	}
+	if a.hasInspectDiff(t) {
+		return tr("返回 Diff")
+	}
+	return tr("返回提交历史")
+}
+
 func (a *app) closeFileTab(t *repoTab, index int) {
 	defer a.updateWindowPage()
 	if index < 0 || index >= len(t.fileTabs) {
@@ -131,6 +158,9 @@ func (a *app) closeFileTab(t *repoTab, index int) {
 	case t.contentTab == index+1:
 		t.contentTab = 0
 		t.revealFileTab = true
+		if !a.hasInspectDiff(t) {
+			t.diffSidebarPinned = false
+		}
 	case t.contentTab > index+1:
 		t.contentTab--
 	}
@@ -175,6 +205,9 @@ func (a *app) closeAllFileTabs(t *repoTab) {
 	t.fileTabs = nil
 	t.contentTab = 0
 	t.revealFileTab = true
+	if !a.hasInspectDiff(t) {
+		t.diffSidebarPinned = false
+	}
 }
 
 func (a *app) openFileHistoryForTab(t *repoTab, tab *fileDiffTab) {
@@ -183,6 +216,43 @@ func (a *app) openFileHistoryForTab(t *repoTab, tab *fileDiffTab) {
 		return
 	}
 	at := tab.to
+	if at == zeroHash && tab.blameView && tab.blame != nil {
+		target := strings.TrimSpace(tab.blame.target)
+		if target == "" {
+			at = t.head
+		} else if parsed, err := parseHash(target); err == nil {
+			at = parsed
+		} else {
+			filePath := tab.file.path
+			repoPath := t.path
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				resolved, err := resolveCommit(ctx, repoPath, target)
+				a.post(func() {
+					if t.closed {
+						return
+					}
+					if err != nil || resolved == zeroHash {
+						if err != nil {
+							a.setBannerErr("读取文件历史失败: ", err, repoPath)
+						}
+						return
+					}
+					t.contentTab = 0
+					t.revealFileTab = true
+					if !a.hasInspectDiff(t) {
+						t.diffSidebarPinned = false
+					}
+					t.fileBack = t.location()
+					q := historyQuery{filePath: filePath, fileAt: resolved}
+					a.changeHistory(t, q)
+					a.updateWindowPage()
+				})
+			}()
+			return
+		}
+	}
 	if at == zeroHash {
 		if tab.worktree {
 			at = t.head
@@ -195,6 +265,9 @@ func (a *app) openFileHistoryForTab(t *repoTab, tab *fileDiffTab) {
 	}
 	t.contentTab = 0
 	t.revealFileTab = true
+	if !a.hasInspectDiff(t) {
+		t.diffSidebarPinned = false
+	}
 	t.fileBack = t.location()
 	q := historyQuery{filePath: tab.file.path, fileAt: at}
 	a.changeHistory(t, q)
@@ -289,6 +362,12 @@ func (a *app) closeCurrentTab() {
 }
 
 func (tab *fileDiffTab) labels() (string, string) {
+	if tab.blameView {
+		if tab.blame != nil {
+			return "", tr(tab.blame.targetLabel)
+		}
+		return "", tr("行追溯")
+	}
 	if tab.fullFile {
 		return "", tr(tab.fullRev)
 	}
@@ -312,10 +391,16 @@ func (a *app) fileTabBar(t *repoTab) {
 	for _, tab := range t.fileTabs {
 		samePaths[tab.file.path]++
 	}
-	labels := []string{tr("提交历史")}
+	primaryLabel := tr("提交历史")
+	if t.sourceMode {
+		primaryLabel = tr("源码")
+	}
+	labels := []string{primaryLabel}
 	for _, tab := range t.fileTabs {
 		name := filepath.Base(tab.file.path)
-		if tab.fullFile {
+		if tab.blameView {
+			name += " (" + tr("行追溯") + ")"
+		} else if tab.fullFile {
 			name += " (" + tr(tab.fullRev) + ")"
 		} else if tab.file.side != sideNone && samePaths[tab.file.path] > 1 {
 			name = fileSideTitle(tab.file.side) + " " + name
@@ -352,8 +437,18 @@ func (a *app) fileTabBar(t *repoTab) {
 					return true
 				}).
 				Children(func() {
-					// TODO(mygo 1.0): ui.TabsBase takes a signal in 1.0, not a pointer: keep t.contentTab in a *ui.Signal and pass it
-					tabs := ui.TabsBase(draftSignal(&t.contentTab))
+					contentTabSig := ui.NewSignal(t.contentTab)
+					ui.Watch(contentTabSig.Get, func(value, prev int) {
+						if value == prev {
+							return
+						}
+						t.contentTab = value
+						if value == 0 && !a.hasInspectDiff(t) {
+							t.diffSidebarPinned = false
+						}
+						a.updateWindowPage()
+					})
+					tabs := ui.TabsBase(contentTabSig)
 					tabs.List.Key("file-tab-choices")
 					selected := t.contentTab
 					// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
@@ -415,7 +510,7 @@ func (a *app) fileTabBar(t *repoTab) {
 										a.dockerTerminalMenu(m, t.path)
 										return
 									}
-									m.Item(a.openEditorMenuLabelForContext(tab.worktree || (tab.fullFile && tab.fullRev == "worktree"))).OnClick(func() {
+									m.Item(a.openEditorMenuLabelForContext(tab.worktree || (tab.fullFile && tab.fullRev == "worktree") || (tab.blameView && tab.blame != nil && tab.blame.target == ""))).OnClick(func() {
 										if _, err := os.Stat(fullPath); err != nil {
 											c.Toast(tr("工作区中不存在此文件"))
 										} else if err := a.openInEditor(fullPath); err != nil {
@@ -477,6 +572,10 @@ func (a *app) fileTabPane(t *repoTab, tab *fileDiffTab) {
 	if tab.evicted {
 		a.restoreFileTab(t, tab)
 	}
+	if tab.blameView {
+		a.blameTabPane(t, tab)
+		return
+	}
 	if tab.fullFile {
 		a.fullFileTabPane(t, tab)
 		return
@@ -492,9 +591,8 @@ func (a *app) fileTabPane(t *repoTab, tab *fileDiffTab) {
 	}
 	ui.Column().Key(fmt.Sprintf("file-tab-%d-%d", t.id, tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		ui.Row().Style(s.Padding(8, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			paneIconButton("back-to-history", tr("返回提交历史"), iconBack).OnClick(func() {
-				t.contentTab = 0
-				t.revealFileTab = true
+			paneIconButton("back-to-history", a.fileTabBackLabel(t), iconBack).OnClick(func() {
+				a.returnToPrimaryContent(t)
 			})
 			pathBreadcrumb("file-tab-path", tab.file.fullPath())
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -532,7 +630,7 @@ func (a *app) fileTabPane(t *repoTab, tab *fileDiffTab) {
 					tabIgnoreBtn.Style(s.Background(s.Palette.Surface)).Style(s.TextColor(s.Palette.TextMuted)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 				}
 				tabIgnoreBtn.Children(func() {
-					ui.Text(tr("忽略空白")).Style(s.FontSize(11), s.SingleLine(true))
+					ui.Text(tr("忽略空白")).Style(s.FontSize(12), s.SingleLine(true))
 				})
 				// TODO(mygo 1.0): this handler changes tab.ignoreWhitespace, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				tabIgnoreBtn.OnClick(func() {
@@ -570,6 +668,8 @@ func (a *app) reloadFileTab(t *repoTab, tab *fileDiffTab) {
 	gen, source, f, ignoreWhitespace := tab.loadGen, tab.source, tab.file, tab.ignoreWhitespace
 	tab.note = "正在读取改动…"
 	tab.diff, tab.simple, tab.imageDiff = nil, nil, nil
+	tab.contentVer++
+	a.updateWindowPage()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -581,9 +681,13 @@ func (a *app) reloadFileTab(t *repoTab, tab *fileDiffTab) {
 			if err != nil {
 				tab.note = err.Error()
 				tab.diff, tab.simple, tab.imageDiff = nil, nil, nil
+				tab.contentVer++
+				a.updateWindowPage()
 				return
 			}
 			tab.diff, tab.simple, tab.imageDiff, tab.note = prepared.materialize()
+			tab.contentVer++
+			a.updateWindowPage()
 		})
 	}()
 }
@@ -593,6 +697,7 @@ func (a *app) openFullFileTab(t *repoTab, filePath, rev, revLabel string) {
 }
 
 func (a *app) openFullFileTabAtLine(t *repoTab, filePath, rev, revLabel string, line int) {
+	defer a.updateWindowPage()
 	if t == nil || filePath == "" {
 		return
 	}
@@ -619,6 +724,7 @@ func (a *app) openFullFileTabAtLine(t *repoTab, filePath, rev, revLabel string, 
 		file:        f,
 		fullFile:    true,
 		fullRev:     revLabel,
+		fullRevRef:  rev,
 		pendingLine: line,
 		openedAt:    time.Now(),
 		note:        "正在读取文件…",
@@ -665,8 +771,10 @@ func (a *app) openFullFileTabAtLine(t *repoTab, filePath, rev, revLabel string, 
 			newTab.fullContent = state
 			newTab.fullImage = imgInfo
 			newTab.note = note
+			newTab.contentVer++
 			newTab.applyPendingLine()
 			a.trimInactiveHistory()
+			a.updateWindowPage()
 		})
 	}()
 }
@@ -676,9 +784,8 @@ func (a *app) fullFileTabPane(t *repoTab, tab *fileDiffTab) {
 	theme := c.Theme()
 	ui.Column().Key(fmt.Sprintf("full-file-tab-%d-%d", t.id, tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		ui.Row().Style(s.Padding(8, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			paneIconButton("back-to-history-full", tr("返回提交历史"), iconBack).OnClick(func() {
-				t.contentTab = 0
-				t.revealFileTab = true
+			paneIconButton("back-to-history-full", a.fileTabBackLabel(t), iconBack).OnClick(func() {
+				a.returnToPrimaryContent(t)
 			})
 			ui.Icon(iconFileText).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
 			pathBreadcrumb("file-tab-path", tab.file.fullPath())
@@ -710,13 +817,31 @@ func (a *app) fullFileTabPane(t *repoTab, tab *fileDiffTab) {
 					fitBtn.Style(s.Background(s.Palette.Surface)).Style(s.TextColor(s.Palette.TextMuted)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 				}
 				fitBtn.Children(func() {
-					ui.Text(tr(fitLabel)).Style(s.FontSize(11), s.SingleLine(true))
+					ui.Text(tr(fitLabel)).Style(s.FontSize(12), s.SingleLine(true))
 				})
 				// TODO(mygo 1.0): this handler changes tab.imageFitActual, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				fitBtn.OnClick(func() {
 					tab.imageFitActual = !tab.imageFitActual
 				})
 			} else if tab.fullContent.Buffer != nil {
+				ui.Box().Style(s.Grow(1))
+				blameBtn := ui.ButtonBase().Key(fmt.Sprintf("tab-open-blame-%d", tab.id)).
+					Style(s.Height(24), s.Padding(0, 8), s.Radius(theme.Radius), s.Cursor(s.CursorPointer), s.NoShrink(true),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted),
+						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).
+					Label(tr("行追溯")).Tooltip(tr("切换到行追溯视图")).Style(colorMotion())
+				blameBtn.Children(func() {
+					ui.Text(tr("行追溯")).Style(s.FontSize(12), s.SingleLine(true))
+				})
+				blameBtn.OnClick(func() {
+					rev := tab.fullRevRef
+					if rev == "worktree" {
+						rev = ""
+					}
+					a.openBlameTab(t, rev, tab.file.path, 0)
+				})
 				findTip := "在文件中查找 (⌘F)"
 				if runtime.GOOS != "darwin" {
 					findTip = "在文件中查找 (Ctrl+F)"
@@ -747,6 +872,10 @@ func (a *app) fullFileTabPane(t *repoTab, tab *fileDiffTab) {
 
 func (a *app) openFileTabFind(ft *fileDiffTab) {
 	if ft == nil {
+		return
+	}
+	if ft.blameView && ft.blame != nil {
+		a.toggleBlameFind(ft.blame)
 		return
 	}
 	if ft.fullFile {

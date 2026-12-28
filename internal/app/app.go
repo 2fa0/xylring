@@ -86,7 +86,6 @@ type app struct {
 	cmdPaletteState    *commandPaletteState
 	quickOpenState     *quickOpenState
 	reflogState        *reflogState
-	blameState         *blameState
 	reviewInboxState   *reviewInboxState
 	wtOverviewState    *worktreeOverviewState
 	squashState        *squashState
@@ -121,12 +120,18 @@ type app struct {
 	viewContext        *ui.Context
 	// enterStack、enterSeen 让进入动画只在东西真的新出现时播一次：数据变化会重做
 	// 整块视图，不带这层判断就会每次都淡一遍（internal/app/enter.go）。
-	enterStack       []enterFrame
-	enterSeen        map[string]map[string]bool
+	enterStack []enterFrame
+	enterSeen  map[string]map[string]bool
+	// lastGraphTabID / lastGraphWasDiff / exitingDiffTabID 识别从 Diff 退回浏览态
+	// 的那一帧，让右侧浮动文件面板原地静止，避免与左侧图谱动画叠加抖动。
+	lastGraphTabID   int
+	lastGraphWasDiff bool
+	exitingDiffTabID int
 	settingsNavFocus bool
 	windowDialogs    *ui.Signal[windowDialogs]
 	windowDrawer     *ui.Signal[windowDrawer]
 	workspaceView    *ui.Signal[workspaceView]
+	repoOrderRev     *ui.Signal[uint64]
 	repoColorsRev    *ui.Signal[uint64]
 	repoSummaryRev   *ui.Signal[uint64]
 	syncContext      *ui.Context
@@ -181,6 +186,9 @@ type app struct {
 	op                  repoOperation
 	opCancel            context.CancelFunc
 	showDiscard         bool
+	showCheckoutGuard   bool
+	checkoutGuard       checkoutGuardDialog
+	undo                undoToastState
 	discardMu           sync.Mutex
 	discard             discardDialog
 	showWorktreeRemove  bool
@@ -255,10 +263,24 @@ func (a *app) applyViewTheme() {
 		return
 	}
 	light, dark := ui.LightTheme(), ui.DarkTheme()
+	light.Scrollbar = s.RGBA(15, 23, 42, 0.14)
+	light.ScrollbarStyle = ui.ScrollbarStyle{
+		TrackWidth: 10,
+		ThumbWidth: 4,
+		MinLength:  28,
+		Hover:      s.RGBA(15, 23, 42, 0.28),
+		Active:     s.RGBA(15, 23, 42, 0.42),
+	}
+	dark.Scrollbar = s.RGBA(255, 255, 255, 0.16)
+	dark.ScrollbarStyle = ui.ScrollbarStyle{
+		TrackWidth: 10,
+		ThumbWidth: 4,
+		MinLength:  28,
+		Hover:      s.RGBA(255, 255, 255, 0.30),
+		Active:     s.RGBA(255, 255, 255, 0.45),
+	}
 	if font := a.effectiveUIFont(); font != "" {
-		l, d := *light, *dark
-		l.Font, d.Font = font, font
-		light, dark = &l, &d
+		light.Font, dark.Font = font, font
 	}
 	switch a.themeMode {
 	case "light":
@@ -342,8 +364,15 @@ func (a *app) ensureViewSignals() {
 	a.windowDrawer = ui.NewSignal(a.currentWindowDrawer())
 	a.workspaceView = ui.NewSignal(a.workspaceSnapshot())
 	a.rev = ui.NewSignal(uint64(0))
+	a.repoOrderRev = ui.NewSignal(uint64(0))
 	a.repoColorsRev = ui.NewSignal(uint64(0))
 	a.repoSummaryRev = ui.NewSignal(uint64(0))
+	if a.board.screen == nil {
+		a.board.screen = ui.NewSignal(a.boardScreenSnapshot())
+	}
+	if a.annual.screen == nil {
+		a.annual.screen = ui.NewSignal(a.annualScreenSnapshot())
+	}
 }
 
 func (a *app) view() {
@@ -391,19 +420,18 @@ func (a *app) view() {
 		// The drawer is an overlay over the board: it comes before the page
 		// in the tree so its rows win over the cards behind it, and its
 		// z-index paints it above them.
-		ui.DynamicOn(a.windowDrawer.Get, func(d windowDrawer) {
-			a.enterRegion("drawer", func() {
-				if d.id != "" {
-					a.boardDetailDrawer()
-				}
-			})
+		// Keep the drawer shell mounted while switching tasks or editing fields
+		// so only open/close runs the slide transition.
+		ui.Show(func() bool { return a.windowDrawer.Get().id != "" }, func() {
+			a.boardDetailDrawer()
 		})
 		// 窗口的两层各建各的：外面那圈（标题栏和工具条）跟着它显示的数据重建，
 		// 里面那一页只在换页时重建。
 		frame := func() windowFrame {
 			return windowFrame{
 				page: a.windowPage.Get(), view: a.workspaceView.Get(),
-				size: c.Size().Get(), bar: c.TitleBar().Get(),
+				annual: a.annual.screen.Get(),
+				size:   c.Size().Get(), bar: c.TitleBar().Get(),
 				dark:    c.Theme().Dark,
 				colors:  a.repoColorsRevision(),
 				summary: a.repoSummaryRevision(),
@@ -415,17 +443,42 @@ func (a *app) view() {
 				a.recoveredDraftBanner()
 			})
 		})
-		ui.DynamicOn(a.currentPageKey, func(k pageKey) {
-			a.enterRegion("page", func() {
-				switch {
-				case k.page.board:
-					ui.Column().Key("page-board").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.enterChoice("page-board", boardPageMotion(), boardPageStill())).Children(a.boardScreen)
-				case k.page.home:
-					ui.Column().Key("page-home").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.enterIn("page-home")).Children(a.emptyState)
-				default:
-					ui.Column().Key("page-graph").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.enterIn("page-graph")).Children(a.mountWorkspace)
-				}
-			})
+		ui.DynamicOn(a.currentShellKey, func(sk shellKey) {
+			if sk.home {
+				ui.DynamicOn(a.currentPageKey, func(pageKey) {
+					a.enterRegion("page", func() {
+						ui.Column().Key("page-home").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.enterIn("page-home")).Children(a.emptyState)
+					})
+				})
+				return
+			}
+			// Keep the sidebar split mounted across graph, board, and annual so
+			// clicking sidebar nav rows never destroys the pressed button or
+			// jolts the divider.
+			right := func() {
+				ui.DynamicOn(a.currentPageKey, func(k pageKey) {
+					switch {
+					case k.page.board:
+						ui.Column().Key("page-board").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(a.boardScreen)
+					case k.page.annual:
+						ui.Column().Key("page-annual").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(a.annualScreen)
+					default:
+						ui.Column().Key("page-graph").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(a.mountWorkspace)
+					}
+				})
+			}
+			if a.repoSplit <= 0 {
+				a.repoSplit = defaultSidebarWidth
+			}
+			sidebarCollapsed := func() bool {
+				p := a.windowPage.Get()
+				_ = a.workspaceView.Get()
+				return !a.repoSidebarVisible(0, p.tab)
+			}
+			// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep a.repoSplit in a *ui.Signal and pass it
+			ui.Split(draftSignal(&a.repoSplit), func() {
+				a.repoList()
+			}, right).Collapsed(sidebarCollapsed).Key("app-repo-split").Style(s.Grow(1), s.MinHeight(0))
 		})
 
 		ui.Show(func() bool { return fileDragOver.Get() || dataDragOver.Get() }, func() {
@@ -440,7 +493,7 @@ func (a *app) view() {
 						ui.Box().Style(s.Width(56), s.Height(56), s.Radius(28), s.Background(s.Palette.Accent.Alpha(0.15)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 							ui.Icon(iconFolderPlus).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Accent))
 						})
-						ui.Text(tr("释放以打开仓库")).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+						ui.Text(tr("释放以打开仓库")).Style(s.FontSize(18), s.FontWeight(600), s.TextColor(s.Palette.Text))
 						ui.Text(tr("拖拽 Git 仓库文件夹直接在此窗口打开")).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 					})
 				})
@@ -449,7 +502,6 @@ func (a *app) view() {
 	a.comparisonModal()
 	a.gitLogModal()
 	a.reflogModal()
-	a.inlineBlameModal()
 	a.commandPaletteModal()
 	a.shortcutsSheetModal()
 	a.quickOpenModal()
@@ -459,11 +511,12 @@ func (a *app) view() {
 	a.repoSearchModal()
 	a.conflictResolveModal()
 	a.mountDialogs()
+	a.undoToastOverlay()
 }
 
 type windowPage struct {
-	board, home bool
-	tab         *repoTab
+	board, annual, home bool
+	tab                 *repoTab
 }
 
 // pageKey says what remakes the window's page: 换页，和主页、看板自己读的普通状态。
@@ -480,6 +533,23 @@ type pageKey struct {
 	git     string
 }
 
+// shellKey controls whether the window shows the home page or the main shell.
+// Switching between graph, board, annual, and code-reading views keeps the split
+// and workspace mounted while collapsing/expanding the sidebar in place.
+type shellKey struct {
+	home bool
+	dark bool
+}
+
+func (a *app) currentShellKey() shellKey {
+	p := a.windowPage.Get()
+	home := p.home && !p.board && !p.annual
+	return shellKey{
+		home: home,
+		dark: a.viewContext.Theme().Dark,
+	}
+}
+
 func (a *app) currentPageKey() pageKey {
 	// 侧栏和提交列表在构建时派生局部主题，外观变化时需要重新取色。
 	k := pageKey{page: a.windowPage.Get(), dark: a.viewContext.Theme().Dark}
@@ -491,9 +561,6 @@ func (a *app) currentPageKey() pageKey {
 		k.colors = a.repoColorsRevision()
 		k.summary = a.repoSummaryRevision()
 		k.git = a.gitSignature()
-	} else if k.page.board {
-		k.view = a.workspaceView.Get()
-		k.found = len(a.found)
 	}
 	return k
 }
@@ -509,11 +576,20 @@ func (a *app) gitSignature() string {
 type windowFrame struct {
 	page    windowPage
 	view    workspaceView
+	annual  annualScreenState
 	size    ui.Size
 	bar     ui.TitleBar
 	dark    bool
 	colors  uint64
 	summary uint64
+}
+
+// repoOrderRevision follows manual repository reordering in the sidebar.
+func (a *app) repoOrderRevision() uint64 {
+	if a.repoOrderRev == nil {
+		return 0
+	}
+	return a.repoOrderRev.Get()
 }
 
 // repoSummaryRevision follows the background repository summaries the
@@ -534,7 +610,7 @@ func (a *app) repoColorsRevision() uint64 {
 }
 
 func (a *app) currentWindowPage() windowPage {
-	return windowPage{board: a.showBoard, home: a.isHomeScreen(), tab: a.activeTab()}
+	return windowPage{board: a.showBoard, annual: a.annual.open, home: a.isHomeScreen(), tab: a.activeTab()}
 }
 
 // windowDrawer is the open board drawer: the task, and the board data it
@@ -612,8 +688,15 @@ func (a *app) updateWindowPage() {
 	if a.showDiscard && a.tabByPath(a.discard.repo) == nil {
 		a.showDiscard, a.discard.open = false, false
 	}
+	if a.showCheckoutGuard && a.tabByPath(a.checkoutGuard.repo) == nil {
+		a.showCheckoutGuard = false
+		a.checkoutGuard = checkoutGuardDialog{}
+	}
 	if a.board.screen != nil {
 		a.board.screen.Set(a.boardScreenSnapshot())
+	}
+	if a.annual.screen != nil {
+		a.annual.screen.Set(a.annualScreenSnapshot())
 	}
 
 	if a.windowPage != nil {
@@ -667,6 +750,24 @@ func (a *app) handleRightInspectorDoubleClick(ev ui.InputEvent) {
 	}
 }
 
+func (a *app) handleCloseTabShortcut() {
+	if !a.showBoard && !a.annual.open && !a.isHomeScreen() && a.activeTab() != nil {
+		a.closeCurrentTab()
+	}
+}
+
+func (a *app) handleRefreshShortcut() {
+	if a.annual.open {
+		if !a.annual.busy && len(a.annual.paths) > 0 {
+			a.loadAnnual(a.annual.year)
+		}
+		return
+	}
+	if tab := a.activeTab(); tab != nil && !a.showBoard && !a.isHomeScreen() {
+		a.refresh(tab)
+	}
+}
+
 func (a *app) handleShortcuts() {
 	c := ui.Current()
 	command := commandModifier()
@@ -674,20 +775,12 @@ func (a *app) handleShortcuts() {
 		ui.Shortcut(command, ui.KeyComma, a.openSettings)
 		ui.Shortcut(command, ui.KeyO, a.pickRepo)
 		ui.Shortcut(command, ui.KeyB, func() {
-			if !a.isHomeScreen() || a.showBoard {
+			if !a.isHomeScreen() || a.showBoard || a.annual.open {
 				a.toggleSidebar()
 			}
 		})
-		ui.Shortcut(command, ui.KeyW, func() {
-			if !a.showBoard && !a.isHomeScreen() && a.activeTab() != nil {
-				a.closeCurrentTab()
-			}
-		})
-		ui.Shortcut(command, ui.KeyR, func() {
-			if tab := a.activeTab(); tab != nil && !a.showBoard && !a.isHomeScreen() {
-				a.refresh(tab)
-			}
-		})
+		ui.Shortcut(command, ui.KeyW, a.handleCloseTabShortcut)
+		ui.Shortcut(command, ui.KeyR, a.handleRefreshShortcut)
 		ui.Shortcut(command, ui.KeyEnter, func() {
 			if tab := a.shortcutRepo(); tab != nil && strings.TrimSpace(tab.commitMsg) != "" {
 				a.runCommitWorktree(tab)
@@ -698,12 +791,18 @@ func (a *app) handleShortcuts() {
 				a.openCompareModal(tab)
 			}
 		})
+		ui.Shortcut(command|ui.Shift, ui.KeyE, func() {
+			if a.showBoard || a.annual.open || a.showCompare {
+				return
+			}
+			a.runCommandByID("toggle-source-view")
+		})
 	}
 	for _, key := range []ui.Key{ui.KeyF, ui.KeyP, ui.KeyK} {
 		ui.Shortcut(command, key, func() { a.handleFindShortcut(key) })
 	}
 	ui.Shortcut(command|ui.Shift, ui.KeyF, func() {
-		if a.showBoard || a.showCompare || c.FocusTakesText() {
+		if a.showBoard || a.annual.open || a.showCompare || c.FocusTakesText() {
 			return
 		}
 		a.runCommandByID("repo-search")
@@ -730,7 +829,7 @@ func (a *app) isHomeScreen() bool {
 
 func (a *app) shortcutRepo() *repoTab {
 	tab := a.activeTab()
-	if tab == nil || tab.unavailable || a.showBoard || a.isHomeScreen() {
+	if tab == nil || tab.unavailable || a.showBoard || a.annual.open || a.isHomeScreen() {
 		return nil
 	}
 	return tab
@@ -740,6 +839,23 @@ func (a *app) handleFindShortcut(key ui.Key) {
 	if a.showBoard {
 		if !a.boardModalOpen() {
 			a.board.searchInput.Focus()
+		}
+		return
+	}
+	if a.annual.open {
+		if key == ui.KeyK {
+			a.runCommandByID("command-palette")
+		}
+		return
+	}
+	if a.annual.open {
+		if a.annual.month != 0 {
+			a.annual.filter(0)
+			a.updateWindowPage()
+		} else if len(a.tabs) > 0 || len(a.found) > 0 {
+			a.leaveAnnual()
+		} else {
+			a.goHome()
 		}
 		return
 	}
@@ -769,12 +885,16 @@ func (a *app) handleFindShortcut(key ui.Key) {
 			a.openFileTabFind(tab.fileTabs[tab.contentTab-1])
 			return
 		}
+		if tab.sourceMode {
+			a.handleSourceFind(tab)
+			return
+		}
 		if a.hasInspectDiff(tab) && (tab.diff != nil || tab.simpleDiff != nil) {
 			a.openDiffFind(tab)
 			return
 		}
 	} else if tab.contentTab > 0 {
-		tab.contentTab = 0
+		a.returnToPrimaryContent(tab)
 	}
 	if a.hasInspectDiff(tab) {
 		a.exitInspectDiff(tab)
@@ -808,6 +928,17 @@ func (a *app) handleEscapeShortcut() {
 		}
 		return
 	}
+	if a.annual.open {
+		if a.annual.month != 0 {
+			a.annual.filter(0)
+			a.updateWindowPage()
+		} else if len(a.tabs) > 0 || len(a.found) > 0 {
+			a.leaveAnnual()
+		} else {
+			a.goHome()
+		}
+		return
+	}
 	if a.showCompare {
 		return
 	}
@@ -821,7 +952,22 @@ func (a *app) handleEscapeShortcut() {
 		}
 		return
 	}
-	if tab == nil || tab.unavailable || tab.contentTab > 0 {
+	if tab == nil || tab.unavailable {
+		return
+	}
+	if tab.contentTab > 0 {
+		if idx := tab.contentTab - 1; idx >= 0 && idx < len(tab.fileTabs) {
+			ft := tab.fileTabs[idx]
+			if ft.blameView && ft.blame != nil && ft.blame.findOpen.Peek() {
+				a.toggleBlameFind(ft.blame)
+				return
+			}
+		}
+		a.returnToPrimaryContent(tab)
+		return
+	}
+	if tab.sourceMode {
+		a.handleSourceEscape(tab)
 		return
 	}
 	if tab.searchSuggestOpen {
@@ -886,7 +1032,7 @@ func (a *app) chromeMetrics() (h, padL, padR float32, empty, sidebarOpen bool, r
 	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	winW := c.Size().Peek().Width
 	tab := a.activeTab()
-	empty = !a.showBoard && (a.showHome || (tab == nil && len(a.found) <= 1))
+	empty = !a.showBoard && !a.annual.open && (a.showHome || (tab == nil && len(a.found) <= 1))
 	if !empty && a.showRepoSidebar() && a.repoSplit <= 0 {
 		a.repoSplit = defaultSidebarWidth
 	}
@@ -895,7 +1041,7 @@ func (a *app) chromeMetrics() (h, padL, padR float32, empty, sidebarOpen bool, r
 	if sidebarOpen {
 		rightPadL = max(padL, a.repoSplit+10)
 	} else if !empty {
-		rightPadL = padL + 94
+		rightPadL = padL + 124
 	} else {
 		rightPadL = padL + 64
 	}
@@ -904,7 +1050,7 @@ func (a *app) chromeMetrics() (h, padL, padR float32, empty, sidebarOpen bool, r
 }
 
 func (a *app) unifiedTopToolbar(tab *repoTab) bool {
-	if tab == nil || tab.unavailable || tab.contentTab != 0 || tab.query.filePath != "" {
+	if tab == nil || tab.unavailable || tab.contentTab != 0 || tab.sourceMode || tab.query.filePath != "" {
 		return false
 	}
 	_, _, _, empty, _, _, rightW := a.chromeMetrics()
@@ -967,7 +1113,7 @@ func (a *app) chromeBranchButton(tab *repoTab, sidebarOpen, unified bool) {
 		for _, name := range branches {
 			branchName := name
 			m.Item(branchName).Checked(branchName == tab.branch).Disabled(disabled || branchName == tab.branch).OnClick(func() {
-				a.runCheckoutBranch(tab, branchName)
+				a.requestCheckoutBranch(tab, branchName)
 			})
 		}
 		if len(branches) > 0 {
@@ -1078,6 +1224,13 @@ func (a *app) chrome() {
 			}
 			boardBtn := chromeIconButton("open-board", "看板", iconKanban).
 				Style(s.Position(s.Absolute)).Style(s.Left(x)).Style(s.Top(btnY)).Tooltip(boardTip)
+			if a.showBoard {
+				boardBtn.Style(
+					s.Background(s.Palette.Accent.Alpha(0.14)),
+					s.Hover(s.Background(s.Palette.Accent.Alpha(0.18))),
+					s.Pressed(s.Background(s.Palette.Accent.Alpha(0.22))),
+				)
+			}
 			boardBtn.OnClick(func() {
 				if a.showBoard && (len(a.tabs) > 0 || len(a.found) > 0) {
 					a.leaveBoard()
@@ -1085,6 +1238,30 @@ func (a *app) chrome() {
 					a.goHome()
 				} else {
 					a.openBoard()
+				}
+			})
+			x += 30
+			annualTip := tr("我的编程年轮")
+			if a.annual.open {
+				annualTip = tr("返回仓库")
+			}
+			annualBtn := chromeIconButton("open-annual", "我的编程年轮", iconTreeRings).
+				Style(s.Position(s.Absolute)).Style(s.Left(x)).Style(s.Top(btnY)).Tooltip(annualTip)
+			if a.annual.open {
+				wood := woodColor(c.Theme())
+				annualBtn.Style(
+					s.Background(wood.Alpha(0.14)),
+					s.Hover(s.Background(wood.Alpha(0.18))),
+					s.Pressed(s.Background(wood.Alpha(0.22))),
+				)
+			}
+			annualBtn.OnClick(func() {
+				if a.annual.open && (len(a.tabs) > 0 || len(a.found) > 0) {
+					a.leaveAnnual()
+				} else if a.annual.open {
+					a.goHome()
+				} else {
+					a.openAnnual()
 				}
 			})
 			x += 30
@@ -1099,12 +1276,17 @@ func (a *app) chrome() {
 			a.boardChromeToolbar(padR, rightPadL, rightW)
 			return
 		}
+		if a.annual.open {
+			a.annualChromeToolbar(padR, rightPadL, rightW)
+			return
+		}
 		if tab == nil {
 			return
 		}
 		// TODO(mygo 1.0): .Padding(padR) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, padR, 0, rightPadL), s.Gap(6), s.Align(s.Center)).Children(func() {
 			a.chromeBranchButton(tab, sidebarOpen, unified)
+			a.chromeWorkspaceModeSwitch(tab)
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if unified {
 				a.historyScopeControls(tab)
@@ -1121,6 +1303,9 @@ func (a *app) chrome() {
 					a.openCompareModal(tab)
 				})
 			} else {
+				if tab.sourceMode && tab.contentTab == 0 {
+					a.sourceRevSelector(tab)
+				}
 				ui.Box().Style(s.Grow(1), s.MinWidth(8))
 			}
 			container := isDockerRepoPath(tab.path)
@@ -1178,7 +1363,7 @@ func chromeSyncButton(key, name, tip string, icon *ui.SVG, count int, disabled b
 		)
 		b.Children(func() {
 			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent), s.NoShrink(true))
-			ui.Textf("%d", count).Style(s.FontSize(11.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(s.Palette.
+			ui.Textf("%d", count).Style(s.FontSize(12), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(s.Palette.
 				Accent), s.SingleLine(true), s.NoShrink(true))
 		})
 		return b
@@ -1226,7 +1411,7 @@ func (a *app) globalAlertBanner(tab *repoTab) {
 			ui.Text(displayHeadline).Style(s.FontSize(13), s.TextColor(s.Palette.Danger), s.MinWidth(0))
 			if location != "" {
 				// TODO(mygo 1.0): .TextColor(s.Palette.Danger.Alpha(0.75)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(location).Style(s.FontSize(11.5), s.Font(currentMonoFont()), s.TextColor(s.Palette.Danger.Alpha(0.75)), s.SingleLine(true), s.MinWidth(0)).Tooltip(repoLocationTooltip(a.bannerPath))
+				ui.Text(location).Style(s.FontSize(12), s.Font(currentMonoFont()), s.TextColor(s.Palette.Danger.Alpha(0.75)), s.SingleLine(true), s.MinWidth(0)).Tooltip(repoLocationTooltip(a.bannerPath))
 			}
 		})
 		a.gitLogBannerButton()

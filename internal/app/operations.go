@@ -23,7 +23,6 @@ type repoOperation struct {
 	hunks                                                                                         []patchHunk
 	hunk                                                                                          int
 	selectedLines                                                                                 map[int]bool
-	ignoreWhitespace                                                                              bool
 	busy                                                                                          bool
 	gen                                                                                           int
 	remotes                                                                                       []string
@@ -234,12 +233,6 @@ func executeOperation(ctx context.Context, d repoOperation) (string, error) {
 		args = []string{"config", scope, "user.email", d.value}
 	case "恢复历史文件":
 		args = []string{"--literal-pathspecs", "restore", "--source=" + d.target, "--worktree", "--", d.path}
-	case "Blame":
-		args = []string{"--literal-pathspecs", "blame", "--date=short"}
-		if d.ignoreWhitespace {
-			args = append(args, "-w")
-		}
-		args = append(args, d.target, "--", d.path)
 	case "行历史":
 		a, b, err := parseLineRange(d.value)
 		if err != nil {

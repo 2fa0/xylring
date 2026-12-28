@@ -141,7 +141,11 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 			}
 		}
 	}
+	prevWorktree := t.worktreeFiles
 	t.worktreeFiles = files
+	if !same {
+		a.onSourceWorktreeChanged(t, prevWorktree, files)
+	}
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
 		summary := a.repoSummaries[t.path]
@@ -739,7 +743,7 @@ func (a *app) worktreeCommitCard(t *repoTab) {
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Cursor(s.CursorPointer)).
 				Tooltip(func() string { return commitPinTip(t.commitPinned, expanded.Get()) })
 			header.Children(func() {
-				ui.Text(tr("提交改动")).Style(s.FontWeight(s.Bold), s.FontSize(12), s.NoShrink(true))
+				ui.Text(tr("提交改动")).Style(s.FontWeight(600), s.FontSize(12), s.NoShrink(true))
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if t.operation != "" {
 					ui.Text(tr(operationDisplayName(t.operation))+tr(" 进行中")).Style(s.FontSize(12), s.TextColor(s.Palette.Warning), s.NoShrink(true))
@@ -763,16 +767,20 @@ func (a *app) worktreeCommitCard(t *repoTab) {
 					a.commitRingControl(t)
 					msgBox := ui.Column().Key(fmt.Sprintf("commit-msg-box-%d", t.id)).
 						Style(s.Width(s.Fill), s.Padding(7, 9), s.Radius(8)).Style(colorMotion())
-					var msgEl ui.Element
 					msgBox.Children(func() {
-						msgEl = ui.TextAreaBase(msgSig).
+						ui.TextAreaBase(msgSig).
 							Placeholder(tr("写提交说明…")).Key(fmt.Sprintf("commit-msg-%d", t.id)).
 							Label(tr("写提交说明…")).
 							Style(s.Height(54), s.Width(s.Fill), s.FontSize(12.5), s.LineHeight(1.38)).FocusRing(false).
 							Disabled(t.commitBusy)
 					})
 					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-					msgBox.Style(s.Background(s.Palette.Background.Alpha(0.7)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.75)), s.When(func() bool { return msgEl.Focused() }, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Shadow(s.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: s.Palette.Accent.Alpha(0.14)})), s.When(func() bool { return !(msgEl.Focused()) }, s.Hover(s.Background(s.Palette.Background.Alpha(0.85)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))))
+					msgBox.Style(
+						s.Background(s.Palette.Background.Alpha(0.7)),
+						s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.75)),
+						s.Hover(s.Background(s.Palette.Background.Alpha(0.85)), s.BorderColor(s.Palette.Border)),
+						s.FocusWithin(s.Background(s.Palette.Background), focusRingAttr()),
+					)
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 						// 普通提交卡在容器仓库里不显示 amend 控件：修改提交说明不在第一版范围。
 						// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -805,7 +813,7 @@ func (a *app) worktreeCommitCard(t *repoTab) {
 					})
 					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if t.commitErr != "" {
-						ui.Text(trMessage(t.commitErr)).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Text(trMessage(t.commitErr)).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					}
 				})
 			})
@@ -897,7 +905,7 @@ func (a *app) worktreeStageCheckbox(t *repoTab, f fileChange, keyPrefix string) 
 			Style(s.Width(14), s.Height(14), s.Radius(3), s.Background(s.Palette.
 				Danger.Alpha(0.15)), s.BorderWidth(1), s.BorderColor(s.Palette.
 				Danger.Alpha(0.5)), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Tooltip(tr("存在合并冲突")).Children(func() {
-			ui.Text("!").Style(s.Font(currentMonoFont()), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
+			ui.Text("!").Style(s.Font(currentMonoFont()), s.FontSize(12), s.FontWeight(600), s.TextColor(s.Palette.Danger))
 		})
 		return
 	}
@@ -949,7 +957,7 @@ func (a *app) worktreeStageHoverButtons(t *repoTab, f fileChange) {
 		a.stageWorktreeFile(t, f.path)
 	})
 	fileIconButton(key("inspect-discard-"), "丢弃改动", iconTrash2).Tooltip(tr("丢弃改动")).OnClick(func() {
-		a.promptDiscardWorktreeFile(t, f)
+		a.requestDiscardWorktreeFile(t, f)
 	})
 }
 
@@ -1001,8 +1009,8 @@ func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 	m.Item(tr("暂存文件")).OnClick(func() {
 		a.stageWorktreeFile(t, f.path)
 	})
-	m.Item(tr("丢弃改动…")).OnClick(func() {
-		a.promptDiscardWorktreeFile(t, f)
+	m.Item(tr("丢弃改动")).OnClick(func() {
+		a.requestDiscardWorktreeFile(t, f)
 	})
 }
 

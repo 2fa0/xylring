@@ -332,6 +332,10 @@ func (a *app) resetRepoHistory(t *repoTab) {
 	t.evictHistory()
 	t.refWatch = nil
 	a.closeAllFileTabs(t)
+	if t.source != nil {
+		t.source.cancel()
+		t.source = nil
+	}
 	t.restore, t.restoreDiff, t.historyBack, t.fileBack, t.pendingSession = nil, nil, nil, nil, nil
 	t.query = historyQuery{hideRemote: t.query.hideRemote}
 	t.searchText, t.locate, t.branchFilter = "", "", ""
