@@ -1,3 +1,23 @@
+## 0.13.0 - 2026-12-28
+
+### 更新内容
+
+- 新增源码视图（`⌘⇧E` / `Ctrl+Shift+E`），支持文件树筛选、源码/行追溯/变更历史切换；原有行内 Blame 弹窗升级为整文件行追溯标签页，支持查找、忽略空白、追踪重命名与跳到提交。
+- 丢弃改动支持撤销，切换分支前增加守卫确认；看板删备注不再二次确认，支持直接删除并撤销。
+- 年度报告支持跨仓库汇总一年的提交与生长环渲染；审阅弹窗支持按行暂存、取消暂存与按块丢弃。
+- 新增命令面板（`⌘K`）、快速打开（`⌘P`）、仓库内容搜索（`⌘⇧F`）、审阅收件箱、工作树总览、文本冲突逐块解决、连续提交合并（Squash）与 Reflog 只读浏览。
+- 统一字号字重、焦点环与动效曲线（180ms EaseOut），提交详情栏改为浮层覆盖；修复从文件标签页切回提交历史时主区位移动画导致标签被侧栏遮挡的问题。
+- 新增官网静态站与 GitHub Pages 部署工作流；macOS 发布构建优先使用本地自签证书（`XYLRING_SIGN_IDENTITY` → `Xylring Code Signing` → ad-hoc 回退）。
+
+### Changes
+
+- Add Source view (`⌘⇧E` / `Ctrl+Shift+E`) with file tree filtering and Source / Line Blame / History switching; replace the inline Blame popup with full-file line blame tabs supporting search, whitespace ignore, rename following, and commit jumps.
+- Make working-tree discards undoable, add a branch-switch guard, and allow immediate board note deletion with undo.
+- Add cross-repo annual commit aggregation with growth-ring rendering, and line-level stage/unstage plus hunk discard in the review dialog.
+- Add command palette (`⌘K`), quick open (`⌘P`), repository content search (`⌘⇧F`), review inbox, worktree overview, in-app text conflict resolution, commit squash with backup refs, and read-only Reflog browsing.
+- Unify typography, focus rings, and 180ms EaseOut motion, convert commit details to a floating overlay, and fix the workspace slide animation that covered file tabs when returning from a file tab to history.
+- Add the static website and GitHub Pages deployment workflow; macOS release builds now prefer a local code-signing identity (`XYLRING_SIGN_IDENTITY` → `Xylring Code Signing` → ad-hoc fallback).
+
 ## 0.13.0-beta.1 - 2026-12-21
 
 ### 更新内容

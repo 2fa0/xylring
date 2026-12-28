@@ -48,11 +48,11 @@ So Xylring was stitched together as a lightweight, Go-native desktop companion�
 
 - 🗂️ **Cross-Project Board for AI Work**: Track tasks from many repositories in To do, In progress, Review, and Done columns. Drag cards between columns, set priority and due dates, link commits from several repos, and keep a timeline of notes—the same board is readable and writable from the terminal with `xylring board`.
 - 📊 **Commit Nodes Scaled by Change Volume**: The more files and lines a commit touches, the larger its node appears on the graph. One glance at the tree tells big refactors apart from small fixes.
-- 🌳 **My coding rings** shows a year of commits across open local repositories. Each ring represents a month, with colors for commit origins. Select a month to explore activity, line counts, agents and models. Select a commit to jump to the graph.
+- 🌳 **My coding rings** shows a year of commits across open local repositories (with cross-repo annual summary). Each ring represents a month, with colors for commit origins. Select a month to explore activity, line counts, agents and models. Select a commit to jump to the graph.
 - 🤖 **Commit attribution** uses `AI-Agent`, `AI-Model` and recognized tool signatures. Commits without attribution appear as unknown.
 - 🌿 **Lingering Worktree Awareness**: Keep track of active and undeleted `git worktree`s when running parallel agent tasks, so temporary workspaces never pile up unnoticed.
 - 🧭 **Multi-Project Orientation Without an IDE**: Stay oriented across parallel repositories and branches with direct Go-native repository access and smooth custom Bezier commit graph rendering.
-- ✂️ **Precise Diff Review**: Stage or unstage individual hunks and selected lines in the review dialog, discard individual hunks/lines in the working tree only, discard whole files, copy old/new paths on renames, and inspect inline Blame.
+- ✂️ **Precise Diff Review & Source View**: Stage or unstage individual hunks and selected lines in the review dialog, discard individual hunks/lines in the working tree only, undo working-tree discards, and confirm before switching branches with unguarded changes. Includes a Source view (`⌘⇧E` / `Ctrl+Shift+E`), full-file line blame tabs, copy old/new paths on renames, and a floating details pane.
 - ⚡ **Omni-Search & CLI Helper**: Filter history by commit message, author, changed files, ref names, or commit hash (including `code:`, `author:`, and `path:` prefixes), and jump straight into any repo from the terminal with `xylring .`.
 - 🖼️ **Full-File Source View & Image Diff**: Read full-file snapshots with syntax highlighting and compare images side by side.
 - ⚖️ **Arbitrary Snapshots & Merge-Base Comparison**: Compare any two commits, branches, or tags—two-dot snapshot diffing or three-dot (`...`) fork-point diffing.
@@ -92,7 +92,7 @@ Download the `.exe` installer or the standalone `.zip` archive from the [latest 
 
 ### Build from Source
 
-Requirements: **Go 1.27.3+**, system **Git**, and the Cgo dependencies needed by the Fyne/GLFW GUI bindings.
+Requirements: **Go 1.27.3+**, system **Git**, and the platform build dependencies for the MyGo 1.0 native desktop runtime.
 
 ```sh
 # Clone the repository, then run from its root
@@ -169,8 +169,9 @@ After a rebuild, offline tabs can switch to a running container with the same na
 - [x] CLI `xylring .` terminal integration & macOS/Windows support
 - [x] Local Docker container repositories (browse, stage, commit)
 - [x] Command palette (`⌘K` / `Ctrl+K`), quick file open (`⌘P` / `Ctrl+P` with `path:line`), repository content search (`⌘⇧F` / `Ctrl+Shift+F`), and shortcut cheatsheet
-- [x] Read-only Reflog browsing with recovery branch creation and inline Blame (ignore whitespace, follow renames, jump & return)
+- [x] Read-only Reflog browsing with recovery branch creation, Source view (`⌘⇧E` / `Ctrl+Shift+E`), and full-file line blame tabs (ignore whitespace, follow renames, jump & return)
 - [x] Review inbox, worktree overview (overlapping file detection & offline isolation), in-app text conflict resolution, and commit squash with backup refs
+- [x] Undoable discards, branch-switch guard, cross-repo annual report, and floating details pane
 - [ ] Interactive Rebase UI (Reorder, Drop)
 - [ ] Linux desktop support (X11 / Wayland)
 - [ ] Custom themes (Solarized, Nord, Catppuccin)
