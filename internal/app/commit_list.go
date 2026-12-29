@@ -9,12 +9,14 @@ import (
 )
 
 type commitListState struct {
-	rows   *ui.ListElement[[20]byte, [20]byte]
-	items  *ui.Signal[[][20]byte]
-	top    *ui.Signal[commitGraphTop]
-	layout *ui.Signal[ui.TableLayout]
-	scroll *ui.ScrollState
-	jump   *commitListJump
+	rows           *ui.ListElement[[20]byte, [20]byte]
+	items          *ui.Signal[[][20]byte]
+	top            *ui.Signal[commitGraphTop]
+	worktreeBadges *ui.Signal[worktreeBadgeCounts]
+	commitDataRev  *ui.Signal[uint64]
+	layout         *ui.Signal[ui.TableLayout]
+	scroll         *ui.ScrollState
+	jump           *commitListJump
 	// lead is the row the keys move from: the row chosen, or the last one
 	// chosen of several. The app sets it with the selection so that Down
 	// goes on from the commit it chose, not from the top.
@@ -132,9 +134,18 @@ func (t *repoTab) rowWorktreeEdge(row int) rowWorktreeEdge {
 	return edge
 }
 
+func (t *repoTab) bumpCommitDataRev() {
+	if t.list.commitDataRev != nil {
+		t.list.commitDataRev.Set(t.list.commitDataRev.Peek() + 1)
+	}
+}
+
 func (t *repoTab) publishCommitRows() {
 	if t.list.top != nil {
 		t.list.top.Set(t.commitGraphTop())
+	}
+	if t.list.worktreeBadges != nil {
+		t.list.worktreeBadges.Set(worktreeBadgeCountsOf(t.worktreeFiles))
 	}
 	if t.list.items != nil {
 		t.list.items.Set(t.commitRowKeys())
@@ -145,8 +156,12 @@ func (a *app) mountCommitTable(tab *repoTab, columns []ui.TableColumn, subjectWi
 	l := &tab.list
 	if l.top == nil {
 		l.top = ui.NewSignal(tab.commitGraphTop())
-	} else {
-		l.top.Set(tab.commitGraphTop())
+	}
+	if l.worktreeBadges == nil {
+		l.worktreeBadges = ui.NewSignal(worktreeBadgeCountsOf(tab.worktreeFiles))
+	}
+	if l.commitDataRev == nil {
+		l.commitDataRev = ui.NewSignal(uint64(0))
 	}
 	if l.items == nil {
 		l.items = ui.NewSignalFunc(tab.commitRowKeys(), slices.Equal[[][20]byte])

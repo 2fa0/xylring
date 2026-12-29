@@ -168,7 +168,7 @@ func (a *app) commitPane(tab *repoTab, includeBottom bool) {
 		inspectorW := a.inspectFilesPaneWidth(tab, mainW)
 		tableMainW = max(float32(520), mainW-inspectorW)
 	}
-	syncCommitTableFlex(tab, tableMainW, columns)
+	syncCommitTableFlex(tab, tableMainW, columns, ui.Current())
 	subjectColW := a.subjectColumnWidth(columns)
 	hasRefsCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
 		return col.ID == "refs"
@@ -643,7 +643,7 @@ func commitColumnsMask(columns []ui.TableColumn) uint8 {
 // syncCommitTableFlex 在提交表可用宽度或可见列变化时解除 subject 列的固化像素宽度。
 // 拖动后续列头改宽时，mygo 会把前方的弹性列写入 Columns.Widths；
 // 若不随容器宽度变化释放它，关闭右侧详情栏或展宽窗口后表格右侧会留白。
-func syncCommitTableFlex(tab *repoTab, tableMainW float32, columns []ui.TableColumn) {
+func syncCommitTableFlex(tab *repoTab, tableMainW float32, columns []ui.TableColumn, c *ui.Context) {
 	if tab == nil {
 		return
 	}
@@ -660,7 +660,12 @@ func syncCommitTableFlex(tab *repoTab, tableMainW float32, columns []ui.TableCol
 				widths = nil
 			}
 			layout.Widths = widths
-			tab.list.setLayout(layout)
+			if c != nil {
+				next := layout
+				c.Post(func() { tab.list.setLayout(next) })
+			} else {
+				tab.list.setLayout(layout)
+			}
 		}
 	}
 	if tableMainW > 0 {
@@ -709,7 +714,7 @@ func worktreeBadgeColor(t *ui.Theme, label string, fallback s.Color) s.Color {
 	}
 }
 
-func (a *app) renderProvenancePill(tab *repoTab, item *commit, selected bool, maxWidth float32) {
+func (a *app) renderProvenancePill(tab *repoTab, item *commit, selected func() bool, maxWidth float32) {
 	c := ui.Current()
 	t := c.Theme()
 	prov := tab.provenance.Get(item.prov)
@@ -729,14 +734,18 @@ func (a *app) renderProvenancePill(tab *repoTab, item *commit, selected bool, ma
 		tagCol = woodColor(t)
 		borderAlpha = 0.28
 	}
-	bgCol := tagCol.Alpha(0.10)
-	borderCol := tagCol.Alpha(borderAlpha)
-	if selected {
-		bgCol = tagCol.Alpha(0.16)
-		borderCol = tagCol.Alpha(0.40)
+	bgCol := func() s.Color {
+		if selected != nil && selected() {
+			return tagCol.Alpha(0.16)
+		}
+		return tagCol.Alpha(0.10)
 	}
-	// TODO(mygo 1.0): .Background(bgCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(borderCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	borderCol := func() s.Color {
+		if selected != nil && selected() {
+			return tagCol.Alpha(0.40)
+		}
+		return tagCol.Alpha(borderAlpha)
+	}
 	pill := ui.Row().Key("prov-pill-"+hashHex(item.hash)).
 		Style(s.Padding(1, 6), s.Radius(9), s.Align(s.Center), s.Overflow(s.Clip), s.Background(bgCol), s.BorderWidth(1), s.BorderColor(borderCol)).
 		Tooltip(prov.Description()).ContextMenu(func(m *ui.Menu) {
@@ -798,19 +807,44 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 	if item == nil {
 		return
 	}
-	selected := tab.selection.Has(item.hash)
+	hash := item.hash
+	isSelected := func() bool { return tab.selection.Has(hash) }
+	mutedColor := func() s.Color {
+		if isSelected() {
+			return s.Palette.Text.Alpha(0.75)
+		}
+		return s.Palette.TextMuted
+	}
 	muted := s.Palette.TextMuted
-	if selected {
+	if tab.selection.PeekHas(hash) {
 		muted = s.Palette.Text.Alpha(0.75)
 	}
-	worktree := item.hash == worktreeHash
+	commitDataRev := func() uint64 {
+		if tab.list.commitDataRev == nil {
+			return 0
+		}
+		return tab.list.commitDataRev.Get()
+	}
+	liveItem := func() *commit {
+		if r := tab.rowIndex(hash); r >= 0 {
+			if cur := tab.rowData(r); cur != nil {
+				return cur
+			}
+		}
+		return item
+	}
+	worktree := hash == worktreeHash
 	if column == "graph" {
 		padX, padY := c.Theme().Space(graphCellPadX), c.Theme().Space(graphCellPadY)
-		background := s.Palette.Background
-		if selected {
-			background = s.Palette.Accent
-		}
 		box := ui.Box().Style(s.Grow(1), s.MinHeight(28), s.AlignSelf(s.Stretch))
+		ui.Watch(isSelected, func(_, _ bool) {
+			box.Repaint()
+		})
+		if tab.list.commitDataRev != nil {
+			ui.Watch(tab.list.commitDataRev.Get, func(_, _ uint64) {
+				box.Repaint()
+			})
+		}
 		if tab.list.top != nil {
 			// 工作区行插到最上面或移除时，已有行的图层可能只被搬动而不会重绘；
 			// 监听本行与工作区连线的变化，只在连线状态真的改变时触发重绘。
@@ -819,7 +853,6 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 					box.Repaint()
 				})
 			} else {
-				hash := item.hash
 				ui.Watch(func() rowWorktreeEdge {
 					_ = tab.list.top.Get()
 					row := i
@@ -834,25 +867,29 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 		}
 		box.Draw(func(p *ui.Painter, r ui.Rect) {
 			full := ui.Rect{X: r.X - padX, Y: r.Y - padY, W: r.W + padX*2, H: r.H + padY*2}
-			bg := background
-			if !selected && rowHovered(full) {
+			selectedNow := tab.selection.PeekHas(hash)
+			bg := s.Palette.Background
+			if selectedNow {
+				bg = s.Palette.Accent
+			} else if rowHovered(full) {
 				bg = s.Palette.SurfaceHover
 			}
+			cur := liveItem()
 			if worktree {
 				tab.syncWorktreeCommit()
-				paintWorktreeCommit(p, full, item, bg)
+				paintWorktreeCommit(p, full, cur, bg)
 				return
 			}
-			if hasRefsCol && item.nodeCol > 0 && commitHasRefs(tab, item) {
-				paintGuideLeft(p, full, laneCenter(full, item.nodeCol), commitRadius(item)+3, nil, item.nodeColor)
+			if hasRefsCol && cur.nodeCol > 0 && commitHasRefs(tab, cur) {
+				paintGuideLeft(p, full, laneCenter(full, cur.nodeCol), commitRadius(cur)+3, nil, cur.nodeColor)
 			}
 			// 单元格按哈希复用，工作区行插到最上面之后，建单元格时的行号就旧了；
 			// 画线按哈希重新取行号，否则 HEAD 行会以为自己是第一行而不向上接线。
 			row := i
-			if r := tab.rowIndex(item.hash); r >= 0 {
+			if r := tab.rowIndex(hash); r >= 0 {
 				row = r
 			}
-			paintCommit(p, full, item, tab.worktreeConnectsFromTop(row), nil, bg, tab.provenance.Get(item.prov).Attribution == "inferred")
+			paintCommit(p, full, cur, tab.worktreeConnectsFromTop(row), nil, bg, tab.provenance.Get(cur.prov).Attribution == "inferred")
 			if tab.worktreeThrough(row) {
 				if h := tab.worktreeHead(); h != nil {
 					x := laneCenter(full, h.nodeCol)
@@ -874,83 +911,97 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 	cellRow := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(28), s.Padding(2, padEnd, 2, 8), s.Gap(gap), s.Align(s.Center))
 
 	cellRow.Children(func() {
-		color := graphColor(item.nodeColor, nil)
 		switch column {
 		case "refs":
 			if worktree {
 				return
 			}
-			if !a.renderCommitRefBadges(tab, item, color, muted, false, 0) {
-				return
-			}
-			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.AlignSelf(s.Stretch)).Draw(func(p *ui.Painter, r ui.Rect) {
-				if r.W < 6 {
+			ui.DynamicOn(commitDataRev, func(uint64) {
+				cur := liveItem()
+				color := graphColor(cur.nodeColor, nil)
+				if !a.renderCommitRefBadges(tab, cur, color, muted, false, 0) {
 					return
 				}
-				var path ui.Path
-				y := r.Y + r.H/2
-				path.MoveTo(r.X, y)
-				path.LineTo(r.X+r.W-1, y)
-				path.Dash(0, 1.5, 3)
-				p.StrokePath(&path, 1, color.Alpha(0.35))
+				ui.Box().Style(s.Grow(1), s.MinWidth(0), s.AlignSelf(s.Stretch)).Draw(func(p *ui.Painter, r ui.Rect) {
+					if r.W < 6 {
+						return
+					}
+					var path ui.Path
+					y := r.Y + r.H/2
+					path.MoveTo(r.X, y)
+					path.LineTo(r.X+r.W-1, y)
+					path.Dash(0, 1.5, 3)
+					p.StrokePath(&path, 1, color.Alpha(0.35))
+				})
 			})
 		case "subject":
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if worktree {
 				ui.Text(tr("未提交改动")).Style(s.FontWeight(600), s.SingleLine(true), s.NoShrink(true))
-				for _, label := range worktreeBadges(tab.worktreeFiles) {
-					col := worktreeBadgeColor(t, label, color)
-					chip("worktree-badge-"+label, label, chipStyle{
-						Text:       col,
-						Background: col.Alpha(0.12),
-						Border:     col.Alpha(0.32),
-						FontSize:   12,
-					})
-				}
+				ui.DynamicOn(func() worktreeBadgeCounts {
+					if tab.list.worktreeBadges != nil {
+						return tab.list.worktreeBadges.Get()
+					}
+					return worktreeBadgeCountsOf(tab.worktreeFiles)
+				}, func(counts worktreeBadgeCounts) {
+					color := graphColor(liveItem().nodeColor, nil)
+					for _, label := range counts.labels() {
+						col := worktreeBadgeColor(t, label, color)
+						chip("worktree-badge-"+label, label, chipStyle{
+							Text:       col,
+							Background: col.Alpha(0.12),
+							Border:     col.Alpha(0.32),
+							FontSize:   12,
+						})
+					}
+				})
 				ui.Box().Style(s.Grow(1), s.MinWidth(0))
 				return
 			}
-			if a.refsInline {
-				a.renderCommitRefBadges(tab, item, color, muted, true, subjectColW)
-			}
-			if tab.outgoing[item.hash] {
-				iconBadge("sync-out-"+hashHex(item.hash), iconUpload, rowAccent(t), tr("待推送"))
-			} else if tab.incoming[item.hash] {
-				iconBadge("sync-in-"+hashHex(item.hash), iconDownload, s.Palette.TextMuted, tr("远端独有"))
-			}
-			if !hasProvCol && !a.isCommitColumnExplicitlyHiddenFor(tab, "provenance") {
-				a.renderProvenancePill(tab, item, selected, 220)
-			}
-			text := item.subject
-			if text == "" {
-				text = tr("（无说明）")
-			}
-			minSubjectW := float32(120)
-			if subjectColW > 0 && subjectColW < 280 {
-				minSubjectW = 80
-			}
-			e := ui.Text(text).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(minSubjectW))
-			if len(item.parents) > 1 {
-				// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-				e.Style(s.TextColor(muted))
-			}
+			ui.DynamicOn(commitDataRev, func(uint64) {
+				cur := liveItem()
+				color := graphColor(cur.nodeColor, nil)
+				if a.refsInline {
+					a.renderCommitRefBadges(tab, cur, color, muted, true, subjectColW)
+				}
+				if tab.outgoing[cur.hash] {
+					iconBadge("sync-out-"+hashHex(cur.hash), iconUpload, rowAccent(t), tr("待推送"))
+				} else if tab.incoming[cur.hash] {
+					iconBadge("sync-in-"+hashHex(cur.hash), iconDownload, s.Palette.TextMuted, tr("远端独有"))
+				}
+				if !hasProvCol && !a.isCommitColumnExplicitlyHiddenFor(tab, "provenance") {
+					a.renderProvenancePill(tab, cur, isSelected, 220)
+				}
+				text := cur.subject
+				if text == "" {
+					text = tr("（无说明）")
+				}
+				minSubjectW := float32(120)
+				if subjectColW > 0 && subjectColW < 280 {
+					minSubjectW = 80
+				}
+				e := ui.Text(text).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(minSubjectW))
+				if len(cur.parents) > 1 {
+					e.Style(s.TextColor(mutedColor))
+				}
+			})
 		case "provenance":
 			if worktree {
 				return
 			}
-			a.renderProvenancePill(tab, item, selected, 0)
+			ui.DynamicOn(commitDataRev, func(uint64) {
+				a.renderProvenancePill(tab, liveItem(), isSelected, 0)
+			})
 		case "date":
 			text := item.whenText()
 			if worktree {
 				text = tr("现在")
 			}
-			ui.Text(text).Style(s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(muted))
+			ui.Text(text).Style(s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(mutedColor))
 		case "author":
-			ui.Text(item.author).Style(s.SingleLine(true), s.TextColor(muted))
+			ui.Text(item.author).Style(s.SingleLine(true), s.TextColor(mutedColor))
 		case "hash":
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if worktree {
-				ui.Text(tr("工作区")).Style(s.SingleLine(true), s.TextColor(muted))
+				ui.Text(tr("工作区")).Style(s.SingleLine(true), s.TextColor(mutedColor))
 				return
 			}
 			full := hashHex(item.hash)
@@ -981,7 +1032,7 @@ func (a *app) commitCell(tab *repoTab, i int, column string, subjectColW float32
 				ui.Show(copied, func() {
 					ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Success), s.NoShrink(true))
 				})
-				ui.Text(shortHash(item.hash)).Style(s.Font(currentMonoFont()), s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(muted),
+				ui.Text(shortHash(item.hash)).Style(s.Font(currentMonoFont()), s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(mutedColor),
 					s.When(copied.Get, s.TextColor(s.Palette.Success)),
 				)
 			})
