@@ -144,6 +144,7 @@ type app struct {
 	repoOrderRev            *ui.Signal[uint64]
 	repoColorsRev           *ui.Signal[uint64]
 	repoSummaryRev          *ui.Signal[uint64]
+	repoFilterRev           *ui.Signal[uint64]
 	syncContext             *ui.Context
 	syncCancel              func()
 	rev                     *ui.Signal[uint64]
@@ -417,6 +418,7 @@ func (a *app) ensureViewSignals() {
 	a.repoOrderRev = ui.NewSignal(uint64(0))
 	a.repoColorsRev = ui.NewSignal(uint64(0))
 	a.repoSummaryRev = ui.NewSignal(uint64(0))
+	a.repoFilterRev = ui.NewSignal(uint64(0))
 	if a.board.screen == nil {
 		a.board.screen = ui.NewSignal(a.boardScreenSnapshot())
 	}
@@ -479,22 +481,57 @@ func (a *app) view() {
 		// 窗口的两层各建各的：外面那圈（标题栏和工具条）跟着它显示的数据重建，
 		// 里面那一页只在换页时重建。
 		frame := func() windowFrame {
-			return windowFrame{
-				page: a.windowPage.Get(), view: a.workspaceView.Get(),
-				annual: a.annual.screen.Get(),
-				size:   c.Size().Get(), bar: c.TitleBar().Get(),
-				dark:    c.Theme().Dark,
-				themeID: paletteForTheme(c.Theme()).id,
-				colors:  a.repoColorsRevision(),
-				summary: a.repoSummaryRevision(),
+			a.live()
+			_ = a.workspaceView.Get()
+			p := a.windowPage.Get()
+			w := c.Size().Get().Width
+			k := windowFrame{page: p, bar: c.TitleBar().Get(), dark: c.Theme().Dark, themeID: paletteForTheme(c.Theme()).id,
+				sidebarHidden: a.sidebarHidden, split: a.repoSplit, found: len(a.found), tabs: len(a.tabs), recent: len(a.recent)}
+			if p.annual {
+				k.annual = a.annualContentState()
 			}
+			_, _, _, _, _, _, right := a.chromeMetrics()
+			if p.board {
+				st := a.board.screen.Get()
+				k.rev = st.filter
+				k.archived = st.archived
+				k.small = right < 620
+			}
+			if tab := p.tab; tab != nil && !p.board && !p.annual && !p.home {
+				k.mode = tab.nav.mode
+				k.sidebar = a.repoSidebarVisible(w, tab)
+				k.source = tab.sourceMode
+				if tab.source != nil {
+					k.rev = tab.source.rev
+				}
+
+				k.compact = right < 720
+				k.searchWide = right > 1100
+				k.query = tab.query
+				k.branch, k.ahead, k.behind = tab.branch, tab.ahead, tab.behind
+				k.loading, k.unavailable, k.fetch = tab.loading, tab.unavailable, tab.manualFetchBusy
+				k.busy = a.write.busy || tab.commitBusy || tab.remoteBusy()
+				if a.isReviewMode(tab) {
+					k.small = right < 620
+					k.medium = right < 820
+					k.narrow = a.reviewLayoutFor(w, tab).narrow
+				}
+			}
+			return k
 		}
 		ui.DynamicOn(frame, func(windowFrame) {
 			a.enterRegion("chrome", func() {
 				a.chrome()
-				a.recoveredDraftBanner()
 			})
 		})
+		type draftKey struct {
+			index, count int
+			theme        string
+		}
+		ui.DynamicOn(func() draftKey {
+			a.live()
+			return draftKey{a.draftRecoveryIndex, len(a.recoveredDrafts), paletteForTheme(c.Theme()).id}
+		}, func(draftKey) { a.recoveredDraftBanner() })
 		ui.DynamicOn(a.currentShellKey, func(sk shellKey) {
 			if sk.home {
 				ui.DynamicOn(a.currentPageKey, func(pageKey) {
@@ -525,7 +562,7 @@ func (a *app) view() {
 			sidebarCollapsed := func() bool {
 				p := a.windowPage.Get()
 				_ = a.workspaceView.Get()
-				return !a.repoSidebarVisible(0, p.tab)
+				return !a.repoSidebarVisible(c.Size().Get().Width, p.tab)
 			}
 			repoSplitSig := draftSignal(&a.repoSplit)
 			ui.Watch(repoSplitSig.Get, func(value, previous float32) {
@@ -579,15 +616,13 @@ type windowPage struct {
 // 仓库页的数据由 mountWorkspace 自己跟进，所以选中提交这类操作不再重建整页，
 // 页面上的进入动画也只在换页时播一次。
 type pageKey struct {
-	page    windowPage
-	dark    bool
-	themeID string
-	view    workspaceView
-	found   int
-	recent  string
-	colors  uint64
-	summary uint64
-	git     string
+	page               windowPage
+	dark               bool
+	themeID            string
+	banner, bannerPath string
+	found              int
+	recent             string
+	git                string
 }
 
 // shellKey controls whether the window shows the home page or the main shell.
@@ -614,13 +649,12 @@ func (a *app) currentPageKey() pageKey {
 	// 侧栏和提交列表在构建时派生局部主题，外观变化时需要重新取色。
 	th := a.viewContext.Theme()
 	k := pageKey{page: a.windowPage.Get(), dark: th.Dark, themeID: paletteForTheme(th).id}
-	if k.page.home {
-		// 主页仍是在构建时读普通字段的：最近仓库、后台摘要和 Git 检测的结果变了就要重做。
-		k.view = a.workspaceView.Get()
+	if k.page.home && !k.page.board && !k.page.annual {
+		// 主页仍是在构建时读普通字段的：最近仓库、横幅和 Git 检测的结果变了就要重做。
+		k.banner = a.workspaceView.Get().banner
+		k.bannerPath = a.bannerPath
 		k.found = len(a.found)
 		k.recent = strings.Join(a.recent, "\x00")
-		k.colors = a.repoColorsRevision()
-		k.summary = a.repoSummaryRevision()
 		k.git = a.gitSignature()
 	}
 	return k
@@ -635,15 +669,19 @@ func (a *app) gitSignature() string {
 // window's page and workspace state, and the size and title bar the
 // chrome lays itself out from.
 type windowFrame struct {
-	page    windowPage
-	view    workspaceView
-	annual  annualScreenState
-	size    ui.Size
-	bar     ui.TitleBar
-	dark    bool
-	themeID string
-	colors  uint64
-	summary uint64
+	page                                                windowPage
+	sidebarHidden, sidebar, source, compact, searchWide bool
+	loading, unavailable, fetch, busy                   bool
+	split                                               float32
+	small, medium, narrow, archived                     bool
+	mode                                                workspaceMode
+	query                                               historyQuery
+	rev, branch                                         string
+	found, tabs, recent, ahead, behind                  int
+	annual                                              annualScreenState
+	bar                                                 ui.TitleBar
+	dark                                                bool
+	themeID                                             string
 }
 
 // repoOrderRevision follows manual repository reordering in the sidebar.
@@ -661,6 +699,25 @@ func (a *app) repoSummaryRevision() uint64 {
 		return 0
 	}
 	return a.repoSummaryRev.Get()
+}
+
+func (a *app) bumpRepoSummaryRev() {
+	if a.repoSummaryRev != nil {
+		a.repoSummaryRev.Set(a.repoSummaryRev.Peek() + 1)
+	}
+}
+
+func (a *app) repoFilterRevision() uint64 {
+	if a.repoFilterRev == nil {
+		return 0
+	}
+	return a.repoFilterRev.Get()
+}
+
+func (a *app) bumpRepoFilterRev() {
+	if a.repoFilterRev != nil {
+		a.repoFilterRev.Set(a.repoFilterRev.Peek() + 1)
+	}
 }
 
 // repoColorsRevision follows the repository color tags the sidebar shows.
@@ -686,7 +743,7 @@ type windowDrawer struct {
 
 func (a *app) currentWindowDrawer() windowDrawer {
 	if a.showBoard {
-		return windowDrawer{id: a.board.selectedID, gen: a.board.dataGen,
+		return windowDrawer{id: a.board.selectedID, gen: a.board.drawerGen,
 			editing: a.board.editingNoteID, editGap: a.board.editTaskID}
 	}
 	return windowDrawer{}
@@ -725,6 +782,7 @@ func (a *app) startModelSync(c *ui.Context) {
 			return
 		}
 		a.updateWindowPage()
+		a.refreshVisibleSummaryRange()
 		if a.rev != nil {
 			a.rev.Update(func(v uint64) uint64 { return v + 1 })
 		}
@@ -746,6 +804,7 @@ func (a *app) stopModelSync() {
 const modelSyncInterval = 16 * time.Millisecond
 
 func (a *app) updateWindowPage() {
+	gitLogView.syncEntries()
 	// A confirmation about a repository that went away must not outlive it.
 	if a.showDiscard && a.tabByPath(a.discard.repo) == nil {
 		a.showDiscard, a.discard.open = false, false

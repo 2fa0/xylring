@@ -6,9 +6,11 @@ import (
 )
 
 type sidebarListState struct {
-	view    *ui.ListElement[sidebarRow, string]
-	scroll  *ui.ScrollState
-	Reorder func(rows []int, to int)
+	view        *ui.ListElement[sidebarRow, string]
+	scroll      *ui.ScrollState
+	first, last int
+	pending     bool
+	Reorder     func(rows []int, to int)
 }
 
 // Visible returns the rows the list showed, first and last included.

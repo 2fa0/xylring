@@ -1164,9 +1164,11 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 		t.worktreeAdminID = meta.worktreeAdminID
 	}
 	t.incoming, t.outgoing = hashSet(meta.incoming), hashSet(meta.outgoing)
+	summaryChanged := false
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
-		summary := a.repoSummaries[t.path]
+		old, existed := a.repoSummaries[t.path]
+		summary := old
 		if applyWorktrees && len(prevWorktrees) == 0 {
 			prevWorktrees = summary.worktrees
 		}
@@ -1177,8 +1179,12 @@ func (a *app) installHistory(t *repoTab, meta repoMeta, p preparedHistory) {
 			summary.worktrees, summary.worktreesChecked = meta.worktrees, t.worktreesChecked
 		}
 		a.repoSummaries[t.path] = summary
+		summaryChanged = !existed || !repoSummaryEqual(old, summary)
 	}
 	a.summaryMu.Unlock()
+	if summaryChanged {
+		a.bumpRepoSummaryRev()
+	}
 	if applyWorktrees {
 		a.reconcileRemovedWorktrees(t.path, prevWorktrees, meta.worktrees)
 	}
@@ -1205,6 +1211,7 @@ func (a *app) installHistoryPageMode(t *repoTab, p preparedHistory, preserveSele
 		}
 	}
 	t.publishCommitRows()
+	t.bumpCommitDataRev()
 	if t.inspecting != zeroHash && t.indexOf(t.inspecting) < 0 {
 		a.closeInspection(t)
 		t.notice = "原提交已不在当前范围内"

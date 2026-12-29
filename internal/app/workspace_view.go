@@ -42,8 +42,6 @@ type workspaceView struct {
 	detailsLoading   bool
 	note             *diffNote
 	err, notice      string
-	colorFilter      string
-	groupRepos       bool
 	columnVisibility [6]uint8
 	hasProvenance    bool
 	historyQuery     historyQuery
@@ -59,7 +57,7 @@ func (a *app) workspaceSnapshot() workspaceView {
 	state := workspaceView{
 		tab: a.activeTab(), fileView: a.fileView, diffLayout: a.diffLayout,
 		diffWrap: a.diffWrap, diffConnectors: a.diffConnectors, refsInline: a.refsInline, diffIgnoreSpace: a.diffIgnoreWhitespace, sidebarHidden: a.sidebarHidden,
-		colorFilter: a.repoColorFilter, groupRepos: a.repoGroupByColor, banner: a.banner,
+		banner: a.banner,
 	}
 	tab := state.tab
 	if tab == nil {
@@ -104,22 +102,19 @@ func (a *app) workspaceSnapshot() workspaceView {
 	return state
 }
 
-// workspaceKey 是重做工作区所依据的东西：这一页自己的状态，加上侧栏画仓库用的
-// 颜色和摘要。它们一变就整块重做，选中提交只改这份状态，所以页面本身和它的进入
-// 动画不受影响。
+// workspaceKey 是重做工作区所依据的东西：仅包含这一页自己的状态。
+// 侧栏的颜色筛选、仓库颜色和后台摘要只影响侧栏，不重建右侧提交表与 Diff 编辑器。
 type workspaceKey struct {
-	view    workspaceView
-	colors  uint64
-	summary uint64
-	found   int
-	tabs    int
+	view  workspaceView
+	found int
+	tabs  int
 }
 
 func (a *app) currentWorkspaceKey() workspaceKey {
-	return workspaceKey{
-		view: a.workspaceView.Get(), colors: a.repoColorsRevision(),
-		summary: a.repoSummaryRevision(), found: len(a.found), tabs: len(a.tabs),
-	}
+	view := a.workspaceView.Get()
+	// The popover follows its own visibility without recreating the search field.
+	view.searchSuggest = false
+	return workspaceKey{view: view, found: len(a.found), tabs: len(a.tabs)}
 }
 
 type reviewBuildMetrics struct {

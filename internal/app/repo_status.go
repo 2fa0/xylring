@@ -183,6 +183,30 @@ func (a *app) visibleRepoPaths() []string {
 	return paths
 }
 
+// Read the range after layout, outside view construction. Keep the latest
+// range pending while workers are busy so scrolling never loses a refresh.
+func (a *app) refreshVisibleSummaryRange() {
+	s := &a.repoListState
+	if (a.watchCancel == nil && len(a.found) == 0) || !a.showRepoSidebar() || a.isHomeScreen() && !a.showBoard && !a.annual.open {
+		return
+	}
+	first, last := s.Visible()
+	if first < 0 || last < first {
+		return
+	}
+	if !s.pending && first == s.first && last == s.last {
+		return
+	}
+	a.summaryMu.Lock()
+	busy := len(a.summaryRunning) > 0
+	a.summaryMu.Unlock()
+	if busy {
+		return
+	}
+	s.first, s.last, s.pending = first, last, false
+	a.refreshRepoSummaries()
+}
+
 func (a *app) refreshRepoSummaries() { a.refreshSummaryBatch(a.visibleRepoPaths()) }
 
 func (a *app) refreshRepoSummary(path string) {
@@ -319,9 +343,7 @@ func (a *app) installRepoSummary(path string, result repoSummary) {
 		}
 	}
 	if tabChanged || !ok || !repoSummaryEqual(old, result) {
-		if a.repoSummaryRev != nil {
-			a.repoSummaryRev.Set(a.repoSummaryRev.Peek() + 1)
-		}
+		a.bumpRepoSummaryRev()
 		if a.win != nil {
 			a.win.Invalidate()
 		}

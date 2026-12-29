@@ -812,24 +812,32 @@ func (a *app) applyParentWorktreeListAt(parentRepo string, linked []repoWorktree
 			}
 		}
 	}
+	summaryChanged := false
 	for path, old := range a.repoSummaries {
 		if sameWorktreePath(path, parentRepo) {
 			if old.worktreesChecked.IsZero() || !checkedAt.Before(old.worktreesChecked) {
-				old.worktrees = linked
-				old.worktreesChecked = checkedAt
-				a.repoSummaries[path] = old
+				next := old
+				next.worktrees = linked
+				next.worktreesChecked = checkedAt
+				a.repoSummaries[path] = next
+				summaryChanged = summaryChanged || !repoSummaryEqual(old, next)
 			}
 			continue
 		}
 		if tab := a.tabByPathMatching(path); tab != nil && tab.worktreeParent != "" && sameWorktreePath(tab.worktreeParent, parentRepo) {
 			if old.worktreesChecked.IsZero() || !checkedAt.Before(old.worktreesChecked) {
-				old.worktrees = filterWorktreesForSibling(linked, path, parentRepo)
-				old.worktreesChecked = checkedAt
-				a.repoSummaries[path] = old
+				next := old
+				next.worktrees = filterWorktreesForSibling(linked, path, parentRepo)
+				next.worktreesChecked = checkedAt
+				a.repoSummaries[path] = next
+				summaryChanged = summaryChanged || !repoSummaryEqual(old, next)
 			}
 		}
 	}
 	a.summaryMu.Unlock()
+	if summaryChanged {
+		a.bumpRepoSummaryRev()
+	}
 	a.reconcileRemovedWorktrees(parentRepo, prevWorktrees, linked)
 	return true
 }
@@ -1337,6 +1345,7 @@ func (a *app) cleanupRemovedWorktreesState(parentRepo string, removedPaths []str
 			tab.worktreesChecked = checkedAt
 		}
 	}
+	summaryChanged := false
 	a.summaryMu.Lock()
 	if a.repoSummaries == nil {
 		a.repoSummaries = make(map[string]repoSummary)
@@ -1344,12 +1353,14 @@ func (a *app) cleanupRemovedWorktreesState(parentRepo string, removedPaths []str
 	for k, s := range a.repoSummaries {
 		if isRemovedOrNested(k) {
 			delete(a.repoSummaries, k)
+			summaryChanged = true
 			continue
 		}
 		if updated, changed := scrubRemovedSetFromWorktrees(s.worktrees, removedSet); changed {
 			s.worktrees = updated
 			s.worktreesChecked = checkedAt
 			a.repoSummaries[k] = s
+			summaryChanged = true
 		}
 		if parentRepo != "" && sameWorktreePath(k, parentRepo) {
 			s.worktreesChecked = checkedAt
@@ -1362,6 +1373,9 @@ func (a *app) cleanupRemovedWorktreesState(parentRepo string, removedPaths []str
 		a.repoSummaries[parentRepo] = s
 	}
 	a.summaryMu.Unlock()
+	if summaryChanged {
+		a.bumpRepoSummaryRev()
+	}
 	for _, rp := range removedPaths {
 		key := paths.resolvePrefix(rp)
 		delete(a.wtProbedAt, key)

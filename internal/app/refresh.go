@@ -273,17 +273,23 @@ func (a *app) checkActiveRepo() {
 				if !slices.Equal(t.worktrees, meta.worktrees) {
 					prevWorktrees := t.worktrees
 					t.worktrees = meta.worktrees
+					summaryChanged := false
 					a.summaryMu.Lock()
 					if a.repoSummaries != nil {
 						if summary, ok := a.repoSummaries[t.path]; ok {
+							old := summary
 							if len(prevWorktrees) == 0 {
 								prevWorktrees = summary.worktrees
 							}
 							summary.worktrees, summary.worktreesChecked = meta.worktrees, meta.worktreesChecked
 							a.repoSummaries[t.path] = summary
+							summaryChanged = !repoSummaryEqual(old, summary)
 						}
 					}
 					a.summaryMu.Unlock()
+					if summaryChanged {
+						a.bumpRepoSummaryRev()
+					}
 					a.reconcileRemovedWorktrees(t.path, prevWorktrees, meta.worktrees)
 					changed = true
 				}

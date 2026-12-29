@@ -84,37 +84,52 @@ func (t *repoTab) syncWorktreeCommit() {
 	}
 }
 
-func worktreeBadges(files []fileChange) []string {
-	var staged, unstaged, untracked, conflict int
+type worktreeBadgeCounts struct {
+	conflict  int
+	staged    int
+	unstaged  int
+	untracked int
+}
+
+func worktreeBadgeCountsOf(files []fileChange) worktreeBadgeCounts {
+	var counts worktreeBadgeCounts
 	for _, f := range files {
 		switch f.extra {
 		case "未跟踪":
-			untracked++
+			counts.untracked++
 		case "冲突":
-			conflict++
+			counts.conflict++
 		default:
 			if f.hasStaged() {
-				staged++
+				counts.staged++
 			}
 			if f.hasUnstaged() {
-				unstaged++
+				counts.unstaged++
 			}
 		}
 	}
+	return counts
+}
+
+func (c worktreeBadgeCounts) labels() []string {
 	var out []string
-	if conflict > 0 {
-		out = append(out, fmt.Sprintf(tr("冲突 %d"), conflict))
+	if c.conflict > 0 {
+		out = append(out, fmt.Sprintf(tr("冲突 %d"), c.conflict))
 	}
-	if staged > 0 {
-		out = append(out, fmt.Sprintf(tr("已暂存 %d"), staged))
+	if c.staged > 0 {
+		out = append(out, fmt.Sprintf(tr("已暂存 %d"), c.staged))
 	}
-	if unstaged > 0 {
-		out = append(out, fmt.Sprintf(tr("未暂存 %d"), unstaged))
+	if c.unstaged > 0 {
+		out = append(out, fmt.Sprintf(tr("未暂存 %d"), c.unstaged))
 	}
-	if untracked > 0 {
-		out = append(out, fmt.Sprintf(tr("未跟踪 %d"), untracked))
+	if c.untracked > 0 {
+		out = append(out, fmt.Sprintf(tr("未跟踪 %d"), c.untracked))
 	}
 	return out
+}
+
+func worktreeBadges(files []fileChange) []string {
+	return worktreeBadgeCountsOf(files).labels()
 }
 
 func (a *app) applyWorktree(t *repoTab, files []fileChange) {
@@ -124,10 +139,10 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	headChanged := t.reviewWorktreeHead != t.head
 	defer func() { t.reviewWorktreeHead = t.head }()
 	same := slices.Equal(t.worktreeFiles, files) && !headChanged
-	t.worktreeCount = count
-	t.publishCommitRows()
 	prevWorktree := t.worktreeFiles
 	t.worktreeFiles = files
+	t.worktreeCount = count
+	t.publishCommitRows()
 	t.pruneResolvedConflictSessions(files)
 	if !same {
 		cur, ok := t.nav.currentEntry()
@@ -139,15 +154,21 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 		a.reverifyReviewedWorktreeChanges(t, prevWorktree, files)
 		a.onSourceWorktreeChanged(t, prevWorktree, files)
 	}
+	summaryChanged := false
 	a.summaryMu.Lock()
 	if a.repoSummaries != nil {
-		summary := a.repoSummaries[t.path]
+		old, existed := a.repoSummaries[t.path]
+		summary := old
 		summary.branch, summary.dirty, summary.checked = t.branch, count > 0, time.Now()
 		summary.ahead, summary.behind = t.ahead, t.behind
 		summary.upstream, summary.hasUpstream = t.upstream, t.hasUpstream
 		a.repoSummaries[t.path] = summary
+		summaryChanged = !existed || !repoSummaryEqual(old, summary)
 	}
 	a.summaryMu.Unlock()
+	if summaryChanged {
+		a.bumpRepoSummaryRev()
+	}
 	hasRow := t.hasWorktreeRow()
 	a.shiftSelectionForWorktreeRow(t, hadRow, hasRow)
 	if !t.worktree {
@@ -167,6 +188,15 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 		t.selection.Add(worktreeHash)
 	}
 	if same && !t.compareLoading && t.compareErr == "" {
+		return
+	}
+	// Review owns its reader and selection. Avoid clearing both panes and
+	// dispatching an asynchronous diff request for rows already in memory.
+	if cur, ok := t.nav.currentEntry(); ok && a.isReviewMode(t) && cur.source.kind == reviewSourceWorktree &&
+		t.reviewCtx == "worktree" && !t.compareLoading && t.compareErr == "" && !headChanged && t.restoreFile == "" && t.restoreDiff == nil {
+		rows := expandWorktreeRows(files)
+		t.setCompareFiles(rows)
+		a.syncReviewWorktreeAfterRefresh(t, expandWorktreeRows(prevWorktree), rows)
 		return
 	}
 	if t.restoreFile == "" && t.fileSel >= 0 && t.fileSel < len(t.compareFiles) {
