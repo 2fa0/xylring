@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestReviewDefaultViewRulesAndDeletedOldSide(t *testing.T) {
@@ -214,5 +215,160 @@ func TestReviewBenchmarkRepoFixture(t *testing.T) {
 	if textCount != 20 || !hasImage || !hasDeleted || !hasLarge || stagedDual != 1 || unstagedDual != 1 {
 		t.Fatalf("fixture mismatch: text=%d img=%v del=%v large=%v dual=(%d,%d)",
 			textCount, hasImage, hasDeleted, hasLarge, stagedDual, unstagedDual)
+	}
+}
+
+func TestReviewDelayedLoadingIndicatorAndCancellation(t *testing.T) {
+	clock := newFakeReviewClock()
+	fetcher := newDelayedReviewFetcher()
+	loop := newTestMainLoop()
+
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewAfterFn = clock.After
+	a.reviewFetchFn = fetcher.Fetch
+
+	tab := newTab(1, "/tmp/demo-app")
+	tab.loaded = true
+	tab.worktree = true
+	tab.compareFiles = []fileChange{
+		{path: "fast.go", status: "M", side: sideUnstaged},
+		{path: "slow.go", status: "M", side: sideUnstaged},
+		{path: "err.go", status: "M", side: sideUnstaged},
+		{path: "close.go", status: "M", side: sideUnstaged},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+
+	// 1) 30ms fast load: showLoading stays false.
+	a.openReviewFromInspectFile(tab, 0)
+	reqFast := fetcher.WaitNext(t)
+	clock.Advance(30 * time.Millisecond)
+	if tab.reader.showLoading {
+		t.Fatalf("30ms load must not show loading indicator")
+	}
+	reqFast.Complete("old\n", "new\n")
+	loop.WaitAndDrain(t)
+	clock.Advance(200 * time.Millisecond)
+	if tab.reader.showLoading || tab.reader.loading || tab.reader.diff == nil {
+		t.Fatalf("fast load completed state wrong: loading=%v show=%v diffNil=%v", tab.reader.loading, tab.reader.showLoading, tab.reader.diff == nil)
+	}
+
+	// 2) Switch to slow.go: old content cleared immediately; 119ms -> hidden; 121ms -> shown once.
+	a.openReviewFromInspectFile(tab, 1)
+	if tab.reader.diff != nil {
+		t.Fatalf("switching to uncached slow.go must clear previous diff immediately")
+	}
+	reqSlow := fetcher.WaitNext(t)
+	clock.Advance(119 * time.Millisecond)
+	if tab.reader.showLoading {
+		t.Fatalf("119ms must still keep loading indicator hidden")
+	}
+	clock.Advance(2 * time.Millisecond)
+	if !tab.reader.showLoading {
+		t.Fatalf("121ms must reveal loading indicator")
+	}
+	reqSlow.Complete("oldSlow\n", "newSlow\n")
+	loop.WaitAndDrain(t)
+	if tab.reader.showLoading || tab.reader.loading {
+		t.Fatalf("slow load completion must clear loading and showLoading")
+	}
+
+	// 3) Error before 120ms: cancels timer, shows error, never flips showLoading.
+	a.openReviewFromInspectFile(tab, 2)
+	reqErr := fetcher.WaitNext(t)
+	clock.Advance(50 * time.Millisecond)
+	reqErr.CompleteError("read failed")
+	loop.WaitAndDrain(t)
+	clock.Advance(200 * time.Millisecond)
+	if tab.reader.showLoading || tab.reader.errText != "read failed" {
+		t.Fatalf("error path wrong: show=%v err=%q", tab.reader.showLoading, tab.reader.errText)
+	}
+
+	// 4) Closing tab before 120ms: timer ignored.
+	a.openReviewFromInspectFile(tab, 3)
+	_ = fetcher.WaitNext(t)
+	tab.closed = true
+	clock.Advance(200 * time.Millisecond)
+	if tab.reader.showLoading {
+		t.Fatalf("closed tab must ignore delayed loading timer")
+	}
+}
+
+func TestReviewCacheHitAcrossRealNavigationAndWorktreeDataRevInvalidation(t *testing.T) {
+	fetcher := newDelayedReviewFetcher()
+	loop := newTestMainLoop()
+
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewFetchFn = fetcher.Fetch
+
+	// 1) Fixed commit: A -> B -> A must hit cache (0 extra fetches for second A).
+	tab := newTab(1, "/tmp/demo-app")
+	tab.loaded = true
+	tab.worktree = false
+	tab.inspecting = reviewTestHash(2)
+	tab.diffFrom = reviewTestHash(1)
+	tab.compareFiles = []fileChange{
+		{path: "a.go", status: "M"},
+		{path: "b.go", status: "M"},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+
+	a.openReviewFromInspectFile(tab, 0)
+	reqA := fetcher.WaitNext(t)
+	reqA.Complete("oldA\n", "newA\n")
+	loop.WaitAndDrain(t)
+
+	a.openReviewFromInspectFile(tab, 1)
+	reqB := fetcher.WaitNext(t)
+	reqB.Complete("oldB\n", "newB\n")
+	loop.WaitAndDrain(t)
+
+	fetchesBefore := fetcher.CallCount()
+	a.openReviewFromInspectFile(tab, 0)
+	if fetcher.CallCount() != fetchesBefore {
+		t.Fatalf("fixed commit A->B->A should hit cache without refetch: before=%d after=%d", fetchesBefore, fetcher.CallCount())
+	}
+	if tab.reader.loading || tab.reader.diff == nil {
+		t.Fatalf("cache hit must apply synchronously: loading=%v diffNil=%v", tab.reader.loading, tab.reader.diff == nil)
+	}
+
+	// 2) Live worktree: A -> B -> A hits cache while dataRev unchanged; bumping dataRev misses cache.
+	wt := newTab(2, "/tmp/demo-wt")
+	wt.loaded = true
+	wt.worktree = true
+	wt.compareFiles = []fileChange{
+		{path: "a.go", status: "M", side: sideUnstaged},
+		{path: "b.go", status: "M", side: sideUnstaged},
+	}
+	a.tabs = []*repoTab{wt}
+	a.active = 0
+
+	a.openReviewFromInspectFile(wt, 0)
+	reqWtA := fetcher.WaitNext(t)
+	reqWtA.Complete("oldA\n", "newA1\n")
+	loop.WaitAndDrain(t)
+
+	a.openReviewFromInspectFile(wt, 1)
+	reqWtB := fetcher.WaitNext(t)
+	reqWtB.Complete("oldB\n", "newB1\n")
+	loop.WaitAndDrain(t)
+
+	beforeReturn := fetcher.CallCount()
+	a.openReviewFromInspectFile(wt, 0)
+	if fetcher.CallCount() != beforeReturn {
+		t.Fatalf("unchanged worktree A->B->A should hit cache: before=%d after=%d", beforeReturn, fetcher.CallCount())
+	}
+
+	// External worktree edit bumps dataRev -> re-opening A must refetch.
+	wt.nav.bumpDataRev()
+	a.loadReviewTarget(wt)
+	reqWtA2 := fetcher.WaitNext(t)
+	reqWtA2.Complete("oldA\n", "newA2\n")
+	loop.WaitAndDrain(t)
+	if fetcher.CallCount() != beforeReturn+1 {
+		t.Fatalf("worktree dataRev bump must miss cache and refetch")
 	}
 }

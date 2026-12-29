@@ -164,6 +164,7 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 	// Invalidate cached blobs for this worktree since disk/index changed.
 	tab.reader.ensureCache().invalidateRepo(tab.nav.repoKey)
 	tab.nav.bumpContentRev()
+	tab.nav.bumpDataRev()
 
 	// A background refresh must not dismiss a snapshot when the worktree becomes clean.
 	if cur.target.compareActive || cur.target.historySnapshotKind != "" {

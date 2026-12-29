@@ -284,10 +284,12 @@ func TestReviewNarrowRedrawScopePreservesFocusAndScroll(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		idx := (10 + i + 1) % 20
 		a.openReviewFromInspectFile(tab, idx)
-		req := fetcher.WaitNext(t)
-		tester.Frame()
-		req.Complete("old\n", "new\n")
-		loop.WaitAndDrain(t)
+		if tab.reader.loading {
+			req := fetcher.WaitNext(t)
+			tester.Frame()
+			req.Complete("old\n", "new\n")
+			loop.WaitAndDrain(t)
+		}
 		tester.Frame()
 		tab.toggleFileReviewed(tab.compareFiles[idx].rowKey())
 		a.updateWindowPage()

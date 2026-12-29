@@ -271,6 +271,7 @@ type reviewNavState struct {
 	lastFileBySource map[string]string
 
 	contentRev uint64
+	dataRev    uint64
 	loadSeq    uint64
 	activeLoad reviewLoadRequest
 
@@ -339,6 +340,10 @@ func (s *reviewNavState) canGoForward() bool {
 
 func (s *reviewNavState) bumpContentRev() {
 	s.contentRev++
+}
+
+func (s *reviewNavState) bumpDataRev() {
+	s.dataRev++
 }
 
 func (s *reviewNavState) currentSourceKey() string {

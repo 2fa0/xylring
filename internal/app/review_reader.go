@@ -19,6 +19,7 @@ import (
 const (
 	reviewCacheMaxEntries = 24
 	reviewCacheMaxBytes   = 12 << 20
+	reviewLoadingDelay    = 120 * time.Millisecond
 )
 
 type reviewCacheKey struct {
@@ -149,7 +150,16 @@ func (r *reviewReaderState) ensureCache() *reviewContentCache {
 	return r.cache
 }
 
+func (r *reviewReaderState) cancelLoadingTimer() {
+	if r.loadingStop != nil {
+		r.loadingStop()
+		r.loadingStop = nil
+	}
+	r.showLoading = false
+}
+
 func (r *reviewReaderState) cancelLoad() {
+	r.cancelLoadingTimer()
 	if r.loadCancel != nil {
 		r.loadCancel()
 		r.loadCancel = nil
@@ -294,6 +304,39 @@ func (a *app) applyReviewReadingPos(tab *repoTab, pos reviewReadingPos) {
 	}
 }
 
+func reviewVersionIsLive(ref reviewVersionRef) bool {
+	return ref.kind == "worktree" || ref.kind == "index"
+}
+
+func reviewTargetUsesLiveData(target reviewFileTarget) bool {
+	switch target.view {
+	case reviewViewDiff:
+		base, head := resolveReviewDiffEndpoints(target)
+		return reviewVersionIsLive(base) || reviewVersionIsLive(head)
+	case reviewViewSource, reviewViewBlame:
+		return reviewVersionIsLive(resolveReviewSourceVersion(target))
+	default:
+		return true
+	}
+}
+
+func reviewCacheContentGen(tab *repoTab, target reviewFileTarget) uint64 {
+	if tab == nil || !reviewTargetUsesLiveData(target) {
+		return 0
+	}
+	return tab.nav.dataRev
+}
+
+func (a *app) reviewCacheKeyFor(tab *repoTab, target reviewFileTarget, ignoreWS bool, diffLayout int) reviewCacheKey {
+	return reviewCacheKey{
+		repoKey:          tab.nav.repoKey,
+		targetKey:        target.key(),
+		contentGen:       reviewCacheContentGen(tab, target),
+		ignoreWhitespace: ignoreWS,
+		diffLayout:       diffLayout,
+	}
+}
+
 func (a *app) loadReviewTarget(tab *repoTab) {
 	if tab == nil {
 		return
@@ -304,28 +347,38 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 	}
 	target := cur.target
 	layout := a.reviewLayoutFor(0, tab)
-	req := tab.nav.beginLoad(tab.id, target.key(), tab.nav.contentRev, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
-	cacheKey := reviewCacheKey{
-		repoKey:          tab.nav.repoKey,
-		targetKey:        target.key(),
-		contentGen:       tab.nav.contentRev,
-		ignoreWhitespace: a.diffIgnoreWhitespace,
-		diffLayout:       layout.effectiveDiffLayout,
-	}
+	contentGen := reviewCacheContentGen(tab, target)
+	req := tab.nav.beginLoad(tab.id, target.key(), contentGen, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
+	cacheKey := a.reviewCacheKeyFor(tab, target, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
 	tab.reader.cancelLoad()
 	tab.reader.targetKey = target.key()
 	tab.reader.view = target.view
 
-	// Cache hit path: apply synchronously.
+	// Cache hit path: apply synchronously without flashing loading state.
 	if cached, hit := tab.reader.ensureCache().get(cacheKey); hit {
 		tab.reader.loading = false
+		tab.reader.showLoading = false
 		a.applyReviewCacheEntry(tab, target, cached, cur.pos, layout)
 		a.updateWindowPage()
 		return
 	}
 
+	// Immediately clear previous content/selection so old code cannot be copied or written.
 	tab.reader.loading = true
+	tab.reader.showLoading = false
 	tab.reader.clearContent()
+	tab.reader.loadingStop = a.scheduleReviewAfter(reviewLoadingDelay, func() {
+		if tab.closed || !tab.nav.matchesLoad(req) || !tab.reader.loading || tab.nav.mode != workspaceModeReview {
+			return
+		}
+		tab.reader.loadingStop = nil
+		if !tab.reader.showLoading {
+			tab.reader.showLoading = true
+			a.updateWindowPage()
+		}
+	})
+	a.updateWindowPage()
+
 	repoPath := tab.path
 	ignoreWS := a.diffIgnoreWhitespace
 	diffLayout := layout.effectiveDiffLayout
@@ -343,6 +396,7 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 			if tab.closed || !tab.nav.matchesLoad(req) || tab.nav.mode != workspaceModeReview {
 				return
 			}
+			tab.reader.cancelLoadingTimer()
 			tab.reader.loading = false
 			if entry.errText == "" {
 				tab.reader.ensureCache().put(entry)
@@ -554,7 +608,11 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 	}
 
 	if tab.reader.loading {
-		busyBlock("review-reader-loading", tr("正在读取文件…"), "").Style(style.Grow(1))
+		if tab.reader.showLoading {
+			busyBlock("review-reader-loading", tr("正在读取文件…"), "").Style(style.Grow(1))
+		} else {
+			ui.Box().Key("review-reader-placeholder").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+		}
 		return
 	}
 	if tab.reader.errText != "" {
