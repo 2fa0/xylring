@@ -231,6 +231,7 @@ type repoTab struct {
 	fileList            fileListState
 	fileListScroll      *ui.ScrollState
 	fileListRevision    *ui.Signal[uint64]
+	fileStatsRevision   *ui.Signal[uint64]
 	fileSel             int
 	fileFilter          string
 	fileFilterText      *ui.Signal[string]
@@ -316,21 +317,22 @@ func (n diffNote) noteLabel() string {
 
 func newTab(id int, path string) *repoTab {
 	return &repoTab{
-		id:               id,
-		path:             path,
-		title:            repoTitle(path),
-		selected:         -1,
-		selection:        ui.NewSet[[20]byte](),
-		fileSel:          -1,
-		fileListRevision: ui.NewSignal(uint64(0)),
-		reviewRev:        ui.NewSignal(uint64(0)),
-		pendingStageRev:  ui.NewSignal(uint64(0)),
-		fileOutline:      newFileOutlineState(),
-		fileOutlineSel:   -1,
-		authors:          map[string]string{},
-		refs:             map[[20]byte][]refInfo{},
-		searchKind:       "说明",
-		nav:              newReviewNavState(path),
+		id:                id,
+		path:              path,
+		title:             repoTitle(path),
+		selected:          -1,
+		selection:         ui.NewSet[[20]byte](),
+		fileSel:           -1,
+		fileListRevision:  ui.NewSignal(uint64(0)),
+		fileStatsRevision: ui.NewSignal(uint64(0)),
+		reviewRev:         ui.NewSignal(uint64(0)),
+		pendingStageRev:   ui.NewSignal(uint64(0)),
+		fileOutline:       newFileOutlineState(),
+		fileOutlineSel:    -1,
+		authors:           map[string]string{},
+		refs:              map[[20]byte][]refInfo{},
+		searchKind:        "说明",
+		nav:               newReviewNavState(path),
 	}
 }
 

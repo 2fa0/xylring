@@ -343,6 +343,10 @@ func (t *repoTab) collapseAllTree() {
 }
 
 func (t *repoTab) syncFileOutlineSel(tree fileTree) {
+	t.syncFileOutlineSelDeferred(tree, nil)
+}
+
+func (t *repoTab) syncFileOutlineSelDeferred(tree fileTree, c *ui.Context) {
 	if t.fileSel < 0 || t.fileSel >= len(t.compareFiles) {
 		return
 	}
@@ -359,6 +363,19 @@ func (t *repoTab) syncFileOutlineSel(tree fileTree) {
 	row := tree.rowOf(want, t.fileOutline.Open)
 	if row >= 0 {
 		t.fileOutlineSel = row
+		if c != nil {
+			selection := t.fileOutline.selected
+			c.Post(func() {
+				if t.closed || selection != t.fileOutline.selected || t.fileOutlineSel != row || t.fileSel < 0 || t.fileSel >= len(t.compareFiles) || t.compareFiles[t.fileSel].treeKey(t.groupedFileSides()) != want {
+					return
+				}
+				selection.Set(want)
+				if t.fileOutline.view != nil {
+					t.fileOutline.view.ScrollTo(row, style.Alignment(0))
+				}
+			})
+			return
+		}
 		t.fileOutline.selected.Set(want)
 		if t.fileOutline.view != nil {
 			t.fileOutline.view.ScrollTo(row, style.Alignment(0))

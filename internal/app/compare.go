@@ -1274,6 +1274,18 @@ func filePathTip(path string, scrolling bool) string {
 	return path
 }
 
+func (t *repoTab) fileRowMeta(index int, original fileChange) {
+	ui.DynamicOn(func() fileChange {
+		if t.fileStatsRevision != nil {
+			_ = t.fileStatsRevision.Get()
+		}
+		if index < len(t.compareFiles) && t.compareFiles[index].rowKey() == original.rowKey() {
+			return t.compareFiles[index]
+		}
+		return original
+	}, func(f fileChange) { fileTrailingMeta(f, false) })
+}
+
 func fileTrailingMeta(f fileChange, hovered bool) {
 	if hovered {
 		return
@@ -1352,7 +1364,18 @@ func (t *repoTab) soloFileSide() fileSide {
 }
 
 func (t *repoTab) setCompareFiles(files []fileChange) {
+	if slices.Equal(t.compareFiles, files) {
+		return
+	}
+	// Preserve mounted rows when only line counts or content stamps change.
+	sameRows := t.fileStatsRevision != nil && slices.EqualFunc(t.compareFiles, files, func(x, y fileChange) bool {
+		return x.path == y.path && x.oldPath == y.oldPath && x.side == y.side && x.status == y.status && x.extra == y.extra
+	})
 	t.compareFiles = files
+	if sameRows {
+		t.fileStatsRevision.Set(t.fileStatsRevision.Peek() + 1)
+		return
+	}
 	t.fileRows = fileRowsCache{}
 	t.fileReviewCounts = fileReviewCounts{}
 	t.invalidateFileList()
@@ -1539,7 +1562,7 @@ func (a *app) mountFileFlatList(t *repoTab) {
 				}
 				ui.Text(filepath.Base(f.path)).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
 					style.When(viewed, style.TextColor(style.Palette.TextMuted)))
-				ui.Show(func() bool { return !showActions() }, func() { fileTrailingMeta(f, false) })
+				ui.Show(func() bool { return !showActions() }, func() { t.fileRowMeta(r.file, f) })
 			})
 			ui.Text(dir).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
 				style.Grow(1), style.MinWidth(0), style.When(item.Selected, style.TextColor(style.Palette.Text.Alpha(0.75))))
@@ -1636,7 +1659,7 @@ func (a *app) mountFileTreeList(t *repoTab) {
 	if t.fileTreeScroll == nil {
 		t.fileTreeScroll = ui.NewScrollState()
 	}
-	t.syncFileOutlineSel(tree)
+	t.syncFileOutlineSelDeferred(tree, ui.Current())
 	selection := t.fileOutline.selected
 	outline := ui.Tree(tree.roots, func(key string) string { return key }, tree.children, func(key string, item ui.TreeRow) {
 		n := tree.nodes[key]
@@ -1673,7 +1696,7 @@ func (a *app) mountFileTreeList(t *repoTab) {
 					return t.fileViewed(rowKey)
 				}
 				name.Style(style.When(viewed, style.TextColor(style.Palette.TextMuted)))
-				ui.Show(func() bool { return !showActions() }, func() { fileTrailingMeta(f, false) })
+				ui.Show(func() bool { return !showActions() }, func() { t.fileRowMeta(n.file, f) })
 				ui.Show(showActions, func() { a.fileHoverActions(t, rowKey, true) })
 			}
 		})
