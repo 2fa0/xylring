@@ -128,6 +128,7 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	t.publishCommitRows()
 	prevWorktree := t.worktreeFiles
 	t.worktreeFiles = files
+	t.pruneResolvedConflictSessions(files)
 	if !same {
 		cur, ok := t.nav.currentEntry()
 		if !t.worktree || !a.isReviewMode(t) || !ok || cur.source.kind != reviewSourceWorktree {
@@ -287,13 +288,30 @@ func unstageFile(ctx context.Context, dir string, paths ...string) error {
 	return err
 }
 
+func requireMergedIndex(ctx context.Context, dir string) error {
+	hasUnmerged, err := hasUnmergedEntries(ctx, dir)
+	if err != nil {
+		return fmt.Errorf("检查工作区冲突失败：%w", err)
+	}
+	if hasUnmerged {
+		return errWorktreeHasConflicts
+	}
+	return nil
+}
+
 func stageAll(ctx context.Context, dir string) error {
+	if err := requireMergedIndex(ctx, dir); err != nil {
+		return err
+	}
 	_, err := runGit(ctx, dir, "add", "-A")
 	return err
 }
 
 // unstageAll 是 unstageFile 的整份版本：同样一条路径级 reset，空仓库也不会失败。
 func unstageAll(ctx context.Context, dir string) error {
+	if err := requireMergedIndex(ctx, dir); err != nil {
+		return err
+	}
 	_, err := runGit(ctx, dir, "reset", "--", ".")
 	return err
 }
@@ -785,6 +803,54 @@ func (a *app) unstageWorktreeFile(t *repoTab, f fileChange) {
 	}
 	actedKey := fileChange{path: f.path, side: sideStaged}.rowKey()
 	a.enqueueWorktreeStage(t, f, stageOpUnstage, actedKey)
+}
+
+func (a *app) markConflictFileResolved(t *repoTab, filePath string) {
+	if a.write.busy || t == nil || t.closed || t.unavailable || t.commitBusy || t.pullBusy || a.repoStageQueueBusy(t) || filePath == "" {
+		return
+	}
+	if cs := t.getConflictSession(filePath); cs != nil && cs.hasUnsavedWork() {
+		a.setBanner(tr("请先保存或撤销冲突解决草稿"), t.path)
+		return
+	}
+	if isDockerRepoPath(t.path) {
+		a.setBanner(tr("容器仓库暂不支持这个操作"), t.path)
+		return
+	}
+	if a.isReviewMode(t) && !a.canWriteInReview(t) {
+		return
+	}
+	t.commitBusy = true
+	rec, ok := a.beginRepoWrite(t, "标记已解决")
+	if !ok {
+		t.commitBusy = false
+		return
+	}
+	w := a.startGitWrite("正在标记已解决")
+	repoPath := t.path
+	go func() {
+		ctx, cancel := writeContext(repoPath, 15*time.Second)
+		defer cancel()
+		snap, err := captureConflictSnapshot(ctx, repoPath, filePath)
+		if err == nil {
+			err = markConflictResolved(ctx, snap, snap.SHA256, true)
+		}
+		a.post(func() {
+			a.finishDockerWrite(rec, err)
+			a.finishGitWrite(w)
+			t.commitBusy = false
+			if err != nil {
+				a.setBannerErr("标记已解决失败: ", err, repoPath)
+				return
+			}
+			t.clearConflictSession(filePath)
+			a.pendingToast = tr("已标记为已解决")
+			a.refreshWorktree(t)
+			if t.worktree {
+				a.showWorktree(t)
+			}
+		})
+	}()
 }
 
 func (a *app) stageAllWorktree(t *repoTab) {
@@ -1470,7 +1536,31 @@ func (a *app) allowStageButtonClick(t *repoTab, rowKey string) bool {
 	return true
 }
 
+func (t *repoTab) worktreeConflictCount() int {
+	if t == nil {
+		return 0
+	}
+	files := t.worktreeFiles
+	if len(files) == 0 && t.worktree {
+		files = t.compareFiles
+	}
+	n := 0
+	for _, f := range files {
+		if f.extra == "冲突" || f.side == sideConflict {
+			n++
+		}
+	}
+	return n
+}
+
+func (t *repoTab) hasWorktreeConflicts() bool {
+	return t.worktreeConflictCount() > 0
+}
+
 func (a *app) worktreeStageHoverButtons(t *repoTab, f fileChange) {
+	if f.extra == "冲突" || f.side == sideConflict {
+		return
+	}
 	rowKey := f.rowKey()
 	key := func(prefix string) string { return prefix + rowKey }
 	suppress := func(btn ui.Element) ui.Element {
@@ -1508,9 +1598,8 @@ func (a *app) worktreeStageHoverButtons(t *repoTab, f fileChange) {
 
 func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 	rowKey := f.rowKey()
-	resolve := func() (fileChange, bool) {
-		_, cur, ok := t.findCompareFileByKey(rowKey)
-		return cur, ok
+	resolve := func() (int, fileChange, bool) {
+		return t.findCompareFileByKey(rowKey)
 	}
 	// 容器仓库仍只开放整文件操作。
 	container := isDockerRepoPath(t.path)
@@ -1518,54 +1607,55 @@ func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 		// 已暂存的行只能往后退：屏幕上的 diff 就是 HEAD→索引，块序号对得上。
 		if container {
 			m.Item(tr("取消暂存")).OnClick(func() {
-				if cur, ok := resolve(); ok {
+				if _, cur, ok := resolve(); ok {
 					a.unstageWorktreeFile(t, cur)
 				}
 			})
 			return
 		}
 		m.Item(tr("审阅并取消暂存…")).OnClick(func() {
-			if cur, ok := resolve(); ok {
+			if _, cur, ok := resolve(); ok {
 				a.openOperation("审阅并取消暂存", "", cur.path)
 			}
 		})
 		m.Separator()
 		m.Item(tr("取消暂存")).OnClick(func() {
-			if cur, ok := resolve(); ok {
+			if _, cur, ok := resolve(); ok {
 				a.unstageWorktreeFile(t, cur)
 			}
 		})
 		return
 	}
-	if f.extra == "冲突" {
+	if f.extra == "冲突" || f.side == sideConflict {
+		m.Item(tr("在审查中解决")).OnClick(func() {
+			if curIdx, _, ok := resolve(); ok {
+				a.openReviewFromInspectFile(t, curIdx)
+				a.reviewSetView(t, reviewViewConflict)
+			}
+		})
 		if !container {
-			m.Item(tr("应用内解决冲突…")).OnClick(func() {
-				if cur, ok := resolve(); ok {
-					a.openConflictResolve(t, cur.path)
-				}
-			})
 			m.Item(tr("使用外部合并工具解决…")).OnClick(func() {
-				if cur, ok := resolve(); ok {
+				if _, cur, ok := resolve(); ok {
 					a.openOperation("外部合并工具", "", cur.path)
 				}
 			})
+			m.Item(tr("标记已解决")).OnClick(func() {
+				if _, cur, ok := resolve(); ok {
+					a.markConflictFileResolved(t, cur.path)
+				}
+			})
 		}
-		m.Item(tr("标记已解决")).OnClick(func() {
-			if cur, ok := resolve(); ok {
-				a.stageWorktreeFile(t, cur.path)
-			}
-		})
 		return
 	}
 	if !container {
 		m.Item(tr("审阅并暂存…")).OnClick(func() {
-			if cur, ok := resolve(); ok {
+			if _, cur, ok := resolve(); ok {
 				a.openOperation("审阅并暂存", "", cur.path)
 			}
 		})
 		if f.extra != "未跟踪" {
 			m.Item(tr("审阅并丢弃块…")).OnClick(func() {
-				if cur, ok := resolve(); ok {
+				if _, cur, ok := resolve(); ok {
 					a.openOperation("审阅并丢弃块", "", cur.path)
 				}
 			})
@@ -1573,33 +1663,81 @@ func (a *app) worktreeFileMenu(m *ui.Menu, t *repoTab, f fileChange) {
 	}
 	m.Separator()
 	m.Item(tr("暂存文件")).OnClick(func() {
-		if cur, ok := resolve(); ok {
+		if _, cur, ok := resolve(); ok {
 			a.stageWorktreeFile(t, cur.path)
 		}
 	})
 	m.Item(tr("丢弃改动")).OnClick(func() {
-		if cur, ok := resolve(); ok {
+		if _, cur, ok := resolve(); ok {
 			a.requestDiscardWorktreeFile(t, cur)
 		}
 	})
 }
 
+func operationContinueLabel(op string) string {
+	switch op {
+	case "merge":
+		return "继续合并"
+	case "rebase":
+		return "继续变基"
+	case "cherry-pick":
+		return "继续拣选"
+	case "revert":
+		return "继续撤销"
+	default:
+		return "继续操作"
+	}
+}
+
+func operationSupportsSkip(op string) bool {
+	return op == "rebase" || op == "cherry-pick" || op == "revert"
+}
+
 func (a *app) operationBanner(tab *repoTab) {
 	c := ui.Current()
-	if tab == nil || tab.operation == "" {
+	if tab == nil {
+		return
+	}
+	hasConflicts := tab.hasWorktreeConflicts()
+	if tab.operation == "" && !hasConflicts {
 		return
 	}
 	theme := c.Theme()
-	// TODO(mygo 1.0): .Background(s.Palette.Warning.Alpha(0.12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(s.Palette.Warning.Alpha(0.28)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Row().Key("operation-banner").Style(s.Width(s.Fill), s.Padding(8, 14), s.Gap(10), s.Align(s.Center), s.Background(s.Palette.
-		Warning.Alpha(0.12)), s.BorderWidth(1), s.BorderColor(s.Palette.
-		Warning.Alpha(0.28)), s.Radius(theme.Radius), s.NoShrink(true)).Children(func() {
-		ui.Text(tr("正在进行")+tr(operationDisplayName(tab.operation))).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
-		for _, action := range []string{"继续操作", "中止操作"} {
-			act := action
-			ui.Button(act).Key("banner-" + act).Disabled(tab.commitBusy || a.write.busy).OnClick(func() {
-				a.openOperation(act, "", "")
+	bg := s.Palette.Warning.Alpha(0.12)
+	border := s.Palette.Warning.Alpha(0.28)
+	if tab.operation != "" && !hasConflicts {
+		bg = s.Palette.Success.Alpha(0.10)
+		border = s.Palette.Success.Alpha(0.28)
+	}
+	ui.Row().Key("operation-banner").Style(
+		s.Width(s.Fill), s.Padding(8, 14), s.Gap(10), s.Align(s.Center),
+		s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
+		s.Radius(theme.Radius), s.NoShrink(true),
+	).Children(func() {
+		if tab.operation == "" {
+			ui.Text(tr("工作区存在冲突")).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0))
+			return
+		}
+		headline := fmt.Sprintf(tr("正在进行%s"), tr(operationDisplayName(tab.operation)))
+		if !hasConflicts {
+			headline = fmt.Sprintf(tr("%s冲突已全部解决，可继续操作"), tr(operationDisplayName(tab.operation)))
+		}
+		ui.Text(headline).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
+		busy := tab.commitBusy || a.write.busy
+		if operationSupportsSkip(tab.operation) {
+			ui.Button(tr("跳过")).Key("banner-跳过操作").Disabled(busy).OnClick(func() {
+				a.openOperation("跳过操作", "", "")
+			})
+		}
+		ui.Button(tr("中止")).Key("banner-中止操作").Disabled(busy).OnClick(func() {
+			a.openOperation("中止操作", "", "")
+		})
+		contLabel := tr(operationContinueLabel(tab.operation))
+		if hasConflicts {
+			ui.Button(contLabel).Key("banner-继续操作").Disabled(true).Tooltip(tr("请先解决所有冲突文件"))
+		} else {
+			ui.PrimaryButton(contLabel).Key("banner-继续操作").Disabled(busy).OnClick(func() {
+				a.openOperation("继续操作", "", "")
 			})
 		}
 	})

@@ -159,7 +159,7 @@ func TestSourceViewUIRenderAndShortcutToggle(t *testing.T) {
 	a.openQuickOpenFileInReview(tab, "main.go", 1)
 	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
 	tt.Frame()
-	if !tt.HasText("main.go") || !tt.HasText("源码") || !tt.HasText("Blame") || !tt.HasText("历史") {
+	if !tt.HasText("main.go") || !tt.HasText("源码") || !tt.HasText("行追溯") || !tt.HasText("历史") {
 		t.Fatalf("review mode missing expected file or view labels: %v", tt.Texts())
 	}
 

@@ -216,6 +216,9 @@ func defaultReviewViewForChange(fc fileChange, sourceKind reviewSourceKind) revi
 	if sourceKind == reviewSourceRepoTree {
 		return reviewViewSource
 	}
+	if sourceKind == reviewSourceWorktree && (fc.extra == "冲突" || fc.side == sideConflict) {
+		return reviewViewConflict
+	}
 	if fc.status == "A" || fc.status == "?" {
 		return reviewViewSource
 	}
@@ -243,6 +246,13 @@ func (a *app) buildReviewTargetForChange(tab *repoTab, source reviewSource, fc f
 	switch source.kind {
 	case reviewSourceWorktree:
 		switch {
+		case fc.extra == "冲突" || fc.side == sideConflict:
+			if tab.head != zeroHash {
+				target.baseRev = reviewVersionRef{kind: "commit", hash: tab.head, path: oldPath, label: "HEAD"}
+			} else {
+				target.baseRev = reviewVersionRef{kind: "empty", path: oldPath}
+			}
+			target.targetRev = reviewVersionRef{kind: "worktree", path: fc.path, label: tr("工作区")}
 		case fc.side == sideStaged:
 			target.baseRev = reviewVersionRef{kind: "commit", hash: tab.head, path: oldPath, label: "HEAD"}
 			target.targetRev = reviewVersionRef{kind: "index", path: fc.path, label: tr("暂存区")}
@@ -484,6 +494,7 @@ type reviewTopBarState struct {
 	sourceKey       string
 	targetPath      string
 	view            reviewViewKind
+	isConflict      bool
 	canBack         bool
 	canForward      bool
 	leftFolded      bool
@@ -565,6 +576,7 @@ func (a *app) reviewTopBarSnapshot(tab *repoTab) reviewTopBarState {
 	if hasCur {
 		st.targetPath = cur.target.path
 		st.view = cur.target.view
+		st.isConflict = cur.target.allowsView(reviewViewConflict)
 		st.compareActive = cur.target.compareActive
 		st.compareBase = cur.target.compareBase.key()
 		st.compareTarget = cur.target.compareTarget.key()
@@ -1090,7 +1102,7 @@ func (a *app) reviewTopBarContents(tab *repoTab, layout reviewLayoutPlan, maxPat
 	ui.Row().Key("review-breadcrumb").Style(style.Grow(1), style.MinWidth(0), style.Gap(5), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
 		repoBtn := ui.ButtonBase().Key("review-breadcrumb-repo").Label(repoName).Tooltip(tr("返回时间线")+" (Esc)").
 			Style(
-				style.Height(26), style.Padding(0, 9, 0, 7), style.Gap(5), style.Radius(13),
+				style.Height(26), style.Padding(0, 9, 0, 7), style.Gap(5), style.Radius(7),
 				style.Align(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer),
 				style.Background(style.LightDark(style.RGBA(15, 23, 42, 0.045), style.RGBA(255, 255, 255, 0.06))),
 				style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.6)),
@@ -1159,20 +1171,29 @@ func (a *app) reviewTopBarContents(tab *repoTab, layout reviewLayoutPlan, maxPat
 	a.reviewViewSwitch(tab, target)
 }
 
+type reviewViewPillMatch struct{}
+type reviewLeftPillMatch struct{}
+
 func (a *app) reviewViewSwitch(tab *repoTab, target reviewFileTarget) {
-	items := []struct {
+	th := ui.Current().Theme()
+	type viewSwitchItem struct {
 		view  reviewViewKind
 		key   string
 		label string
-	}{
-		{reviewViewDiff, "review-view-diff", tr("Diff")},
-		{reviewViewSource, "review-view-source", tr("源码")},
-		{reviewViewBlame, "review-view-blame", tr("Blame")},
 	}
+	items := make([]viewSwitchItem, 0, 4)
+	if target.allowsView(reviewViewConflict) {
+		items = append(items, viewSwitchItem{reviewViewConflict, "review-view-conflict", tr("解决")})
+	}
+	items = append(items,
+		viewSwitchItem{reviewViewDiff, "review-view-diff", tr("Diff")},
+		viewSwitchItem{reviewViewSource, "review-view-source", tr("源码")},
+		viewSwitchItem{reviewViewBlame, "review-view-blame", tr("行追溯")},
+	)
 	ui.Row().Key("review-view-switch").Style(
-		style.Padding(2), style.Gap(2), style.Radius(7), style.NoShrink(true),
-		style.Background(style.Palette.Background),
-		style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+		style.Height(26), style.Align(style.Stretch), style.Padding(2), style.Gap(2), style.Radius(7), style.NoShrink(true),
+		style.Background(segmentedTrackBg(th)),
+		style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.55)),
 	).Children(func() {
 		for _, it := range items {
 			v := it.view
@@ -1182,26 +1203,26 @@ func (a *app) reviewViewSwitch(tab *repoTab, target reviewFileTarget) {
 				Role(ui.RoleRadio).Checked(active).Disabled(disabled).
 				Label(it.label).
 				Style(
-					style.Height(24), style.Padding(0, 9), style.Radius(5),
+					style.Padding(0, 9), style.Radius(5),
 					style.Align(style.Center), style.Justify(style.Center),
-					style.Cursor(style.CursorPointer),
+					style.Cursor(style.CursorPointer), colorMotion(),
 				)
-			if active {
-				btn.Style(style.Background(style.Palette.Accent.Alpha(0.14)))
-			} else if !disabled {
-				btn.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+			if !active && !disabled {
+				btn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.7))))
 			}
 			btn.Children(func() {
-				col := style.Palette.TextMuted
 				if active {
-					col = style.Palette.Accent
+					mountActiveSegmentPill("review-view-active-pill", 5, reviewViewPillMatch{}, th)
+				}
+				col := style.Palette.TextMuted
+				weight := style.Weight(500)
+				if active {
+					col = style.Palette.Text
+					weight = style.Weight(600)
 				} else if disabled {
 					col = style.Palette.TextMuted.Alpha(0.45)
 				}
-				lbl := ui.Text(it.label).Style(style.FontSize(12), style.TextColor(col), style.SingleLine(true))
-				if active {
-					lbl.Style(style.FontWeight(600))
-				}
+				ui.Text(it.label).Style(style.FontSize(12), style.FontWeight(weight), style.TextColor(col), style.SingleLine(true), style.ZIndex(1))
 			})
 			btn.OnClick(func() {
 				a.reviewSetView(tab, v)
@@ -1226,8 +1247,9 @@ func (a *app) reviewLeftPane(tab *repoTab, layout reviewLayoutPlan) {
 			style.BorderWidth(0, 1, 0, 0), style.BorderColor(style.Palette.Border),
 		).Children(func() {
 			// Top mode switch: 改动文件 | 历史
+			th := ui.Current().Theme()
 			ui.Row().Key("review-left-mode").Style(
-				style.Width(style.Fill), style.Padding(6, 8), style.Gap(4),
+				style.Width(style.Fill), style.Padding(6, 8),
 				style.Align(style.Center), style.NoShrink(true),
 				style.BorderWidth(0, 0, 1, 0), style.BorderColor(style.Palette.Border),
 			).Children(func() {
@@ -1243,35 +1265,40 @@ func (a *app) reviewLeftPane(tab *repoTab, layout reviewLayoutPlan) {
 					{reviewLeftFiles, "review-left-files-tab", filesLabel},
 					{reviewLeftHistory, "review-left-history-tab", tr("历史")},
 				}
-				for _, it := range modes {
-					m := it.m
-					active := mode == m
-					btn := ui.ButtonBase().Key(it.key).
-						Role(ui.RoleTab).Checked(active).Label(it.label).
-						Style(
-							style.Grow(1), style.Height(26), style.Radius(6),
-							style.Align(style.Center), style.Justify(style.Center),
-							style.Cursor(style.CursorPointer),
-						)
-					if active {
-						btn.Style(style.Background(style.Palette.SurfaceHover))
-					} else {
-						btn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.5))))
+				ui.Row().Key("review-left-mode-track").Style(
+					style.Width(style.Fill), style.Height(28), style.Align(style.Stretch), style.Padding(2), style.Gap(2), style.Radius(8),
+					style.Background(segmentedTrackBg(th)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.55)),
+				).Children(func() {
+					for _, it := range modes {
+						m := it.m
+						active := mode == m
+						btn := ui.ButtonBase().Key(it.key).
+							Role(ui.RoleTab).Checked(active).Label(it.label).
+							Style(
+								style.Grow(1), style.Radius(6),
+								style.Align(style.Center), style.Justify(style.Center),
+								style.Cursor(style.CursorPointer), colorMotion(),
+							)
+						if !active {
+							btn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.7))))
+						}
+						btn.Children(func() {
+							if active {
+								mountActiveSegmentPill("review-left-active-pill", 6, reviewLeftPillMatch{}, th)
+							}
+							col := style.Palette.TextMuted
+							weight := style.Weight(500)
+							if active {
+								col = style.Palette.Text
+								weight = style.Weight(600)
+							}
+							ui.Text(it.label).Style(style.FontSize(12), style.FontWeight(weight), style.TextColor(col), style.SingleLine(true), style.ZIndex(1))
+						})
+						btn.OnClick(func() {
+							a.reviewSetLeftPane(tab, m)
+						})
 					}
-					btn.Children(func() {
-						col := style.Palette.TextMuted
-						if active {
-							col = style.Palette.Text
-						}
-						lbl := ui.Text(it.label).Style(style.FontSize(12), style.TextColor(col), style.SingleLine(true))
-						if active {
-							lbl.Style(style.FontWeight(600))
-						}
-					})
-					btn.OnClick(func() {
-						a.reviewSetLeftPane(tab, m)
-					})
-				}
+				})
 			})
 
 			if mode == reviewLeftHistory {

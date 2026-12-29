@@ -30,6 +30,26 @@ func (a *app) handleReviewEscape(tab *repoTab) bool {
 	}
 	// Layer 1: active find bar in reader.
 	switch cur.target.view {
+	case reviewViewConflict:
+		if cs := tab.getConflictSession(cur.target.path); cs != nil {
+			if cs.findOpen != nil && cs.findOpen.Peek() {
+				cs.findOpen.Set(false)
+				return true
+			}
+			if cs.pendingSideAction != 0 {
+				cs.pendingSideAction = 0
+				cs.bump()
+				return true
+			}
+			if cs.hasUnconfirmedEdits() {
+				for idx, editing := range cs.editing {
+					if editing {
+						cs.cancelEdit(idx)
+					}
+				}
+				return true
+			}
+		}
 	case reviewViewDiff:
 		if tab.reader.diff != nil && tab.reader.diff.BarOpen() {
 			tab.reader.diff.Run(editor.Cancel)
@@ -85,6 +105,12 @@ func (a *app) handleReviewFind(tab *repoTab) bool {
 		return false
 	}
 	switch cur.target.view {
+	case reviewViewConflict:
+		if cs := tab.getConflictSession(cur.target.path); cs != nil && cs.findOpen != nil {
+			cs.findOpen.Set(true)
+			cs.findInput.Focus()
+			return true
+		}
 	case reviewViewDiff:
 		if tab.reader.diff != nil {
 			tab.reader.diff.Run(editor.Find)
@@ -374,7 +400,7 @@ func (a *app) reviewToggleStageCurrentFile(tab *repoTab) bool {
 	}
 	rowKey := cur.target.fileIdentityKey()
 	_, fc, found := tab.findCompareFileByKey(rowKey)
-	if !found || fc.extra == "冲突" {
+	if !found || fc.extra == "冲突" || fc.side == sideConflict {
 		return false
 	}
 	if pendKind, isPending := tab.isStagePending(rowKey); isPending {

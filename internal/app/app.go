@@ -94,7 +94,6 @@ type app struct {
 	wtOverviewState     *worktreeOverviewState
 	squashState         *squashState
 	repoSearchState     *repoSearchState
-	conflictResState    *conflictResolveState
 	pendingToast        string
 	recoveredDrafts     []savedRepo
 	draftRecoveryIndex  int
@@ -560,7 +559,6 @@ func (a *app) view() {
 	a.worktreeOverviewModal()
 	a.squashModal()
 	a.repoSearchModal()
-	a.conflictResolveModal()
 	a.mountDialogs()
 	a.undoToastOverlay()
 }
@@ -830,9 +828,6 @@ func (a *app) hasBlockingModalOpen() bool {
 	if a.repoSearchState != nil && a.repoSearchState.open.Peek() {
 		return true
 	}
-	if a.conflictResState != nil && a.conflictResState.open.Peek() {
-		return true
-	}
 	if gitLogView != nil && gitLogView.open.Peek() {
 		return true
 	}
@@ -893,6 +888,13 @@ func (a *app) handleShortcuts() {
 		})
 	}
 	ui.Shortcut(command, ui.KeyF, func() { a.handleFindShortcut(ui.KeyF) })
+	ui.Shortcut(command, ui.KeyS, func() {
+		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() && a.isReviewMode(tab) {
+			if cs := a.activeConflictSession(tab); cs != nil {
+				a.saveConflictSession(tab, cs, false)
+			}
+		}
+	})
 	ui.Shortcut(command, ui.KeyBracketLeft, func() {
 		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
 			a.reviewGoBack(tab)
@@ -915,11 +917,21 @@ func (a *app) handleShortcuts() {
 		}
 		return tab
 	}
-	for key, view := range map[ui.Key]reviewViewKind{ui.Key1: reviewViewDiff, ui.Key2: reviewViewSource, ui.Key3: reviewViewBlame} {
+	for key, view := range map[ui.Key]reviewViewKind{ui.Key0: reviewViewConflict, ui.Key1: reviewViewDiff, ui.Key2: reviewViewSource, ui.Key3: reviewViewBlame} {
 		k, v := key, view
 		ui.Shortcut(0, k, func() {
 			if tab := reviewSingleKeyTab(); tab != nil {
 				a.reviewSetView(tab, v)
+			}
+		})
+	}
+	for key, step := range map[ui.Key]int{ui.KeyN: 1, ui.KeyP: -1} {
+		k, st := key, step
+		ui.Shortcut(0, k, func() {
+			if tab := reviewSingleKeyTab(); tab != nil {
+				if cs := a.activeConflictSession(tab); cs != nil {
+					cs.stepBlock(st)
+				}
 			}
 		})
 	}

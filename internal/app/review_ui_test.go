@@ -93,6 +93,9 @@ func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
 	a.tabs = []*repoTab{tab}
 	a.active = 0
 	a.lastWinWidth = 1360
+	// Keep the inline sidebar independent of persisted pane sizes.
+	a.repoSplit = defaultSidebarWidth
+	a.reviewFilePaneWidth = reviewWideFilePaneW
 
 	if !a.repoSidebarVisible(1360, tab) {
 		t.Fatalf("expected sidebar visible in timeline")

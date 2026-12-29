@@ -20,14 +20,14 @@ func TestBuildFileTreeCompact(t *testing.T) {
 		indices[i] = i
 	}
 	tree := buildFilteredFileTree(files, indices, true)
-	wantRoots := []string{"LICENSE", "cmd/xylring-main/", "docs/", "scripts/"}
+	wantRoots := []string{"cmd/xylring-main/", "docs/", "scripts/", "LICENSE"}
 	if !reflect.DeepEqual(tree.roots, wantRoots) {
 		t.Fatalf("roots %q", tree.roots)
 	}
 	if n := tree.nodes["cmd/xylring-main/"]; !n.dir || n.name != "cmd/xylring-main" {
 		t.Fatalf("compact dir %+v", n)
 	}
-	wantKids := []string{"cmd/xylring-main/main.go", "cmd/xylring-main/compare.go"}
+	wantKids := []string{"cmd/xylring-main/compare.go", "cmd/xylring-main/main.go"}
 	if !reflect.DeepEqual(tree.kids["cmd/xylring-main/"], wantKids) {
 		t.Fatalf("cmd kids %q", tree.kids["cmd/xylring-main/"])
 	}
@@ -44,8 +44,29 @@ func TestBuildFileTreeCompact(t *testing.T) {
 			open.Add(k)
 		}
 	}
-	if row := tree.rowOf("cmd/xylring-main/compare.go", open); row != 3 {
+	if row := tree.rowOf("cmd/xylring-main/compare.go", open); row != 1 {
 		t.Fatalf("compare.go row %d", row)
+	}
+}
+
+func TestBuildFileTreeSortDirsFirstCaseInsensitive(t *testing.T) {
+	files := []fileChange{
+		{status: "M", path: "Z.go"},
+		{status: "M", path: "README.md"},
+		{status: "M", path: "alpha.go"},
+		{status: "M", path: "cmd/main.go"},
+		{status: "M", path: "Assets/logo.png"},
+		{status: "M", path: "beta.go"},
+		{status: "M", path: "internal/app.go"},
+	}
+	indices := make([]int, len(files))
+	for i := range files {
+		indices[i] = i
+	}
+	tree := buildFilteredFileTree(files, indices, true)
+	wantRoots := []string{"Assets/", "cmd/", "internal/", "alpha.go", "beta.go", "README.md", "Z.go"}
+	if !reflect.DeepEqual(tree.roots, wantRoots) {
+		t.Fatalf("roots got %q, want %q", tree.roots, wantRoots)
 	}
 }
 

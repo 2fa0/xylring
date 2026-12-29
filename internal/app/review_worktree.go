@@ -156,6 +156,14 @@ func selectNextReviewWorktreeFile(prevFiles, nextFiles []fileChange, prevKey str
 			return idx
 		}
 	}
+	// 冲突文件解决后若后方已无剩余冲突，回绕到冲突分组中的第一个剩余冲突文件。
+	if prevFile.side == sideConflict {
+		for i, f := range nextFiles {
+			if f.side == sideConflict {
+				return i
+			}
+		}
+	}
 	// 3. Previous item in the same group.
 	for i := prevPosInGroup - 1; i >= 0; i-- {
 		if idx, ok := nextByKey[prevGroupKeys[i]]; ok {
@@ -246,6 +254,14 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 	}
 
 	tab.nav.bumpDataRev()
+
+	// Active conflict file changed externally while in Resolve view: check session snapshot without wiping drafts.
+	if chosen.rowKey() == prevKey && cur.target.view == reviewViewConflict {
+		tab.fileSel = nextIdx
+		a.checkConflictSessionExternalChange(tab, chosen.path)
+		a.updateWindowPage()
+		return
+	}
 
 	// Active file A changed while user holds an active text selection: hold read-only stale view with banner.
 	if chosen.rowKey() == prevKey && tab.reader.hasActiveSelection() {

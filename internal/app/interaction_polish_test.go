@@ -132,7 +132,7 @@ func TestNarrowDiffHeaderKeepsActionButtonsInsideWindow(t *testing.T) {
 	defer retireTester(tt)
 	tt.Frame()
 
-	for _, label := range []string{"后退", "前进", "Diff", "源码", "Blame"} {
+	for _, label := range []string{"后退", "前进", "Diff", "源码", "行追溯"} {
 		r, ok := tt.Find(label)
 		if !ok {
 			t.Fatalf("missing toolbar button %q", label)

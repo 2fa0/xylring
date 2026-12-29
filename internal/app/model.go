@@ -267,10 +267,11 @@ type repoTab struct {
 	sourceMode          bool
 	source              *sourceViewState
 
-	nav        reviewNavState
-	reader     reviewReaderState
-	history    reviewHistoryState
-	reviewSigs reviewSignals
+	nav              reviewNavState
+	reader           reviewReaderState
+	history          reviewHistoryState
+	reviewSigs       reviewSignals
+	conflictSessions map[string]*conflictResolveSession
 
 	details        *commitDetails
 	detailsOpen    bool

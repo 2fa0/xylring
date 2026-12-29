@@ -151,15 +151,15 @@ func numStatByPath(ctx context.Context, dir string, cached bool) map[string]line
 	return nil
 }
 
-// expandWorktreeRows 把工作区状态拆成文件列表的行：已暂存在上，未暂存在下，
-// 两侧都有改动的文件出现两次。冲突和未跟踪归在未暂存一组。
+// expandWorktreeRows 把工作区状态拆成文件列表的行：冲突置顶，其次已暂存，再次未暂存，
+// 两侧都有改动的文件出现两次。未跟踪归在未暂存一组。
 func expandWorktreeRows(files []fileChange) []fileChange {
 	rows := make([]fileChange, 0, len(files)*2)
-	var staged, unstaged []fileChange
+	var conflicts, staged, unstaged []fileChange
 	for _, f := range files {
 		switch {
 		case f.extra == "冲突":
-			unstaged = append(unstaged, worktreeRow(f, sideUnstaged, f.status, f.extra))
+			conflicts = append(conflicts, worktreeRow(f, sideConflict, f.status, f.extra))
 		case f.hasStaged() && f.hasUnstaged():
 			staged = append(staged, worktreeRow(f, sideStaged, sideStatus(f, f.indexStatus), ""))
 			unstaged = append(unstaged, worktreeRow(f, sideUnstaged, sideStatus(f, f.workStatus), ""))
@@ -173,6 +173,7 @@ func expandWorktreeRows(files []fileChange) []fileChange {
 			unstaged = append(unstaged, worktreeRow(f, sideUnstaged, status, f.extra))
 		}
 	}
+	rows = append(rows, conflicts...)
 	rows = append(rows, staged...)
 	return append(rows, unstaged...)
 }
@@ -192,13 +193,14 @@ func worktreeRow(f fileChange, side fileSide, status, extra string) fileChange {
 		f.oldPath = ""
 	}
 	// 一行只属于一侧：另一侧的状态清掉，hasStaged/hasUnstaged 才是这一行的意思。
+	// 冲突行保留双字母状态（UU/DU/UD/AU/UA/AA/DD）。
 	if side == sideStaged {
 		f.workStatus = ' '
-	} else {
+	} else if side == sideUnstaged {
 		f.indexStatus = ' '
 	}
 	stat := f.stagedStat
-	if side == sideUnstaged {
+	if side == sideUnstaged || side == sideConflict {
 		stat = f.unstagedStat
 	}
 	if stat.has {

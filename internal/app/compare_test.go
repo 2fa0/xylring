@@ -691,6 +691,9 @@ func TestMergeCommitParentSwitch(t *testing.T) {
 	}
 
 	mergeHash := mergeItem.hash
+	// File history in Review opens its own pane. Return to the timeline before testing the history query.
+	a.exitReviewMode(tab)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	a.openFileHistoryAt(tab, 0)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	historyIdx := tab.indexOf(mergeHash)

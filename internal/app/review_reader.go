@@ -670,6 +670,19 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 		return
 	}
 	target := cur.target
+	if target.view == reviewViewConflict {
+		tab.reader.cancelLoad()
+		tab.reader.loading = false
+		tab.reader.showLoading = false
+		tab.reader.staleSelectionLocked = false
+		tab.reader.clearContent()
+		tab.reader.targetKey = target.key()
+		tab.reader.view = reviewViewConflict
+		tab.reader.contentVer++
+		a.ensureConflictSessionLoaded(tab, target.path, false)
+		a.updateWindowPage()
+		return
+	}
 	layout := a.reviewLayoutFor(0, tab)
 	contentGen := reviewCacheContentGen(tab, target)
 	req := tab.nav.beginLoad(tab.id, target.key(), contentGen, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
@@ -1243,9 +1256,26 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 	}
 
 	switch cur.target.view {
+	case reviewViewConflict:
+		a.renderReviewConflictView(tab, cur.target)
+		return
 	case reviewViewDiff:
+		renderLeftMeta := func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				if cur.target.status != "" || cur.target.extra != "" {
+					fileStatusMark(fileChange{status: cur.target.status, extra: cur.target.extra, side: cur.target.side})
+				}
+				if cur.target.side != sideNone {
+					ui.Text(fileSideTitle(cur.target.side)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+				}
+				if tab.reader.diff != nil {
+					diffStatsSummary(tab.reader.diff)
+				}
+			})
+		}
 		if tab.reader.imageDiff != nil {
 			ui.Row().Key(fmt.Sprintf("review-diff-controls-%d", tab.id)).Style(style.Width(style.Fill), style.Padding(4, 10), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.Background(style.Palette.Surface.Alpha(0.3)), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				renderLeftMeta()
 				ui.Box().Style(style.Grow(1))
 				a.imageDiffControls(tab.id, tab.reader.imageDiff, &tab.reader.imageMode, &tab.reader.imageActual)
 			})
@@ -1254,15 +1284,14 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 		}
 		if tab.reader.diff != nil || tab.reader.simpleDiff != nil {
 			ui.Row().Key(fmt.Sprintf("review-diff-controls-%d", tab.id)).Style(style.Width(style.Fill), style.Padding(4, 10), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.Background(style.Palette.Surface.Alpha(0.3)), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				renderLeftMeta()
 				ui.Box().Style(style.Grow(1))
 				if tab.reader.diff != nil {
 					diffHunkNavControls(tab.reader.diff)
 					diffExpandToggle(tab.reader.diff)
 				}
 				a.diffLayoutToggle()
-				a.diffConnectorsToggle(layout.effectiveDiffLayout)
-				a.diffIgnoreWhitespaceToggle(tab)
-				a.diffWrapToggle()
+				a.diffDisplayOptionsMenu(tab, layout.effectiveDiffLayout)
 				findTip := "在 Diff 中查找 (⌘F)"
 				if runtime.GOOS != "darwin" {
 					findTip = "在 Diff 中查找 (Ctrl+F)"
@@ -1344,7 +1373,7 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 		if b == nil {
 			emptyHint("review-blame-empty", emptyHintProps{
 				Icon:  iconFileText,
-				Title: tr("暂无 Blame 信息"),
+				Title: tr("暂无行追溯信息"),
 			}).Style(style.Grow(1))
 			return
 		}
@@ -1536,9 +1565,16 @@ func (a *app) reviewSwapRecentFile(tab *repoTab) bool {
 	return true
 }
 
+func (t reviewFileTarget) isConflict() bool {
+	return t.extra == "冲突" || t.side == sideConflict
+}
+
 func (t reviewFileTarget) allowsView(view reviewViewKind) bool {
 	if t.compareActive {
 		return view == reviewViewDiff
+	}
+	if view == reviewViewConflict {
+		return t.historySnapshotKind == "" && t.isConflict()
 	}
 	if view == reviewViewDiff {
 		return t.baseRev.kind != ""

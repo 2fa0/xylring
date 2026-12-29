@@ -483,7 +483,7 @@ func TestConflictOperationBannerStaysVisibleInDiffReview(t *testing.T) {
 	tt := ui.NewTester(a.view, 1100, 720)
 	defer retireTester(tt)
 	tt.Frame()
-	if !tt.HasText("继续操作") || !tt.HasText("中止操作") {
+	if !tt.HasText("继续合并") || !tt.HasText("中止") {
 		t.Fatalf("operation banner missing in review mode: %q", tt.Texts())
 	}
 }

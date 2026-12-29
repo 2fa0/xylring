@@ -113,19 +113,3 @@ func (a *app) ensureRepoSearch() *repoSearchState {
 	}
 	return a.repoSearchState
 }
-
-func (a *app) ensureConflictResolve() *conflictResolveState {
-	if a.conflictResState == nil {
-		a.conflictResState = &conflictResolveState{
-			open:       ui.NewSignal(false),
-			repo:       ui.NewSignal(""),
-			filePath:   ui.NewSignal(""),
-			operation:  ui.NewSignal("merge"),
-			doc:        ui.NewSignalFunc(conflictDocument{}, nil),
-			unresolved: ui.NewSignal(0),
-			errText:    ui.NewSignal(""),
-			saving:     ui.NewSignal(false),
-		}
-	}
-	return a.conflictResState
-}

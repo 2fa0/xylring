@@ -215,7 +215,7 @@ func TestLobeReviewTopBarAndBreadcrumb(t *testing.T) {
 	tt := ui.NewTester(view, 640, 80)
 	defer func() { retireTester(tt) }()
 	tt.Frame()
-	if !tt.HasText("src/first.go") || !tt.HasText("Diff") || !tt.HasText("源码") || !tt.HasText("Blame") {
+	if !tt.HasText("src/first.go") || !tt.HasText("Diff") || !tt.HasText("源码") || !tt.HasText("行追溯") {
 		t.Fatalf("review top bar missing controls: %q", tt.Texts())
 	}
 	saveLobePreview(t, tt, "review-top-bar")

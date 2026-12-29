@@ -43,7 +43,11 @@ func TestDiffWrapToggleWrapsTheDiff(t *testing.T) {
 	if tab.reader.diff.Wrap {
 		t.Fatal("折行默认应为关闭")
 	}
-	if err := tt.Click("折行"); err != nil {
+	if err := tt.Click("显示选项"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("折行"); err != nil {
 		t.Fatalf("点击折行失败: %v", err)
 	}
 	tt.Frame()
@@ -54,7 +58,11 @@ func TestDiffWrapToggleWrapsTheDiff(t *testing.T) {
 		t.Fatal("折行未写进偏好，重开应用后会丢失")
 	}
 
-	if err := tt.Click("折行"); err != nil {
+	if err := tt.Click("显示选项"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("折行"); err != nil {
 		t.Fatalf("再次点击折行失败: %v", err)
 	}
 	tt.Frame()

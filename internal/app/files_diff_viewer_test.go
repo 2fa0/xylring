@@ -133,20 +133,20 @@ func TestDiffLayoutAndIgnoreWhitespaceToggle(t *testing.T) {
 	tt := ui.NewTester(a.view, 1100, 720)
 	tt.Frame()
 
-	// Check layout toggle buttons
-	if !tt.HasText("并排") || !tt.HasText("内联") || !tt.HasText("忽略空白") {
-		t.Fatalf("缺少排版或忽略空白按钮: %v", tt.Texts())
+	// Check layout toggle and display options menu trigger
+	if !tt.HasText("并排") || !tt.HasText("内联") || !tt.HasText("显示选项") {
+		t.Fatalf("缺少排版或显示选项按钮: %v", tt.Texts())
 	}
 	rLayout, okLayout := tt.Find("差异排版")
-	rIgnore, okIgnore := tt.Find("忽略空白")
-	if !okLayout || !okIgnore {
-		t.Fatalf("未能找到差异排版或忽略空白控件")
+	rOpts, okOpts := tt.Find("显示选项")
+	if !okLayout || !okOpts {
+		t.Fatalf("未能找到差异排版或显示选项控件")
 	}
-	if rLayout.H != rIgnore.H {
-		t.Fatalf("差异排版高度(%v)与忽略空白高度(%v)不一致", rLayout.H, rIgnore.H)
+	if rLayout.H != rOpts.H {
+		t.Fatalf("差异排版高度(%v)与显示选项高度(%v)不一致", rLayout.H, rOpts.H)
 	}
-	if rLayout.Y != rIgnore.Y {
-		t.Fatalf("差异排版Y坐标(%v)与忽略空白Y坐标(%v)不一致", rLayout.Y, rIgnore.Y)
+	if rLayout.Y != rOpts.Y {
+		t.Fatalf("差异排版Y坐标(%v)与显示选项Y坐标(%v)不一致", rLayout.Y, rOpts.Y)
 	}
 
 	// Toggle layout to Unified (内联)
@@ -167,8 +167,12 @@ func TestDiffLayoutAndIgnoreWhitespaceToggle(t *testing.T) {
 		t.Fatalf("应切换为 DiffSplit")
 	}
 
-	// Toggle ignore whitespace
-	if err := tt.Click("忽略空白"); err != nil {
+	// Toggle ignore whitespace via Display Options menu
+	if err := tt.Click("显示选项"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("忽略空白"); err != nil {
 		t.Fatal(err)
 	}
 	if !a.diffIgnoreWhitespace {

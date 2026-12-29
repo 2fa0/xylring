@@ -1454,12 +1454,25 @@ func (a *app) fileSectionRow(t *repoTab, side fileSide) {
 // 它作用于整个仓库，筛选只是不出某些行，所以 tooltip 把范围说出来。
 func (a *app) bulkStageButton(t *repoTab, side fileSide) {
 	switch side {
+	case sideConflict:
+		// 冲突分组不提供「全部暂存」，避免绕过冲突解决流程。
+		return
 	case sideStaged:
-		paneIconButton(fmt.Sprintf("staged-unstage-all-%d", t.id), tr("全部取消暂存（整个仓库）"), iconMinus).OnClick(func() {
+		hasConflicts := t.hasWorktreeConflicts()
+		tip := tr("全部取消暂存（整个仓库）")
+		if hasConflicts {
+			tip = tr("请先解决工作区冲突")
+		}
+		paneIconButton(fmt.Sprintf("staged-unstage-all-%d", t.id), tip, iconMinus).Disabled(hasConflicts).OnClick(func() {
 			a.unstageAllWorktree(t)
 		})
 	case sideUnstaged:
-		paneIconButton(fmt.Sprintf("unstaged-stage-all-%d", t.id), tr("全部暂存（整个仓库）"), iconPlus).OnClick(func() {
+		hasConflicts := t.hasWorktreeConflicts()
+		tip := tr("全部暂存（整个仓库）")
+		if hasConflicts {
+			tip = tr("请先解决工作区冲突")
+		}
+		paneIconButton(fmt.Sprintf("unstaged-stage-all-%d", t.id), tip, iconPlus).Disabled(hasConflicts).OnClick(func() {
 			a.stageAllWorktree(t)
 		})
 	}

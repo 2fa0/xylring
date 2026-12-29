@@ -38,6 +38,7 @@ const (
 	reviewViewDiff reviewViewKind = iota
 	reviewViewSource
 	reviewViewBlame
+	reviewViewConflict
 )
 
 type reviewSide uint8

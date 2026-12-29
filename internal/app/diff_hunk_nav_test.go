@@ -168,7 +168,7 @@ func TestDiffToolbarEnhancements(t *testing.T) {
 				diffStatsSummary(d)
 				diffHunkNavControls(d)
 				diffExpandToggle(d)
-				a.diffConnectorsToggle(a.diffLayout)
+				a.diffDisplayOptionsMenu(nil, a.diffLayout)
 			})
 			editor.DiffView(d).Key("diff")
 		})
@@ -231,7 +231,11 @@ func TestDiffToolbarEnhancements(t *testing.T) {
 	}
 
 	// 切换连接带开关。
-	if err := tt.Click("连接带"); err != nil {
+	if err := tt.Click("显示选项"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("连接带"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

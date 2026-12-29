@@ -12,6 +12,7 @@ import (
 // closeGuardState 是退出前唯一一次确认。allow 一旦置上，窗口就按用户的意愿关掉：
 // 这条路径只通向退出，所以不需要复位。idle 区分「空闲时确认关闭」与「有写操作在跑」。
 type closeGuardState struct {
+	repo  string
 	open  bool
 	allow bool
 	idle  bool
@@ -32,6 +33,7 @@ func (a *app) startGitWrite(label string) int {
 func (a *app) finishGitWrite(id int) { delete(a.writes, id) }
 
 const unsavedBoardDrafts = "有未保存的看板草稿"
+const unsavedConflictDrafts = "有未保存的冲突解决草稿"
 
 // quitBusy 说明这一刻退出会放过哪个写操作。只认真正改仓库或远端状态的 Git 调用：
 // fetch、读取历史和 diff 都能干净取消，看板写入在 OnClosed 里有 commitBoardDrafts
@@ -48,6 +50,9 @@ func (a *app) quitBusy() string {
 	}
 	if a.hasFailedBoardDrafts() {
 		return unsavedBoardDrafts
+	}
+	if a.hasAnyUnsavedConflictDrafts() {
+		return unsavedConflictDrafts
 	}
 	return ""
 }
@@ -66,6 +71,7 @@ func (a *app) closeGuardHookForOS(e *mygo.CloseEvent, goos string) {
 		return
 	}
 	e.PreventDefault()
+	a.quitGuard.repo = ""
 	a.quitGuard.open = true
 	a.quitGuard.idle = busy == ""
 	if a.win == nil {
@@ -85,6 +91,9 @@ func closeGuardText(busy string, idle bool) string {
 	if busy == unsavedBoardDrafts {
 		return tr("看板草稿尚未保存，仍要退出吗？")
 	}
+	if busy == unsavedConflictDrafts {
+		return tr("存在未保存的冲突解决草稿，仍要退出吗？")
+	}
 	if busy != "" {
 		return fmt.Sprintf(tr("%s，退出不会取消这次操作。"), trMessage(busy))
 	}
@@ -100,6 +109,15 @@ func (a *app) closeGuardModal() {
 		return
 	}
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+	if path := d.repo; path != "" {
+		a.keyedModal("close-repo-drafts", &d.open, tr("关闭仓库？"), 420, false, func() {
+			ui.Text(tr("关闭仓库将丢弃未保存的冲突解决草稿。"))
+		}, func() {
+			ui.Button(tr("取消")).OnClick(func() { *d = closeGuardState{}; a.updateWindowPage() })
+			dangerButton("discard-conflict-drafts", tr("放弃草稿并关闭")).OnClick(func() { *d = closeGuardState{}; a.closeRepoTreeConfirmed(path) })
+		})
+		return
+	}
 	a.keyedModal("close-guard-modal", &d.open, tr("退出 Xylring？"), 420, false, func() {
 		ui.Text(closeGuardText(a.quitBusy(), d.idle)).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
 	}, func() {

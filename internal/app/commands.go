@@ -149,6 +149,23 @@ func (a *app) appCommands() []appCommand {
 			},
 		},
 		{
+			id:       "review-view-conflict",
+			label:    "切换解决视角",
+			shortcut: "0",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				if t == nil || !a.isReviewMode(t) {
+					return false
+				}
+				cur, ok := t.nav.currentEntry()
+				return ok && cur.target.allowsView(reviewViewConflict)
+			},
+			run: func(a *app) {
+				a.reviewSetView(a.activeTab(), reviewViewConflict)
+			},
+		},
+		{
 			id:       "review-view-diff",
 			label:    "切换 Diff 视角",
 			shortcut: "1",

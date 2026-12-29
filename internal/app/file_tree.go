@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -80,6 +81,28 @@ func (n *rawFileNode) compact() {
 	}
 }
 
+func (n *rawFileNode) sort() {
+	for _, ch := range n.kids {
+		ch.sort()
+	}
+	if len(n.kids) < 2 || n.kids[0].section != sideNone {
+		return
+	}
+	slices.SortStableFunc(n.kids, func(a, b *rawFileNode) int {
+		aDir, bDir := a.file < 0, b.file < 0
+		if aDir != bDir {
+			if aDir {
+				return -1
+			}
+			return 1
+		}
+		if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.name, b.name)
+	})
+}
+
 func (n *rawFileNode) emit(parentKey string, tree *fileTree) string {
 	key := n.key
 	if parentKey != "" {
@@ -141,7 +164,7 @@ func buildFilteredFileTree(files []fileChange, indices []int, nested bool) fileT
 			addFileNode(root, files, idx, nested)
 		}
 	} else {
-		for _, side := range []fileSide{sideStaged, sideUnstaged} {
+		for _, side := range []fileSide{sideConflict, sideStaged, sideUnstaged} {
 			var section *rawFileNode
 			for _, idx := range indices {
 				if idx < 0 || idx >= len(files) || files[idx].side != side {
@@ -157,6 +180,9 @@ func buildFilteredFileTree(files []fileChange, indices []int, nested bool) fileT
 	}
 	for _, ch := range root.kids {
 		ch.compact()
+	}
+	if nested {
+		root.sort()
 	}
 	tree := fileTree{nodes: map[string]fileTreeNode{}, kids: map[string][]string{}}
 	for _, ch := range root.kids {

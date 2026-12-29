@@ -177,7 +177,7 @@ func operationReadOnly(action string) bool {
 }
 func operationRequiresConfirm(action string) bool {
 	switch action {
-	case "硬重置", "混合重置", "软重置", "恢复历史文件", "中止操作", "删除 Stash", "弹出 Stash", "应用 Stash", "删除远程", "审阅并丢弃块":
+	case "硬重置", "混合重置", "软重置", "恢复历史文件", "中止操作", "跳过操作", "删除 Stash", "弹出 Stash", "应用 Stash", "删除远程", "审阅并丢弃块":
 		return true
 	}
 	return false
@@ -261,8 +261,10 @@ func operationHint(action string) string {
 		return tr("删除所选 Stash；请先确认其中的改动已经保存。")
 	case "中止操作":
 		return tr("中止当前 Git 操作。冲突解决期间的修改可能被撤销。")
+	case "跳过操作":
+		return tr("跳过当前冲突提交并继续操作。冲突解决期间的修改将被丢弃。")
 	case "继续操作":
-		return tr("先在编辑器解决冲突，再从工作区菜单暂存已解决文件，最后继续操作。")
+		return tr("所有冲突解决并暂存后，继续完成当前 Git 操作。")
 	case "审阅并丢弃块":
 		return tr("仅撤销工作区中选中的改动行或改动块，不会修改暂存区。")
 	}
@@ -290,6 +292,11 @@ func (a *app) operationModal() {
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.state != "" {
 			ui.Text(tr(operationDisplayName(d.state)) + tr(" 进行中")).Style(style.TextColor(style.Palette.Warning))
+		}
+		if (d.action == "中止操作" || d.action == "跳过操作") && d.repo != "" {
+			if t := a.tabByPath(d.repo); t != nil && t.hasUnsavedConflictDrafts() {
+				ui.Text(tr("当前存在未保存的冲突解决草稿，继续执行将丢弃这些草稿。")).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+			}
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.target != "" {
@@ -591,7 +598,7 @@ func (a *app) runOperation() {
 		var discardedIndex string
 		if d.repo != "" && e != nil {
 			err = e
-		} else if state != "" && d.action != "继续操作" && d.action != "中止操作" && d.action != "外部合并工具" && !operationReadOnly(d.action) {
+		} else if state != "" && d.action != "继续操作" && d.action != "中止操作" && d.action != "跳过操作" && d.action != "外部合并工具" && !operationReadOnly(d.action) {
 			err = fmt.Errorf("请先完成或中止 %s", state)
 		} else if d.action == "审阅并丢弃块" {
 			discardedPatch, err = applyWorktreeHunkDiscardWithPatch(ctx, d.repo, d.path, d.patch, d.hunk, d.selectedLines)
@@ -629,9 +636,12 @@ func (a *app) runOperation() {
 				} else {
 					a.pendingToast = fmt.Sprintf("%s完成", d.action)
 				}
-				if d.action == "审阅并暂存" || d.action == "审阅并取消暂存" || d.action == "审阅并丢弃块" {
+				if d.action == "审阅并暂存" || d.action == "审阅并取消暂存" || d.action == "审阅并丢弃块" || d.action == "继续操作" || d.action == "中止操作" || d.action == "跳过操作" {
 					a.showOperation = false
 					a.op.releasePatch()
+				}
+				if t := a.tabByPath(d.repo); t != nil && (d.action == "继续操作" || d.action == "中止操作" || d.action == "跳过操作") {
+					t.clearAllConflictSessions()
 				}
 			}
 			if t := a.tabByPath(d.repo); t != nil && !operationReadOnly(d.action) {

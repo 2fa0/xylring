@@ -171,7 +171,7 @@ After a rebuild, offline tabs can switch to a running container with the same na
 - [x] Local Docker container repositories (browse, stage, commit)
 - [x] Command palette (`⌘K` / `Ctrl+K`), quick file open (`⌘P` / `Ctrl+P` with `path:line`), repository content search (`⌘⇧F` / `Ctrl+Shift+F`), and shortcut cheatsheet
 - [x] Read-only Reflog browsing with recovery branch creation, Review Mode (unified Diff / Source / Blame single-file reader, `⌘[`/`⌘]` navigation history, `Ctrl+Tab` quick toggle, repository tree `⌘⇧E` / `Ctrl+Shift+E`)
-- [x] Review inbox, worktree overview (overlapping file detection & offline isolation), in-app text conflict resolution, and commit squash with backup refs
+- [x] Review inbox, worktree overview (overlapping file detection & offline isolation), inline merge conflict resolution in Review Mode (block-by-block/batch actions, special conflict decision cards, and operation progress banner), and commit squash with backup refs
 - [x] Undoable discards, branch-switch guard, cross-repo annual report, and floating details pane
 - [ ] Interactive Rebase UI (Reorder, Drop)
 - [ ] Linux desktop support (X11 / Wayland)
