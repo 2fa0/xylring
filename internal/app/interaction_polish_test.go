@@ -96,7 +96,7 @@ func TestFileRowStageClickDoesNotOpenDiffAndRightClickTargetsExactRowKey(t *test
 					t.Fatalf("clicking stage checkbox unexpectedly toggled diffOpen: %v -> %v", beforeDiffOpen, tab.diffOpen)
 				}
 				// Wait for the stage operation to finish and restore repo state for next subtest.
-				waitUpdates(t, updates, func() bool { return !tab.commitBusy })
+				waitUpdates(t, updates, func() bool { return !tab.commitBusy && !a.repoStageQueueBusy(tab) && !tab.compareLoading })
 				git("reset", "HEAD", "--", "both.txt")
 				os.WriteFile(bothPath, []byte("staged\n"), 0o600)
 				git("add", "both.txt")
@@ -483,11 +483,14 @@ func TestWorktreeStageAdvancesSelectionInSectionAndGuardsDoubleClick(t *testing.
 	}
 	// Stage a.txt: selection advances to b.txt in the unstaged section.
 	a.stageWorktreeFile(tab, "a.txt")
-	// While stage is in flight, a second click must be ignored.
-	if a.allowStageButtonClick(tab, tab.compareFiles[1].rowKey()) {
-		t.Fatal("expected in-flight stage guard to block concurrent stage click")
+	// With serialized per-index stage queueing, another file can enqueue while a.txt is in flight,
+	// while exclusive writes (commitBusy) still block stage clicks.
+	if !a.allowStageButtonClick(tab, tab.compareFiles[1].rowKey()) {
+		t.Fatal("expected serialized stage queue to accept click on another file while a.txt is in flight")
 	}
-	waitUpdates(t, updates, func() bool { return !tab.commitBusy && tab.stageInFlightKey == "" && !tab.compareLoading && !tab.diffLoading })
+	waitUpdates(t, updates, func() bool {
+		return !tab.commitBusy && !a.repoStageQueueBusy(tab) && !tab.compareLoading && !tab.diffLoading
+	})
 	if tab.fileSel < 0 || tab.compareFiles[tab.fileSel].path != "b.txt" || tab.compareFiles[tab.fileSel].side != sideUnstaged {
 		t.Fatalf("after staging a.txt expected unstaged b.txt, got sel=%d files=%+v", tab.fileSel, tab.compareFiles)
 	}

@@ -768,6 +768,9 @@ func reviewPrefetchWorktreeFileTooLarge(repoPath string, target reviewFileTarget
 }
 
 func (a *app) scheduleReviewPrefetch(tab *repoTab) {
+	a.prefetchReviewNeighbors(tab, make(map[reviewCacheKey]bool, 2))
+}
+func (a *app) prefetchReviewNeighbors(tab *repoTab, attempted map[reviewCacheKey]bool) {
 	if a.reviewPrefetchDisabled || tab == nil || tab.closed || tab.reader.loading || tab.reader.errText != "" || tab.reader.note != "" {
 		return
 	}
@@ -831,7 +834,7 @@ func (a *app) scheduleReviewPrefetch(tab *repoTab) {
 			continue
 		}
 		candKey := a.reviewCacheKeyFor(tab, candTarget, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
-		if cache.has(candKey) {
+		if attempted[candKey] || cache.has(candKey) {
 			continue
 		}
 		if pf := tab.reader.prefetchInFlight; pf != nil && pf.key == candKey {
@@ -851,6 +854,7 @@ func (a *app) scheduleReviewPrefetch(tab *repoTab) {
 			done:   make(chan struct{}),
 		}
 		tab.reader.prefetchInFlight = pf
+		attempted[candKey] = true
 		cache.metrics.started++
 
 		fetch := a.fetchReviewCacheEntry
@@ -883,7 +887,7 @@ func (a *app) scheduleReviewPrefetch(tab *repoTab) {
 					tab.reader.ensureCache().metrics.completed++
 				}
 				// After directional neighbor finishes, prefetch the opposite neighbor if uncached.
-				a.scheduleReviewPrefetch(tab)
+				a.prefetchReviewNeighbors(tab, attempted)
 			})
 		}()
 		return
@@ -967,7 +971,23 @@ func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target
 			entry.sizeBytes = int64(len(data))
 			return entry
 		}
-		entry.stamp = fileContentStamp(&fileDiffSource{new: data})
+		// Source and diff share a two-sided review stamp.
+		if !target.compareActive && target.historySnapshotKind == "" {
+			old, newData := []byte(nil), data
+			var stampNote string
+			var stampErr error
+			if target.status == "D" {
+				old, newData = data, nil
+			} else if target.currentSide == reviewSideOld {
+				old = data
+				newData, stampNote, stampErr = readReviewVersion(ctx, repoPath, target.targetRev)
+			} else if target.status != "A" && target.status != "?" {
+				old, stampNote, stampErr = readReviewVersion(ctx, repoPath, target.baseRev)
+			}
+			if stampErr == nil && stampNote == "" {
+				entry.stamp = fileContentStamp(&fileDiffSource{old: old, new: newData})
+			}
+		}
 		entry.sourceData = data
 		entry.sizeBytes = int64(len(data))
 		return entry
@@ -1013,13 +1033,8 @@ func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry
 	}
 	if !target.compareActive && target.historySnapshotKind == "" {
 		stamp := entry.stamp
-		if stamp == "" {
-			switch target.view {
-			case reviewViewDiff:
-				stamp = fileContentStamp(&fileDiffSource{old: entry.oldData, new: entry.newData})
-			case reviewViewSource:
-				stamp = fileContentStamp(&fileDiffSource{new: entry.sourceData})
-			}
+		if stamp == "" && target.view == reviewViewDiff {
+			stamp = fileContentStamp(&fileDiffSource{old: entry.oldData, new: entry.newData})
 		}
 		if stamp != "" {
 			tab.applyFileStamp(target.fileIdentityKey(), stamp)

@@ -125,7 +125,13 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	t.publishCommitRows()
 	prevWorktree := t.worktreeFiles
 	t.worktreeFiles = files
-	if !same && t.reviewCtx == "worktree" && len(t.reviewed) != 0 {
+	if !same {
+		cur, ok := t.nav.currentEntry()
+		if !t.worktree || !a.isReviewMode(t) || !ok || cur.source.kind != reviewSourceWorktree {
+			t.reader.cancelPrefetch()
+			t.reader.ensureCache().invalidateLiveEntries(t.nav.repoKey, nil)
+			t.nav.bumpDataRev()
+		}
 		a.reverifyReviewedWorktreeChanges(t, prevWorktree, files)
 	}
 	if !same {
@@ -228,7 +234,13 @@ func (a *app) loadWorktreeStatus(t *repoTab, open bool) {
 			if t.closed || t.generation != gen {
 				return
 			}
-			t.stageInFlightKey = ""
+			if !a.repoStageQueueRunning(t) {
+				t.stageInFlightKey = ""
+				if len(t.pendingStageOps) > 0 {
+					clear(t.pendingStageOps)
+					t.bumpPendingStageRev()
+				}
+			}
 			if err != nil {
 				if open {
 					t.compareErr = err.Error()
@@ -357,110 +369,419 @@ func nextWorktreeRestoreKey(files []fileChange, actedKey string) string {
 	return moved.rowKey()
 }
 
-func (a *app) stageWorktreeFile(t *repoTab, path string) {
-	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy || t.stageInFlightKey != "")) {
+type stageOpKind uint8
+
+const (
+	stageOpNone stageOpKind = iota
+	stageOpStage
+	stageOpUnstage
+)
+
+type worktreeStageOp struct {
+	tab           *repoTab
+	tabGen        int
+	repoPath      string
+	indexKey      string
+	kind          stageOpKind
+	rowKey        string
+	path          string
+	paths         []string
+	stamp         reviewWriteStamp
+	worktreeVer   string
+	hasCompareRow bool
+	afterSamePath bool
+	expectedIndex string
+	oldPath       string
+}
+
+type worktreeStageQueue struct {
+	indexKey    string
+	running     bool
+	active      *worktreeStageOp
+	pending     []*worktreeStageOp
+	writeID     int
+	refreshTabs map[*repoTab]bool
+}
+
+func (t *repoTab) isStagePending(rowKey string) (stageOpKind, bool) {
+	if t == nil || len(t.pendingStageOps) == 0 {
+		return stageOpNone, false
+	}
+	k, ok := t.pendingStageOps[rowKey]
+	return k, ok && k != stageOpNone
+}
+
+func (t *repoTab) hasPendingStageOps() bool {
+	return t != nil && (len(t.pendingStageOps) > 0 || t.stageInFlightKey != "")
+}
+
+func (t *repoTab) bumpPendingStageRev() {
+	if t != nil && t.pendingStageRev != nil {
+		t.pendingStageRev.Set(t.pendingStageRev.Peek() + 1)
+	}
+}
+
+func (a *app) repoStageQueueRunning(t *repoTab) bool {
+	if t == nil || a.stageQueues == nil {
+		return false
+	}
+	q := a.stageQueues[canonicalWorktreeKey(t.path)]
+	return q != nil && (q.running || len(q.pending) > 0)
+}
+
+func (a *app) repoStageQueueBusy(t *repoTab) bool {
+	if t == nil {
+		return false
+	}
+	return t.hasPendingStageOps() || a.repoStageQueueRunning(t)
+}
+
+func (a *app) enqueueWorktreeStage(t *repoTab, f fileChange, kind stageOpKind, rowKey string) bool {
+	if a.write.busy || t == nil || t.closed || t.unavailable || t.commitBusy || t.pullBusy || f.path == "" {
+		return false
+	}
+	if a.isReviewMode(t) && !a.canWriteInReview(t) {
+		return false
+	}
+	if rowKey == "" {
+		side := sideUnstaged
+		if kind == stageOpUnstage {
+			side = sideStaged
+		}
+		rowKey = fileChange{path: f.path, side: side}.rowKey()
+	}
+	_, curRow, hasRow := t.findCompareFileByKey(rowKey)
+	base := f
+	if !hasRow {
+		for _, row := range expandWorktreeRows(t.worktreeFiles) {
+			if row.rowKey() == rowKey {
+				base = row
+				break
+			}
+		}
+	}
+	if hasRow {
+		base = curRow
+	}
+	paths := []string{base.path}
+	if kind == stageOpUnstage && base.status == "R" && base.oldPath != "" {
+		paths = append(paths, base.oldPath)
+	}
+	indexKey := canonicalWorktreeKey(t.path)
+	op := &worktreeStageOp{
+		tab:           t,
+		tabGen:        t.generation,
+		repoPath:      t.path,
+		indexKey:      indexKey,
+		kind:          kind,
+		rowKey:        rowKey,
+		path:          base.path,
+		paths:         paths,
+		stamp:         captureReviewWriteStamp(t, base),
+		worktreeVer:   base.worktreeVersion,
+		hasCompareRow: hasRow,
+		oldPath:       base.oldPath,
+	}
+	if a.stageQueues == nil {
+		a.stageQueues = make(map[string]*worktreeStageQueue)
+	}
+	q := a.stageQueues[indexKey]
+	if q == nil {
+		q = &worktreeStageQueue{indexKey: indexKey}
+		a.stageQueues[indexKey] = q
+	}
+	if t.pendingStageOps == nil {
+		t.pendingStageOps = make(map[string]stageOpKind)
+	}
+
+	// 1) Coalesce against unstarted queued ops targeting the same path and base.
+	for i, p := range q.pending {
+		if p.tab != t || p.path != op.path {
+			continue
+		}
+		if p.rowKey != op.rowKey || p.stamp != op.stamp || p.worktreeVer != op.worktreeVer {
+			return false
+		}
+		if p.kind == op.kind {
+			return true
+		}
+		if p.kind != op.kind && p.stamp.head == op.stamp.head && p.stamp.indexVersion == op.stamp.indexVersion {
+			q.pending = slices.Delete(q.pending, i, i+1)
+			if q.active != nil && q.active.tab == t && q.active.path == op.path {
+				t.pendingStageOps[q.active.rowKey] = q.active.kind
+			} else {
+				delete(t.pendingStageOps, p.rowKey)
+				delete(t.pendingStageOps, op.rowKey)
+			}
+			t.bumpPendingStageRev()
+			return true
+		}
+	}
+
+	// 2) Handle overlap with currently in-flight op on the same path.
+	if q.active != nil && q.active.tab == t && q.active.path == op.path {
+		if q.active.kind == op.kind && q.active.rowKey == op.rowKey {
+			return true
+		}
+		if q.active.kind != op.kind {
+			// Reversing a whole-file write cannot restore a partial index.
+			if q.active.rowKey != rowKey || q.active.stamp != op.stamp || q.active.worktreeVer != op.worktreeVer {
+				return false
+			}
+			for _, other := range t.compareFiles {
+				if other.path == op.path && other.side != base.side {
+					return false
+				}
+			}
+			op.afterSamePath = true
+			q.pending = append(q.pending, op)
+			t.pendingStageOps[op.rowKey] = op.kind
+			t.bumpPendingStageRev()
+			return true
+		}
+	}
+
+	q.pending = append(q.pending, op)
+	t.pendingStageOps[op.rowKey] = op.kind
+	t.bumpPendingStageRev()
+	if !q.running {
+		a.drainWorktreeStageQueue(q)
+	}
+	return true
+}
+
+// Check disk immediately before running a queued command. The UI may not
+// have received the filesystem event yet.
+func (op *worktreeStageOp) validateDisk(ctx context.Context) error {
+	stale := errors.New(tr("文件状态已变化，已自动刷新"))
+	head, err := resolveCommit(ctx, op.repoPath, "HEAD")
+	if head != op.stamp.head || (err != nil && head != zeroHash) {
+		return stale
+	}
+	if err != nil {
+		if _, err := runGit(ctx, op.repoPath, "symbolic-ref", "-q", "HEAD"); err != nil {
+			return stale
+		}
+	}
+	if !op.hasCompareRow && op.worktreeVer == "" && op.stamp.indexVersion == "" {
+		return stale
+	}
+	var files []fileChange
+	if isDockerRepoPath(op.repoPath) {
+		files, err = worktreeStatus(ctx, op.repoPath)
+	} else {
+		// Preserve rename detection but fingerprint only the requested path.
+		raw, readErr := runGit(ctx, op.repoPath, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+		if readErr != nil {
+			return readErr
+		}
+		for _, f := range parsePorcelainZ(raw) {
+			if f.path != op.path {
+				continue
+			}
+			paths := []string{f.path}
+			if f.oldPath != "" && f.oldPath != f.path {
+				paths = append(paths, f.oldPath)
+			}
+			versions := worktreeIndexVersions(ctx, op.repoPath, paths)
+			f.indexVersion = versions[f.path]
+			if len(paths) > 1 {
+				f.indexVersion += "\x00" + versions[f.oldPath]
+			}
+			if op.kind == stageOpStage {
+				f.worktreeVersion, _, _, _ = fingerprintWorktreeFile(op.repoPath, f.path, make([]byte, 64<<10), false)
+			}
+			files = append(files, f)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	for _, row := range expandWorktreeRows(files) {
+		if row.path != op.path || row.extra == "冲突" {
+			continue
+		}
+		if op.afterSamePath {
+			if (row.side == sideStaged) != (op.kind == stageOpUnstage) || row.indexVersion != op.expectedIndex {
+				continue
+			}
+		} else if row.rowKey() != op.rowKey || row.status != op.stamp.status || row.oldPath != op.oldPath || row.indexVersion != op.stamp.indexVersion {
+			continue
+		}
+		if op.kind == stageOpStage && row.worktreeVersion != op.worktreeVer {
+			return stale
+		}
+		return nil
+	}
+	return stale
+}
+
+func (a *app) drainWorktreeStageQueue(q *worktreeStageQueue) {
+	for len(q.pending) > 0 {
+		op := q.pending[0]
+		q.pending = q.pending[1:]
+		t := op.tab
+		if t == nil || t.closed || t.generation != op.tabGen || canonicalWorktreeKey(t.path) != op.indexKey || t.head != op.stamp.head {
+			if t != nil {
+				delete(t.pendingStageOps, op.rowKey)
+				t.bumpPendingStageRev()
+			}
+			continue
+		}
+		if !op.afterSamePath && op.hasCompareRow {
+			_, cur, found := t.findCompareFileByKey(op.rowKey)
+			stale := !found || cur.status != op.stamp.status || cur.indexVersion != op.stamp.indexVersion
+			if !stale && op.kind == stageOpStage && cur.worktreeVersion != op.worktreeVer {
+				stale = true
+			}
+			if stale {
+				delete(t.pendingStageOps, op.rowKey)
+				t.bumpPendingStageRev()
+				t.notice = tr("文件状态已变化，已自动刷新")
+				a.pendingToast = t.notice
+				if q.refreshTabs == nil {
+					q.refreshTabs = make(map[*repoTab]bool)
+				}
+				q.refreshTabs[t] = true
+				continue
+			}
+		}
+		actionName := "暂存文件"
+		writeLabel := "正在暂存文件"
+		errPrefix := "暂存失败: "
+		if op.kind == stageOpUnstage {
+			actionName = "取消暂存"
+			writeLabel = "正在取消暂存"
+			errPrefix = "取消暂存失败: "
+		}
+		rec, ok := a.beginRepoWrite(t, actionName)
+		if !ok {
+			delete(t.pendingStageOps, op.rowKey)
+			t.bumpPendingStageRev()
+			continue
+		}
+
+		q.running = true
+		q.active = op
+		t.stageInFlightKey = op.rowKey
+		if q.writeID == 0 {
+			q.writeID = a.startGitWrite(writeLabel)
+		}
+		repoPath := op.repoPath
+		kind := op.kind
+		path := op.path
+		paths := append([]string(nil), op.paths...)
+		execFn := a.stageExecFn
+		go func() {
+			ctx, cancel := writeContext(repoPath, 10*time.Second)
+			defer cancel()
+			err := op.validateDisk(ctx)
+			if err == nil {
+				if execFn != nil {
+					err = execFn(ctx, repoPath, kind, paths)
+				} else if kind == stageOpUnstage {
+					err = unstageFile(ctx, repoPath, paths...)
+				} else {
+					err = stageFile(ctx, repoPath, path)
+				}
+			}
+			var postIndex string
+			if err == nil {
+				versions := worktreeIndexVersions(ctx, repoPath, paths)
+				postIndex = versions[path]
+				if len(paths) > 1 {
+					postIndex += "\x00" + versions[paths[1]]
+				}
+			}
+			a.post(func() {
+				a.finishDockerWrite(rec, err)
+				q.active = nil
+				for _, pending := range q.pending {
+					if pending.afterSamePath && pending.path == op.path && pending.tab == t {
+						pending.expectedIndex = postIndex
+					}
+				}
+				if q.refreshTabs == nil {
+					q.refreshTabs = make(map[*repoTab]bool)
+				}
+				if err != nil {
+					clear(t.pendingStageOps)
+					t.stageInFlightKey = ""
+					t.bumpPendingStageRev()
+					// Drop remaining queued ops for this tab on failure and resync real index state.
+					kept := q.pending[:0]
+					for _, rem := range q.pending {
+						if rem.tab != t {
+							kept = append(kept, rem)
+						}
+					}
+					q.pending = kept
+					q.refreshTabs[t] = true
+					a.setBannerErr(errPrefix, err, repoPath)
+					a.drainWorktreeStageQueue(q)
+					return
+				}
+				if !t.closed && t.generation == op.tabGen && t.worktree {
+					if t.fileSel < 0 || (t.fileSel < len(t.compareFiles) && t.compareFiles[t.fileSel].rowKey() == op.rowKey) {
+						if next := nextWorktreeRestoreKey(t.compareFiles, op.rowKey); next != "" {
+							t.restoreFile = next
+						}
+					}
+				}
+				q.refreshTabs[t] = true
+				a.drainWorktreeStageQueue(q)
+			})
+		}()
 		return
 	}
-	if t == nil || path == "" || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
+
+	// Queue drained.
+	q.running = false
+	q.active = nil
+	if q.writeID != 0 {
+		a.finishGitWrite(q.writeID)
+		q.writeID = 0
+	}
+	tabs := q.refreshTabs
+	q.refreshTabs = nil
+	for t := range tabs {
+		if t == nil {
+			continue
+		}
+		if t.closed {
+			t.stageInFlightKey = ""
+			clear(t.pendingStageOps)
+			continue
+		}
+		a.refreshWorktree(t)
+		if t.worktree {
+			a.showWorktree(t)
+		}
+	}
+}
+
+func (a *app) stageWorktreeFile(t *repoTab, path string) {
+	if t == nil || path == "" {
 		return
 	}
 	actedKey := fileChange{path: path, side: sideUnstaged}.rowKey()
-	t.commitBusy = true
-	t.stageInFlightKey = actedKey
-	rec, ok := a.beginRepoWrite(t, "暂存文件")
-	if !ok {
-		t.commitBusy = false
-		t.stageInFlightKey = ""
-		return
+	f := fileChange{path: path, side: sideUnstaged}
+	if _, cur, ok := t.findCompareFileByKey(actedKey); ok {
+		f = cur
 	}
-	w := a.startGitWrite("正在暂存文件")
-	repoPath := t.path
-	go func() {
-		ctx, cancel := writeContext(repoPath, 10*time.Second)
-		defer cancel()
-		err := stageFile(ctx, repoPath, path)
-		if err != nil {
-			a.post(func() {
-				a.finishDockerWrite(rec, err)
-				a.finishGitWrite(w)
-				t.commitBusy = false
-				t.stageInFlightKey = ""
-				a.setBannerErr("暂存失败: ", err, repoPath)
-			})
-			return
-		}
-		a.post(func() {
-			a.finishDockerWrite(rec, nil)
-			a.finishGitWrite(w)
-			t.commitBusy = false
-			if t.worktree && (t.fileSel < 0 || (t.fileSel < len(t.compareFiles) && t.compareFiles[t.fileSel].rowKey() == actedKey)) {
-				if next := nextWorktreeRestoreKey(t.compareFiles, actedKey); next != "" {
-					t.restoreFile = next
-				}
-			}
-			a.refreshWorktree(t)
-			if t.worktree {
-				a.showWorktree(t)
-			}
-		})
-	}()
+	a.enqueueWorktreeStage(t, f, stageOpStage, actedKey)
 }
 
 func (a *app) unstageWorktreeFile(t *repoTab, f fileChange) {
-	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy || t.stageInFlightKey != "")) {
+	if t == nil || f.path == "" {
 		return
-	}
-	if t == nil || f.path == "" || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
-		return
-	}
-	paths := []string{f.path}
-	if f.status == "R" && f.oldPath != "" {
-		paths = append(paths, f.oldPath)
 	}
 	actedKey := fileChange{path: f.path, side: sideStaged}.rowKey()
-	t.commitBusy = true
-	t.stageInFlightKey = actedKey
-	rec, ok := a.beginRepoWrite(t, "取消暂存")
-	if !ok {
-		t.commitBusy = false
-		t.stageInFlightKey = ""
-		return
-	}
-	w := a.startGitWrite("正在取消暂存")
-	repoPath := t.path
-	go func() {
-		ctx, cancel := writeContext(repoPath, 10*time.Second)
-		defer cancel()
-		err := unstageFile(ctx, repoPath, paths...)
-		if err != nil {
-			a.post(func() {
-				a.finishDockerWrite(rec, err)
-				a.finishGitWrite(w)
-				t.commitBusy = false
-				t.stageInFlightKey = ""
-				a.setBannerErr("取消暂存失败: ", err, repoPath)
-			})
-			return
-		}
-		a.post(func() {
-			a.finishDockerWrite(rec, nil)
-			a.finishGitWrite(w)
-			t.commitBusy = false
-			if t.worktree && (t.fileSel < 0 || (t.fileSel < len(t.compareFiles) && t.compareFiles[t.fileSel].rowKey() == actedKey)) {
-				if next := nextWorktreeRestoreKey(t.compareFiles, actedKey); next != "" {
-					t.restoreFile = next
-				}
-			}
-			a.refreshWorktree(t)
-			if t.worktree {
-				a.showWorktree(t)
-			}
-		})
-	}()
+	a.enqueueWorktreeStage(t, f, stageOpUnstage, actedKey)
 }
 
 func (a *app) stageAllWorktree(t *repoTab) {
-	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy)) {
+	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy || a.repoStageQueueBusy(t))) {
 		return
 	}
 	if t == nil || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
@@ -499,7 +820,7 @@ func (a *app) stageAllWorktree(t *repoTab) {
 }
 
 func (a *app) unstageAllWorktree(t *repoTab) {
-	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy)) {
+	if a.write.busy || (t != nil && (t.commitBusy || t.pullBusy || a.repoStageQueueBusy(t))) {
 		return
 	}
 	if t == nil || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
@@ -594,7 +915,7 @@ func (a *app) runDiscardWorktreeFile(t *repoTab, f fileChange) {
 	if t == nil || t.unavailable || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
 		return
 	}
-	if a.write.busy || t.commitBusy || t.pullBusy {
+	if a.write.busy || t.commitBusy || t.pullBusy || a.repoStageQueueBusy(t) {
 		return
 	}
 	a.discardMu.Lock()
@@ -645,7 +966,7 @@ func (a *app) runCommitWorktree(t *repoTab) {
 	if t == nil || t.unavailable || (a.isReviewMode(t) && !a.canWriteInReview(t)) {
 		return
 	}
-	if a.write.busy || t.commitBusy || t.pullBusy || (t.commitAmend && t.pushBusy) {
+	if a.write.busy || t.commitBusy || t.pullBusy || a.repoStageQueueBusy(t) || (t.commitAmend && t.pushBusy) {
 		return
 	}
 	msg := strings.TrimSpace(t.commitMsg)
@@ -760,7 +1081,7 @@ func (a *app) canCommitWorktree(t *repoTab) bool {
 	if t.sourceMode || !t.worktree || t.comparison != nil || t.inspecting != zeroHash {
 		return false
 	}
-	if a.write.busy || t.commitBusy || t.pullBusy || (t.commitAmend && t.pushBusy) {
+	if a.write.busy || t.commitBusy || t.pullBusy || a.repoStageQueueBusy(t) || (t.commitAmend && t.pushBusy) {
 		return false
 	}
 	if strings.TrimSpace(t.commitMsg) == "" {
@@ -1012,33 +1333,67 @@ func (a *app) worktreeStageCheckbox(t *repoTab, f fileChange, keyPrefix string) 
 		return
 	}
 	// 一行只属于一侧：已暂存的行勾上，未暂存的行空着，点一下就是那一侧的操作。
-	staged := f.side == sideStaged
-	label, tip := "暂存文件", "未暂存 (点击暂存)"
-	if staged {
-		label, tip = "取消暂存", "已暂存 (点击取消暂存)"
-	}
-	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-	btn := ui.ButtonBase().Key(key).
-		Style(s.Width(14), s.Height(14), s.Radius(3), s.Cursor(s.CursorPointer), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Label(tr(label)).Tooltip(trMessage(tip)).
-		Style(colorMotion())
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if staged {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		btn.Style(s.Background(s.Palette.Accent.Alpha(0.18))).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.6)))
-	} else {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		btn.Style(s.BorderWidth(1), s.BorderColor(s.Palette.TextMuted.Alpha(0.55)),
-			s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.TextMuted)))
-	}
-	btn.Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if staged {
-			ui.Icon(iconCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent))
-		}
-	})
 	rowKey := f.rowKey()
+	staged := f.side == sideStaged
+	label := "暂存文件"
+	if staged {
+		label = "取消暂存"
+	}
+	pendingState := func() (stageOpKind, bool) {
+		if t.pendingStageRev != nil {
+			_ = t.pendingStageRev.Get()
+		}
+		return t.isStagePending(rowKey)
+	}
+	effectiveChecked := func() bool {
+		if k, ok := pendingState(); ok {
+			return k == stageOpStage
+		}
+		return staged
+	}
+	btn := ui.ButtonBase().Key(key).
+		Style(s.Width(14), s.Height(14), s.Radius(3), s.Cursor(s.CursorPointer), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).
+		Label(tr(label)).
+		Tooltip(func() string {
+			if k, ok := pendingState(); ok {
+				if k == stageOpStage {
+					return tr("正在暂存 (点击撤销)")
+				}
+				return tr("正在取消暂存 (点击撤销)")
+			}
+			if staged {
+				return trMessage("已暂存 (点击取消暂存)")
+			}
+			return trMessage("未暂存 (点击暂存)")
+		}).
+		Style(colorMotion()).
+		Style(
+			s.Opacity(func() float32 {
+				if _, ok := pendingState(); ok {
+					return 0.6
+				}
+				return 1
+			}),
+			s.Background(func() s.Color {
+				if effectiveChecked() {
+					return s.Palette.Accent.Alpha(0.18)
+				}
+				return s.RGBA(0, 0, 0, 0)
+			}),
+			s.BorderWidth(1),
+			s.BorderColor(func() s.Color {
+				if effectiveChecked() {
+					return s.Palette.Accent.Alpha(0.6)
+				}
+				return s.Palette.TextMuted.Alpha(0.55)
+			}),
+			s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.TextMuted)),
+		)
+	btn.Children(func() {
+		ui.Show(effectiveChecked, func() {
+			ui.Icon(iconCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent))
+		})
+	})
 	a.bindStageButtonPointer(btn, t, rowKey)
 	btn.OnClick(func() {
 		if !a.allowStageButtonClick(t, rowKey) {
@@ -1046,6 +1401,14 @@ func (a *app) worktreeStageCheckbox(t *repoTab, f fileChange, keyPrefix string) 
 		}
 		_, cur, ok := t.findCompareFileByKey(rowKey)
 		if !ok {
+			return
+		}
+		if pendKind, isPending := t.isStagePending(rowKey); isPending {
+			if pendKind == stageOpStage {
+				a.enqueueWorktreeStage(t, cur, stageOpUnstage, rowKey)
+			} else {
+				a.enqueueWorktreeStage(t, cur, stageOpStage, rowKey)
+			}
 			return
 		}
 		if cur.side == sideStaged {
@@ -1094,7 +1457,7 @@ func (a *app) allowStageButtonClick(t *repoTab, rowKey string) bool {
 	}
 	t.stageBlockDoubleClick = false
 	t.stagePressKey = ""
-	if t.stageInFlightKey != "" || t.commitBusy || t.pullBusy || a.write.busy {
+	if t.commitBusy || t.pullBusy || a.write.busy {
 		return false
 	}
 	return true

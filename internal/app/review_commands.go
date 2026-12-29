@@ -361,25 +361,30 @@ func (a *app) reviewMarkViewedAndNextUnread(tab *repoTab) bool {
 
 // reviewToggleStageCurrentFile stages or unstages the current worktree file ('s').
 func (a *app) reviewToggleStageCurrentFile(tab *repoTab) bool {
-	if a.stageKeyRepeat || !a.isReviewMode(tab) || !a.canWriteInReview(tab) || tab.pullBusy || tab.stageInFlightKey != "" {
+	if a.stageKeyRepeat || !a.isReviewMode(tab) || !a.canWriteInReview(tab) || tab.pullBusy {
 		return false
 	}
 	cur, ok := tab.nav.currentEntry()
 	if !ok || cur.mode != workspaceModeReview || cur.source.kind != reviewSourceWorktree {
 		return false
 	}
-	_, fc, found := tab.findCompareFileByKey(cur.target.fileIdentityKey())
+	rowKey := cur.target.fileIdentityKey()
+	_, fc, found := tab.findCompareFileByKey(rowKey)
 	if !found || fc.extra == "冲突" {
 		return false
+	}
+	if pendKind, isPending := tab.isStagePending(rowKey); isPending {
+		if pendKind == stageOpStage {
+			return a.enqueueWorktreeStage(tab, fc, stageOpUnstage, rowKey)
+		}
+		return a.enqueueWorktreeStage(tab, fc, stageOpStage, rowKey)
 	}
 	stamp := captureReviewWriteStamp(tab, fc)
 	if !a.verifyReviewWriteStamp(tab, stamp) {
 		return false
 	}
 	if fc.side == sideStaged {
-		a.unstageWorktreeFile(tab, fc)
-	} else {
-		a.stageWorktreeFile(tab, fc.path)
+		return a.enqueueWorktreeStage(tab, fc, stageOpUnstage, rowKey)
 	}
-	return true
+	return a.enqueueWorktreeStage(tab, fc, stageOpStage, rowKey)
 }

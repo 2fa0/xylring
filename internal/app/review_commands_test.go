@@ -348,12 +348,12 @@ func TestReviewStageShortcutGuards(t *testing.T) {
 	}
 	a.stageKeyRepeat = false
 
-	// In-flight stage or pullBusy: 's' must be blocked.
-	tab.stageInFlightKey = tab.compareFiles[1].rowKey()
+	// Exclusive write (commitBusy) or pullBusy: 's' must be blocked.
+	tab.commitBusy = true
 	if a.reviewToggleStageCurrentFile(tab) {
-		t.Fatalf("s must be disabled while stageInFlightKey is set")
+		t.Fatalf("s must be disabled while commitBusy is true")
 	}
-	tab.stageInFlightKey = ""
+	tab.commitBusy = false
 	tab.pullBusy = true
 	if a.reviewToggleStageCurrentFile(tab) {
 		t.Fatalf("s must be disabled while pullBusy is true")

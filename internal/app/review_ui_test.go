@@ -79,9 +79,13 @@ func TestComputeReviewLayoutBreakpoints(t *testing.T) {
 }
 
 func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
+	loop := newTestMainLoop()
 	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
 	a.sidebarHidden = false
 	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
 	tab.loaded = true
 	tab.inspecting = reviewTestHash(1)
 	tab.commits = []commit{{hash: reviewTestHash(1), subject: "feat: init"}}
@@ -129,8 +133,12 @@ func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
 }
 
 func TestReviewEntryDedupAndEmptyCommitGuard(t *testing.T) {
+	loop := newTestMainLoop()
 	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
 	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
 	tab.loaded = true
 	tab.inspecting = reviewTestHash(1)
 	tab.commits = []commit{{hash: reviewTestHash(1), subject: "empty commit"}}
@@ -154,8 +162,12 @@ func TestReviewEntryDedupAndEmptyCommitGuard(t *testing.T) {
 }
 
 func TestReviewScreenMountsTopBarAndResponsiveLayout(t *testing.T) {
+	loop := newTestMainLoop()
 	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
 	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
 	tab.loaded = true
 	tab.worktree = true
 	tab.commits = []commit{{hash: reviewTestHash(1), subject: "init"}}
@@ -243,6 +255,7 @@ func TestReviewNarrowRedrawScopePreservesFocusAndScroll(t *testing.T) {
 	loop := newTestMainLoop()
 	counters := &reviewBuildMetrics{}
 	a := newApp()
+	a.fileView = 0
 	a.dispatch = loop.Dispatch
 	a.reviewFetchFn = fetcher.Fetch
 	a.reviewBuildCounters = counters

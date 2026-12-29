@@ -52,7 +52,7 @@ func (a *app) openOperation(action, target, path string) {
 		d.hub = action
 	}
 	if t := a.activeTab(); t != nil {
-		if t.anySyncBusy() || t.commitBusy || (t.unavailable && action != "克隆仓库" && action != "初始化仓库") {
+		if t.anySyncBusy() || t.commitBusy || a.repoStageQueueBusy(t) || (t.unavailable && action != "克隆仓库" && action != "初始化仓库") {
 			return
 		}
 		if isRemoteOperationAction(action) && t.remoteBusy() {
@@ -553,7 +553,7 @@ func (a *app) runOperation() {
 		return
 	}
 	d := a.op
-	if t := a.tabByPath(d.repo); t != nil && (t.commitBusy || t.anySyncBusy() || (isRemoteOperationAction(d.action) && t.remoteBusy())) {
+	if t := a.tabByPath(d.repo); t != nil && (t.commitBusy || a.repoStageQueueBusy(t) || t.anySyncBusy() || (isRemoteOperationAction(d.action) && t.remoteBusy())) {
 		a.op.err = "请等待当前仓库操作完成"
 		return
 	}

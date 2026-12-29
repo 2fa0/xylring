@@ -610,7 +610,7 @@ func TestUnstageWorksBeforeFirstCommit(t *testing.T) {
 
 	// 单个文件：带路径的那条路。
 	a.unstageWorktreeFile(tab, rows[0])
-	waitUpdates(t, updates, func() bool { return !tab.commitBusy })
+	waitUpdates(t, updates, func() bool { return !tab.commitBusy && !a.repoStageQueueBusy(tab) })
 	if tab.commitErr != "" {
 		t.Fatal(tab.commitErr)
 	}

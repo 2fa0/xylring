@@ -125,27 +125,29 @@ type app struct {
 	enterSeen  map[string]map[string]bool
 	// lastGraphTabID / lastGraphWasDiff / exitingDiffTabID 识别从 Diff 退回浏览态
 	// 的那一帧，让右侧浮动文件面板原地静止，避免与左侧图谱动画叠加抖动。
-	lastGraphTabID   int
-	lastGraphWasDiff bool
-	exitingDiffTabID int
-	settingsNavFocus bool
-	windowDialogs       *ui.Signal[windowDialogs]
-	windowDrawer        *ui.Signal[windowDrawer]
-	workspaceView       *ui.Signal[workspaceView]
-	repoOrderRev        *ui.Signal[uint64]
-	repoColorsRev       *ui.Signal[uint64]
-	repoSummaryRev      *ui.Signal[uint64]
-	syncContext         *ui.Context
-	syncCancel          func()
-	rev                 *ui.Signal[uint64]
+	lastGraphTabID         int
+	lastGraphWasDiff       bool
+	exitingDiffTabID       int
+	settingsNavFocus       bool
+	windowDialogs          *ui.Signal[windowDialogs]
+	windowDrawer           *ui.Signal[windowDrawer]
+	workspaceView          *ui.Signal[workspaceView]
+	repoOrderRev           *ui.Signal[uint64]
+	repoColorsRev          *ui.Signal[uint64]
+	repoSummaryRev         *ui.Signal[uint64]
+	syncContext            *ui.Context
+	syncCancel             func()
+	rev                    *ui.Signal[uint64]
 	reviewFetchFn          func(ctx context.Context, repoPath string, target reviewFileTarget, key reviewCacheKey, ignoreWS bool, diffLayout int) *reviewCacheEntry
 	reviewAfterFn          func(d time.Duration, fn func()) (stop func())
 	reviewBuildCounters    *reviewBuildMetrics
 	reviewPrefetchDisabled bool
-	summaryMu        sync.Mutex
-	repoSummaries    map[string]repoSummary
-	summaryRunning   map[string]bool
-	summaryCancel    context.CancelFunc
+	stageQueues            map[string]*worktreeStageQueue
+	stageExecFn            func(ctx context.Context, repoPath string, kind stageOpKind, paths []string) error
+	summaryMu              sync.Mutex
+	repoSummaries          map[string]repoSummary
+	summaryRunning         map[string]bool
+	summaryCancel          context.CancelFunc
 
 	showCompare             bool
 	compareModalOpen        *ui.Signal[bool]
@@ -170,42 +172,42 @@ type app struct {
 	fetch        fetchDialog
 	folderImport folderImportDialog
 
-	sessionLoaded       bool
-	sessionReady        bool
-	sessionRecoveryName string
-	sessionLoadKind     sessionLoadKind
-	sessionLoadErr      error
-	closing             atomic.Bool
-	sessionDone         chan struct{}
-	sessionWrites       chan savedSession
-	restoreCancel       context.CancelFunc
-	restoreDone         chan struct{}
-	lastSession         *savedSession
-	sessionDirty        bool
-	sessionResults      chan error
-	preservedRepos      []savedRepo
-	preservedActive     string
-	preservedFound      []string
-	preservedFoundFrom  string
-	showOperation       bool
-	op                  repoOperation
-	opCancel            context.CancelFunc
-	showDiscard         bool
-	showCheckoutGuard   bool
-	checkoutGuard       checkoutGuardDialog
-	undo                undoToastState
-	discardMu           sync.Mutex
-	discard             discardDialog
-	showWorktreeRemove  bool
-	wtRemove            worktreeDialog
-	wtProbing           map[string]bool
-	wtProbedAt          map[string]time.Time
-	showPush            bool
-	push                pushDialog
-	annual              annualView
-	showBoard           bool
-	board               boardState
-	quitGuard           closeGuardState
+	sessionLoaded          bool
+	sessionReady           bool
+	sessionRecoveryName    string
+	sessionLoadKind        sessionLoadKind
+	sessionLoadErr         error
+	closing                atomic.Bool
+	sessionDone            chan struct{}
+	sessionWrites          chan savedSession
+	restoreCancel          context.CancelFunc
+	restoreDone            chan struct{}
+	lastSession            *savedSession
+	sessionDirty           bool
+	sessionResults         chan error
+	preservedRepos         []savedRepo
+	preservedActive        string
+	preservedFound         []string
+	preservedFoundFrom     string
+	showOperation          bool
+	op                     repoOperation
+	opCancel               context.CancelFunc
+	showDiscard            bool
+	showCheckoutGuard      bool
+	checkoutGuard          checkoutGuardDialog
+	undo                   undoToastState
+	discardMu              sync.Mutex
+	discard                discardDialog
+	showWorktreeRemove     bool
+	wtRemove               worktreeDialog
+	wtProbing              map[string]bool
+	wtProbedAt             map[string]time.Time
+	showPush               bool
+	push                   pushDialog
+	annual                 annualView
+	showBoard              bool
+	board                  boardState
+	quitGuard              closeGuardState
 	docker                 dockerDialogState
 	dockerWrites           dockerWriteState
 	writes                 map[int]string // 正在跑的 Git 写操作，见 startGitWrite
@@ -722,7 +724,6 @@ func (a *app) updateWindowPage() {
 	}
 }
 
-
 func (a *app) observeKeyRepeat(ev ui.InputEvent) {
 	switch ev.Kind {
 	case ui.InputKeyDown:
@@ -791,7 +792,6 @@ func (a *app) hasBlockingModalOpen() bool {
 	}
 	return false
 }
-
 
 func (a *app) handleRefreshShortcut() {
 	if a.hasBlockingModalOpen() {

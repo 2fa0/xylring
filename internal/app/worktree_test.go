@@ -50,7 +50,7 @@ func TestUnstageRenameRestoresBothIndexPaths(t *testing.T) {
 	if err := tt.Click(tr("取消暂存")); err != nil {
 		t.Fatal(err)
 	}
-	waitUpdates(t, updates, func() bool { return !tab.commitBusy })
+	waitUpdates(t, updates, func() bool { return !tab.commitBusy && !a.repoStageQueueBusy(tab) })
 	if a.banner != "" {
 		t.Fatal(a.banner)
 	}

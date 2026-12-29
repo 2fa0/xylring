@@ -272,7 +272,15 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 // on a worktree refresh. Unchanged rows and unread rows are skipped; mtime-only changes
 // preserve read state because the real content stamp still matches.
 func (a *app) reverifyReviewedWorktreeChanges(tab *repoTab, prevRaw, nextRaw []fileChange) {
-	if tab == nil || tab.reviewCtx != "worktree" || len(tab.reviewed) == 0 {
+	if tab == nil {
+		return
+	}
+	records := tab.reviewed
+	active := tab.reviewCtx == "worktree"
+	if !active {
+		records = tab.reviewedByCtx["worktree"]
+	}
+	if len(records) == 0 {
 		return
 	}
 	prevRows := expandWorktreeRows(prevRaw)
@@ -286,30 +294,34 @@ func (a *app) reverifyReviewedWorktreeChanges(tab *repoTab, prevRaw, nextRaw []f
 		nextByKey[r.rowKey()] = r
 	}
 
-	// Rows that disappeared from the worktree are no longer viewed.
-	for k := range prevByKey {
-		if _, exists := nextByKey[k]; !exists && tab.fileViewed(k) {
-			tab.toggleFileReviewed(k)
-		}
-	}
-
-	// Only re-verify rows that are currently marked viewed AND whose version/status changed.
+	tab.reviewStampCheckGen++
+	checkGen := tab.reviewStampCheckGen
 	var candidates []fileChange
-	for _, nextRow := range nextRows {
-		k := nextRow.rowKey()
-		if !tab.fileViewed(k) {
+	for k, rec := range records {
+		prev, wasPresent := prevByKey[k]
+		next, present := nextByKey[k]
+		if !present && !wasPresent || present && wasPresent && !reviewWorktreeRowChanged(prev, next) {
 			continue
 		}
-		if prevRow, existed := prevByKey[k]; !existed || reviewWorktreeRowChanged(prevRow, nextRow) {
-			candidates = append(candidates, nextRow)
+		if active && rec.viewed {
+			tab.toggleFileReviewed(k)
 		}
+		delete(records, k)
+		if !present || !active {
+			continue
+		}
+		if rec.viewed {
+			rec.previousStamp = rec.stamp
+		}
+		if rec.previousStamp == "" {
+			continue
+		}
+		records[k] = fileReview{pendingCheck: checkGen, previousStamp: rec.previousStamp}
+		candidates = append(candidates, next)
 	}
 	if len(candidates) == 0 {
 		return
 	}
-
-	tab.reviewStampCheckGen++
-	checkGen := tab.reviewStampCheckGen
 	gen := tab.generation
 	repoPath := tab.path
 	head := tab.head
@@ -336,14 +348,19 @@ func (a *app) reverifyReviewedWorktreeChanges(tab *repoTab, prevRaw, nextRaw []f
 			results = append(results, stampResult{key: fc.rowKey(), stamp: st, err: err})
 		}
 		a.post(func() {
-			if tab.closed || tab.generation != gen || tab.reviewStampCheckGen != checkGen || tab.reviewCtx != "worktree" || tab.head != head {
+			if tab.closed || tab.generation != gen || tab.head != head {
 				return
 			}
 			for _, res := range results {
-				if res.err == nil && res.stamp != "" {
+				if records[res.key].pendingCheck != checkGen {
+					continue
+				}
+				if tab.reviewCtx != "worktree" || res.err != nil || res.stamp == "" {
+					delete(records, res.key)
+					continue
+				}
+				if tab.reviewed[res.key].pendingCheck == checkGen {
 					tab.applyFileStamp(res.key, res.stamp)
-				} else if tab.fileViewed(res.key) {
-					tab.toggleFileReviewed(res.key)
 				}
 			}
 			a.updateWindowPage()

@@ -168,6 +168,8 @@ type repoTab struct {
 	rightInspectorClickRect ui.Rect
 	suppressFileRowOpen     bool
 	stageInFlightKey        string
+	pendingStageOps         map[string]stageOpKind
+	pendingStageRev         *ui.Signal[uint64]
 	stagePointerDown        bool
 	stagePressKey           string
 	stageBlockDoubleClick   bool
@@ -218,51 +220,51 @@ type repoTab struct {
 	stagedCountInput   []fileChange
 	stagedCount        int
 
-	comparison           *commitComparison
-	compareFiles         []fileChange
-	fileRows             fileRowsCache
-	fileReviewCounts     fileReviewCounts
-	compareLoading       bool
-	compareErr           string
-	compareGen           int
-	compareCancel        context.CancelFunc
-	fileList             fileListState
-	fileListScroll       *ui.ScrollState
-	fileListRevision     *ui.Signal[uint64]
-	fileSel              int
-	fileFilter           string
-	fileFilterText       *ui.Signal[string]
-	fileFilterInput      ui.Element
-	fileUnreadOnly       bool
-	fileUnreadOnlySig    *ui.Signal[bool]
-	fileUnreadSavedKey   string
-	fileOutline          fileOutlineState
-	fileTreeScroll       *ui.ScrollState
-	fileOutlineSel       int
-	fileTreeKey          string
-	fileTreeFilter       string
-	fileTreeUnread       bool
-	fileTreeReviewRev    uint64
-	fileTreeInput        *fileChange
-	fileTreeCount        int
-	fileTreeData         fileTree
-	fileSplit            float32
-	reviewed             map[string]fileReview            // 文件路径 -> 审阅状态，生命周期是 reviewCtx。
-	reviewedByCtx        map[string]map[string]fileReview // 按来源隔离的会话内已读记录，切回原来源时恢复。
-	reviewCtx            string                           // "worktree" 或 "from:to"，换对比时已读和笔记一起切换。
-	reviewStampCheckGen  uint64
-	diffNotes            []diffNote
-	noteEdit             *diffNote // 正在写的笔记，Text 是草稿；nil 表示输入条没开。
-	diffSource           *fileDiffSource
-	diff                 *editor.DiffState
-	simpleDiff           *simpleDiff
-	imageDiff            *imageDiff
-	imageViewMode        int
-	imageFitActual       bool
-	diffNote             string
-	diffLoading          bool
-	sourceMode           bool
-	source     *sourceViewState
+	comparison          *commitComparison
+	compareFiles        []fileChange
+	fileRows            fileRowsCache
+	fileReviewCounts    fileReviewCounts
+	compareLoading      bool
+	compareErr          string
+	compareGen          int
+	compareCancel       context.CancelFunc
+	fileList            fileListState
+	fileListScroll      *ui.ScrollState
+	fileListRevision    *ui.Signal[uint64]
+	fileSel             int
+	fileFilter          string
+	fileFilterText      *ui.Signal[string]
+	fileFilterInput     ui.Element
+	fileUnreadOnly      bool
+	fileUnreadOnlySig   *ui.Signal[bool]
+	fileUnreadSavedKey  string
+	fileOutline         fileOutlineState
+	fileTreeScroll      *ui.ScrollState
+	fileOutlineSel      int
+	fileTreeKey         string
+	fileTreeFilter      string
+	fileTreeUnread      bool
+	fileTreeReviewRev   uint64
+	fileTreeInput       *fileChange
+	fileTreeCount       int
+	fileTreeData        fileTree
+	fileSplit           float32
+	reviewed            map[string]fileReview            // 文件路径 -> 审阅状态，生命周期是 reviewCtx。
+	reviewedByCtx       map[string]map[string]fileReview // 按来源隔离的会话内已读记录，切回原来源时恢复。
+	reviewCtx           string                           // "worktree" 或 "from:to"，换对比时已读和笔记一起切换。
+	reviewStampCheckGen uint64
+	diffNotes           []diffNote
+	noteEdit            *diffNote // 正在写的笔记，Text 是草稿；nil 表示输入条没开。
+	diffSource          *fileDiffSource
+	diff                *editor.DiffState
+	simpleDiff          *simpleDiff
+	imageDiff           *imageDiff
+	imageViewMode       int
+	imageFitActual      bool
+	diffNote            string
+	diffLoading         bool
+	sourceMode          bool
+	source              *sourceViewState
 
 	nav        reviewNavState
 	reader     reviewReaderState
@@ -281,8 +283,10 @@ type repoTab struct {
 // fileReview 是一个文件的审阅状态：标记为已读，以及标记时内容的指纹。
 // status 判定不了失效——M 还是 M，内容可能已经变了——所以要指纹。
 type fileReview struct {
-	viewed bool
-	stamp  string
+	pendingCheck  uint64
+	previousStamp string
+	viewed        bool
+	stamp         string
 }
 
 // diffNote 是一条行级笔记，锚在某一行的某一行上。
@@ -318,6 +322,7 @@ func newTab(id int, path string) *repoTab {
 		fileSel:          -1,
 		fileListRevision: ui.NewSignal(uint64(0)),
 		reviewRev:        ui.NewSignal(uint64(0)),
+		pendingStageRev:  ui.NewSignal(uint64(0)),
 		fileOutline:      newFileOutlineState(),
 		fileOutlineSel:   -1,
 		authors:          map[string]string{},

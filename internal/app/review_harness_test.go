@@ -176,9 +176,10 @@ func (p *pendingReviewFetch) CompleteError(errText string) {
 // delayedReviewFetcher lets tests control the exact completion order and timing
 // of background review reader fetches.
 type delayedReviewFetcher struct {
-	mu      sync.Mutex
-	calls   []*pendingReviewFetch
-	arrived chan *pendingReviewFetch
+	mu           sync.Mutex
+	calls        []*pendingReviewFetch
+	arrived      chan *pendingReviewFetch
+	ignoreCancel bool
 }
 
 func newDelayedReviewFetcher() *delayedReviewFetcher {
@@ -198,9 +199,13 @@ func (f *delayedReviewFetcher) Fetch(ctx context.Context, _ string, target revie
 	}
 	f.mu.Lock()
 	f.calls = append(f.calls, req)
+	ignoreCancel := f.ignoreCancel
 	f.mu.Unlock()
 	f.arrived <- req
 	defer close(req.done)
+	if ignoreCancel {
+		return <-req.release
+	}
 	select {
 	case entry := <-req.release:
 		return entry

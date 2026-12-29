@@ -1977,6 +1977,14 @@ func (t *repoTab) applyFileStamp(key, stamp string) {
 	if rec.stamp == stamp {
 		return
 	}
+	if rec.pendingCheck != 0 {
+		rec.viewed = rec.previousStamp == stamp
+		rec.previousStamp, rec.pendingCheck = "", 0
+		if rec.viewed {
+			counts := t.reviewCounts()
+			counts.viewed += counts.byKey[key]
+		}
+	}
 	if rec.stamp != "" && rec.viewed {
 		counts := t.reviewCounts()
 		counts.viewed -= counts.byKey[key]

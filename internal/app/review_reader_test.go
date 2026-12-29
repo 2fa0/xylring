@@ -92,8 +92,12 @@ func TestQuickOpenRecentFirstAndDeletedPathNotSubstituted(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	loop := newTestMainLoop()
 	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
 	tab := newTab(1, dir)
+	defer tab.cancel()
 	tab.loaded = true
 	a.tabs = []*repoTab{tab}
 	a.active = 0
@@ -134,6 +138,7 @@ func TestQuickOpenRecentFirstAndDeletedPathNotSubstituted(t *testing.T) {
 func TestReviewBaselineTargetSwitchAndStaleWriteback(t *testing.T) {
 	clock := newFakeReviewClock()
 	fetcher := newDelayedReviewFetcher()
+	fetcher.ignoreCancel = true
 	loop := newTestMainLoop()
 
 	a := newApp()
@@ -541,8 +546,8 @@ func TestReviewPrefetchToggleMetricsComparison(t *testing.T) {
 func TestReviewCrossViewLineMappingAndHighlightFadeOut(t *testing.T) {
 	// 1) Pure hunk mapping across insertions, deletions, replacements, and empty files.
 	hunks := []editor.DiffHunk{
-		{OldStart: 2, OldEnd: 2, NewStart: 2, NewEnd: 5},   // 3 lines inserted at line 3
-		{OldStart: 6, OldEnd: 9, NewStart: 9, NewEnd: 9},   // 3 lines deleted at old lines 7..9
+		{OldStart: 2, OldEnd: 2, NewStart: 2, NewEnd: 5},     // 3 lines inserted at line 3
+		{OldStart: 6, OldEnd: 9, NewStart: 9, NewEnd: 9},     // 3 lines deleted at old lines 7..9
 		{OldStart: 12, OldEnd: 14, NewStart: 12, NewEnd: 15}, // 2->3 replacement
 	}
 	// Context before insertion stays identical.

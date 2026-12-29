@@ -1359,5 +1359,7 @@
   "上一项 / 上一改动块": "Previous Item / Previous Hunk",
   "标为已读并跳至下一未读": "Mark Viewed and Go to Next Unread",
   "暂存或取消暂存当前文件": "Stage or Unstage Current File",
-  "仅看未读文件": "Show Unread Files Only"
+  "仅看未读文件": "Show Unread Files Only",
+  "正在暂存 (点击撤销)": "Staging (click to undo)",
+  "正在取消暂存 (点击撤销)": "Unstaging (click to undo)"
 }

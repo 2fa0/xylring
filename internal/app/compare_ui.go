@@ -595,8 +595,8 @@ func (a *app) fileFilterBar(t *repoTab) {
 					),
 					colorMotion(),
 				).OnClick(func() {
-					a.toggleFileUnreadFilter(t)
-				})
+				a.toggleFileUnreadFilter(t)
+			})
 			unreadBtn.Children(func() {
 				ui.Text(tr("仅未读")).Style(style.FontSize(12), style.SingleLine(true))
 			})
@@ -1028,6 +1028,9 @@ func fileReviewButton(t *repoTab, f fileChange) {
 	btn.OnClick(func() {
 		t.suppressFileRowOpen = true
 		t.rightInspectorClickFile = ""
+		if !t.fileViewed(f.rowKey()) && (!t.fileStampKnown(f.rowKey()) || (t.reader.staleSelectionLocked && t.nav.mode == workspaceModeReview)) {
+			return
+		}
 		t.toggleFileReviewed(f.rowKey())
 	})
 }

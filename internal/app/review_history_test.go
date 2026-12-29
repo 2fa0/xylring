@@ -8,8 +8,12 @@ import (
 )
 
 func TestReviewHistoryPreHistoryRestoreAndDualCompareSwap(t *testing.T) {
+	loop := newTestMainLoop()
 	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
 	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
 	tab.loaded = true
 	tab.worktree = true
 	tab.head = reviewTestHash(10)
@@ -103,8 +107,12 @@ func TestReviewBlameTraceParentAndRootGuard(t *testing.T) {
 		t.Fatalf("failed to parse commit hashes: %q %q", c1Hex, c2Hex)
 	}
 
+	loop := newTestMainLoop()
 	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
 	tab := newTab(1, dir)
+	defer tab.cancel()
 	tab.loaded = true
 	tab.head = c2
 	tab.inspecting = c2
