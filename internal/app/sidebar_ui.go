@@ -108,21 +108,36 @@ func (a *app) emptyState() {
 						search.Key("search-recent").Label(tr("查找最近仓库")).Ref(&a.recentSearchInput).
 							Style(style.Width(style.Fill), style.Margin(0, 0, 4, 0))
 					})
-					ui.Dynamic(func() {
+					type recentRow struct {
+						index int
+						path  string
+					}
+					matches := ui.NewMemoFunc(func() []recentRow {
 						query := a.recentFilter.Get()
 						_ = a.recentVersion.Get()
-						matches := 0
+						var rows []recentRow
 						for i, path := range a.recent {
 							if matchRecentRepo(path, query) {
-								a.recentRepoRow(i, path)
-								matches++
+								rows = append(rows, recentRow{i, path})
 							}
 						}
-						if query != "" && matches == 0 {
-							emptyHint("recent-empty", emptyHintProps{Icon: iconSearch, Title: tr("未找到匹配的仓库"), Action: func() {
-								ui.Button(tr("清空搜索")).Key("recent-clear-search").OnClick(func() { a.setRecentFilter("") })
-							}})
+						return rows
+					}, slices.Equal[[]recentRow])
+					ui.For(matches, func(r recentRow) recentRow { return r }, func(r recentRow) {
+						type data struct {
+							color string
+							tasks int
 						}
+						ui.DynamicOn(func() data {
+							_ = a.repoColorsRevision()
+							_ = a.board.screen.Get()
+							return data{a.repoColors[r.path], a.boardRepoActiveCount(r.path)}
+						}, func(data) { a.recentRepoRow(r.index, r.path) })
+					})
+					ui.Show(func() bool { return a.recentFilter.Get() != "" && len(matches.Get()) == 0 }, func() {
+						emptyHint("recent-empty", emptyHintProps{Icon: iconSearch, Title: tr("未找到匹配的仓库"), Action: func() {
+							ui.Button(tr("清空搜索")).Key("recent-clear-search").OnClick(func() { a.setRecentFilter("") })
+						}})
 					})
 				})
 			})
@@ -332,15 +347,21 @@ type sidebarBodyKey struct {
 	found      int
 	tabs       int
 	colors     uint64
-	summary    uint64
 	orderRev   uint64
 	orderSig   string
-	colorFlt   string
-	grouped    bool
 	bannerPath string
 	unavail    bool
-	boardGen   int
-	view       workspaceView
+	banner     string
+}
+
+type sidebarRepoListKey struct {
+	activePath string
+	found      int
+	tabs       int
+	colors     uint64
+	orderRev   uint64
+	orderSig   string
+	filterRev  uint64
 }
 
 func (a *app) currentSidebarBodyKey() sidebarBodyKey {
@@ -351,22 +372,34 @@ func (a *app) currentSidebarBodyKey() sidebarBodyKey {
 		found:      len(a.found),
 		tabs:       len(a.tabs),
 		colors:     a.repoColorsRevision(),
-		summary:    a.repoSummaryRevision(),
 		orderRev:   a.repoOrderRevision(),
 		orderSig:   strings.Join(a.repoOrder, "\x00"),
-		colorFlt:   a.repoColorFilter,
-		grouped:    a.repoGroupByColor,
 		bannerPath: a.bannerPath,
 	}
-	if a.board.screen != nil {
-		k.boardGen = a.board.screen.Get().generation
-	}
+	k.banner = a.workspaceView.Get().banner
 	if onRepoPage && p.tab != nil {
 		k.activePath = p.tab.path
 		k.unavail = p.tab.unavailable
-		k.view = a.workspaceView.Get()
 	}
 	return k
+}
+
+func (a *app) currentSidebarRepoListKey() sidebarRepoListKey {
+	p := a.windowPage.Get()
+	active := ""
+	if !p.board && !p.annual && p.tab != nil {
+		active = p.tab.path
+	}
+	return sidebarRepoListKey{
+		activePath: active,
+		found:      len(a.found),
+		tabs:       len(a.tabs),
+		colors:     a.repoColorsRevision(),
+
+		orderRev:  a.repoOrderRevision(),
+		orderSig:  strings.Join(a.repoOrder, "\x00"),
+		filterRev: a.repoFilterRevision(),
+	}
 }
 
 func (a *app) repoList() {
@@ -386,7 +419,10 @@ func (a *app) repoList() {
 				if tab := a.activeTab(); tab != nil && !tab.unavailable {
 					ui.Column().Style(style.Width(style.Fill), style.Padding(0, 8), style.NoShrink(true)).Children(func() {
 						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border.Alpha(0.55)), style.Margin(6, 2, 6, 2), style.NoShrink(true))
-						a.ringStatusControl(tab, "sidebar-ring-settings")
+						ui.DynamicOn(func() string {
+							a.live()
+							return tab.ring.status
+						}, func(string) { a.ringStatusControl(tab, "sidebar-ring-settings") })
 					})
 				}
 			}
@@ -395,53 +431,98 @@ func (a *app) repoList() {
 }
 
 func (a *app) sidebarRepoSection() {
-	c := ui.Current()
-	active := ""
-	if !a.showBoard && !a.annual.open {
-		if tab := a.activeTab(); tab != nil {
-			active = tab.path
-		}
-	}
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
-		plan := a.buildSidebarRepoPlan(true)
-		items := plan.items
-		usedColors := plan.usedColors
-		if len(usedColors) > 0 {
-			a.sidebarColorFilterBar(usedColors, plan.hasUntagged)
+		plan := ui.NewMemoFunc(func() sidebarRepoPlan {
+			_ = a.repoSummaryRevision()
+			_ = a.repoFilterRevision()
+			return a.buildSidebarRepoPlan(false)
+		}, nil)
+		type colorOptions struct {
+			used     string
+			untagged bool
 		}
-		visibleItems := plan.visibleItems
-		rows := plan.rows
-		grouped := plan.grouped
+		ui.DynamicOn(func() colorOptions {
+			p := plan.Get()
+			var ids strings.Builder
+			for _, tag := range p.usedColors {
+				ids.WriteString(tag.id)
+				ids.WriteByte(0)
+			}
+			return colorOptions{ids.String(), p.hasUntagged}
+		}, func(colorOptions) {
+			p := plan.Peek()
+			a.repoColorFilter = p.filter
+			if len(p.usedColors) > 0 {
+				a.sidebarColorFilterBar(p.usedColors, p.hasUntagged)
+			}
+		})
 		if a.repoListState.scroll == nil {
 			a.repoListState.scroll = ui.NewScrollState()
 		}
-		reorder := func(dragged []int, to int) {
-			a.reorderRepos(items, repoIndexes(rows, dragged), repoIndexAt(rows, to, len(items)))
+		type listData struct {
+			key  sidebarRepoListKey
+			plan sidebarRepoPlan
 		}
-		if a.repoColorFilter != "" || grouped {
-			reorder = nil
-		}
-		a.repoListState.Reorder = reorder
-		requestClose := a.closeRepoTree
-		selected := ui.NewSignal(active)
-		openSidebarRow := func(row sidebarRow, idx int) {
-			a.repoSel = idx
-			selected.Set(row.path)
-			if wt := row.worktree; wt != nil {
-				if wt.prunable != "" {
-					a.openWorktreeRemoveModal(row.parentRepo, *wt)
-				} else {
-					a.openWorktreeRepo(row.parentRepo, *wt)
-				}
+		ui.DynamicOnFunc(func() listData {
+			return listData{a.currentSidebarRepoListKey(), plan.Get()}
+		}, func(data listData) {
+			a.sidebarRepoListBody(data.key.activePath, data.plan)
+		}, func(x, y listData) bool {
+			return x.key == y.key && x.plan.filter == y.plan.filter && x.plan.grouped == y.plan.grouped &&
+				slices.Equal(x.plan.visibleItems, y.plan.visibleItems) && slices.EqualFunc(x.plan.rows, y.plan.rows, sameSidebarRow)
+		})
+	})
+}
+
+func sameSidebarRow(x, y sidebarRow) bool {
+	if x.worktree != nil && y.worktree != nil && *x.worktree == *y.worktree {
+		x.worktree, y.worktree = nil, nil
+	}
+	return x == y
+}
+
+func (a *app) sidebarRepoListBody(active string, plan sidebarRepoPlan) {
+	c := ui.Current()
+	items := plan.items
+	visibleItems := plan.visibleItems
+	rows := plan.rows
+	grouped := plan.grouped
+	reorder := func(dragged []int, to int) {
+		a.reorderRepos(items, repoIndexes(rows, dragged), repoIndexAt(rows, to, len(items)))
+	}
+	if plan.filter != "" || grouped {
+		reorder = nil
+	}
+	a.repoListState.Reorder = reorder
+	requestClose := a.closeRepoTree
+	selected := ui.NewSignal(active)
+	openSidebarRow := func(row sidebarRow, idx int) {
+		a.repoSel = idx
+		selected.Set(row.path)
+		if wt := row.worktree; wt != nil {
+			if wt.prunable != "" {
+				a.openWorktreeRemoveModal(row.parentRepo, *wt)
 			} else {
-				a.openRoot(visibleItems[row.repo])
+				a.openWorktreeRepo(row.parentRepo, *wt)
 			}
+		} else {
+			a.openRoot(visibleItems[row.repo])
 		}
-		ui.Themed(sidebarListTheme()).Key("sidebar-repo-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
-			list := ui.List(rows, func(r sidebarRow) string { return r.path }, func(record sidebarRow, item ui.ListRow) {
-				p := record.path
+	}
+	ui.Themed(sidebarListTheme()).Key("sidebar-repo-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
+		list := ui.List(rows, func(r sidebarRow) string { return r.path }, func(record sidebarRow, item ui.ListRow) {
+			p := record.path
+			type status struct {
+				branch        string
+				dirty         bool
+				ahead, behind int
+			}
+			ui.DynamicOn(func() status {
+				_ = a.repoSummaryRevision()
+				branch, dirty, ahead, behind := a.repoStatus(p)
+				return status{branch, dirty, ahead, behind}
+			}, func(st status) {
 				rowIdx := item.Index()
-				tabIdx := a.tabIndex(p)
 				level := repoNestLevel(visibleItems, visibleItems[record.repo])
 				if record.worktree != nil {
 					level++
@@ -463,12 +544,7 @@ func (a *app) sidebarRepoSection() {
 				}
 				isActive := p == active
 				label := repoListLabel(a.foundFrom, visibleItems, p)
-				branch, dirty, ahead, behind := a.repoStatus(p)
-				if tabIdx < 0 || !a.tabs[tabIdx].loaded {
-					if !a.isRepoSummaryFresh(p) {
-						a.ensureRepoSummary(p)
-					}
-				}
+				branch, dirty, ahead, behind := st.branch, st.dirty, st.ahead, st.behind
 				branchName := sidebarBranchName(branch)
 				branchStatus := sidebarBranchStatus(dirty, ahead, behind)
 				tip := tr("当前分支：") + displayBranch(branch)
@@ -567,159 +643,231 @@ func (a *app) sidebarRepoSection() {
 
 						})
 					})
-			}).Select(selected).
-				SelectionColor(style.Transparent).
-				SelectionTextColor(style.Palette.Text).
-				Reorder(reorder)
-			a.repoListState.view = list
-			list.Key("repositories").Style(style.Grow(1), style.MinHeight(0), style.Gap(0), style.Padding(0, 8)).
-				TrackScroll(a.repoListState.scroll).
-				OnChange(func() {
-					want := selected.Peek()
-					curActive := ""
-					if tab := a.activeTab(); tab != nil && !a.showBoard && !a.annual.open {
-						curActive = tab.path
+			})
+		}).Select(selected).
+			SelectionColor(style.Transparent).
+			SelectionTextColor(style.Palette.Text).
+			Reorder(reorder)
+		a.repoListState.view = list
+		a.repoListState.pending = true
+		// Newly discovered repositories have no tab snapshot yet.
+		if len(a.found) > 0 {
+			c.Post(func() {
+				if a.repoListState.view == list && list.Valid() {
+					a.refreshVisibleSummaryRange()
+				}
+			})
+		}
+		list.Key("repositories").Style(style.Grow(1), style.MinHeight(0), style.Gap(0), style.Padding(0, 8)).
+			TrackScroll(a.repoListState.scroll).
+			OnChange(func() {
+				want := selected.Peek()
+				curActive := ""
+				if tab := a.activeTab(); tab != nil && !a.showBoard && !a.annual.open {
+					curActive = tab.path
+				}
+				for i, row := range rows {
+					if row.path != want {
+						continue
 					}
-					for i, row := range rows {
-						if row.path != want {
-							continue
-						}
-						if row.path == curActive && a.repoSel == i {
-							return
-						}
-						openSidebarRow(row, i)
+					if row.path == curActive && a.repoSel == i {
 						return
 					}
-				})
-		})
+					openSidebarRow(row, i)
+					return
+				}
+			})
 	})
 }
 
 func (a *app) sidebarColorFilterBar(usedColors []repoColorTag, hasUntagged bool) {
+	applyFilter := func(next string) {
+		a.repoColorFilter = next
+		a.bumpRepoFilterRev()
+
+	}
+	curFilter := func() string {
+		_ = a.repoFilterRevision()
+		return a.repoColorFilter
+	}
+	curGrouped := func() bool {
+		_ = a.repoFilterRevision()
+		return a.repoGroupByColor
+	}
 	ui.Row().Style(style.Width(style.Fill), style.Padding(0, 12, 6, 12), style.Gap(4), style.Align(style.Start), style.NoShrink(true)).Children(func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(3), style.Wrap(true), style.Align(style.Center)).Children(func() {
-			allActive := a.repoColorFilter == ""
-			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
+			allActive := func() bool { return curFilter() == "" }
 			allBtn := ui.ButtonBase().Key("color-filter-all").
 				Role(ui.RoleToggleButton).
 				Label(tr("全部")).
 				Checked(allActive).
-				Style(style.Height(22), style.Padding(0, 8), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+				Style(
+					style.Height(22), style.Padding(0, 8), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer),
+					style.Background(func() style.Color {
+						if allActive() {
+							return style.Palette.SurfaceHover
+						}
+						return style.Transparent
+					}),
+					style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))),
+				).
 				Style(colorMotion())
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if allActive {
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				allBtn.Style(style.Background(style.Palette.SurfaceHover))
-			} else {
-				allBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))))
-			}
 			allBtn.Children(func() {
-				col := style.Palette.TextMuted
-				if allActive {
-					col = style.Palette.Text
-				}
-				lbl := ui.Text(tr("全部")).Style(style.FontSize(12), style.TextColor(col), style.SingleLine(true))
-				if allActive {
-					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
-					lbl.Style(style.FontWeight(500))
-				}
+				ui.Text(tr("全部")).Style(
+					style.FontSize(12),
+					style.SingleLine(true),
+					style.TextColor(func() style.Color {
+						if allActive() {
+							return style.Palette.Text
+						}
+						return style.Palette.TextMuted
+					}),
+					style.FontWeight(func() style.Weight {
+						if allActive() {
+							return 500
+						}
+						return 400
+					}),
+				)
 			})
-			// TODO(mygo 1.0): this handler changes a.repoColorFilter, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			allBtn.OnClick(func() {
-				a.repoColorFilter = ""
+				applyFilter("")
 			})
 			for _, tag := range usedColors {
-				active := a.repoColorFilter == tag.id
+				tag := tag
+				active := func() bool { return curFilter() == tag.id }
 				dotBtn := ui.ButtonBase().Key("color-filter-"+tag.id).
 					Role(ui.RoleToggleButton).
 					Label(tr(tag.label)).
 					Tooltip(tr(tag.label)).
 					Checked(active).
-					Style(style.Width(22), style.Height(22), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+					Style(
+						style.Width(22), style.Height(22), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer),
+						style.Background(func() style.Color {
+							if active() {
+								return style.Palette.SurfaceHover
+							}
+							return style.Transparent
+						}),
+						style.BorderWidth(func() float32 {
+							if active() {
+								return 1.5
+							}
+							return 0
+						}),
+						style.BorderColor(func() style.Color {
+							if active() {
+								return tag.color.Alpha(0.65)
+							}
+							return style.Transparent
+						}),
+						style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))),
+					).
 					Style(colorMotion())
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if active {
-					// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					dotBtn.Style(style.Background(style.Palette.SurfaceHover)).Style(style.BorderWidth(1.5), style.BorderColor(tag.color.Alpha(0.65)))
-				} else {
-					dotBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))))
-				}
 				dotBtn.Children(func() {
-					// TODO(mygo 1.0): .Background(tag.color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(style.Width(9), style.Height(9), style.Radius(4.5), style.Background(tag.color), style.NoShrink(true))
 				})
 				dotBtn.OnClick(func() {
-					if active {
-						a.repoColorFilter = ""
+					if a.repoColorFilter == tag.id {
+						applyFilter("")
 					} else {
-						a.repoColorFilter = tag.id
+						applyFilter(tag.id)
 					}
 				})
 			}
 			if hasUntagged {
-				active := a.repoColorFilter == repoColorFilterUntagged
+				active := func() bool { return curFilter() == repoColorFilterUntagged }
 				untaggedBtn := ui.ButtonBase().Key("color-filter-untagged").
 					Role(ui.RoleToggleButton).
 					Label(tr("无标签")).
 					Tooltip(tr("无标签")).
 					Checked(active).
-					Style(style.Width(22), style.Height(22), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+					Style(
+						style.Width(22), style.Height(22), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer),
+						style.Background(func() style.Color {
+							if active() {
+								return style.Palette.SurfaceHover
+							}
+							return style.Transparent
+						}),
+						style.BorderWidth(func() float32 {
+							if active() {
+								return 1.5
+							}
+							return 0
+						}),
+						style.BorderColor(func() style.Color {
+							if active() {
+								return style.Palette.TextMuted.Alpha(0.55)
+							}
+							return style.Transparent
+						}),
+						style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))),
+					).
 					Style(colorMotion())
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if active {
-					// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-					// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-					untaggedBtn.Style(style.Background(style.Palette.SurfaceHover)).Style(style.BorderWidth(1.5), style.BorderColor(style.Palette.TextMuted.Alpha(0.55)))
-				} else {
-					untaggedBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))))
-				}
 				untaggedBtn.Children(func() {
-					ringCol := style.Palette.TextMuted.Alpha(0.65)
-					if active {
-						ringCol = style.Palette.Text
-					}
-					// TODO(mygo 1.0): .Border(ringCol) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Box().Style(style.Width(9), style.Height(9), style.Radius(4.5), style.BorderWidth(1.5), style.BorderColor(ringCol), style.NoShrink(true))
+					ui.Box().Style(
+						style.Width(9), style.Height(9), style.Radius(4.5), style.BorderWidth(1.5), style.NoShrink(true),
+						style.BorderColor(func() style.Color {
+							if active() {
+								return style.Palette.Text
+							}
+							return style.Palette.TextMuted.Alpha(0.65)
+						}),
+					)
 				})
 				untaggedBtn.OnClick(func() {
-					if active {
-						a.repoColorFilter = ""
+					if a.repoColorFilter == repoColorFilterUntagged {
+						applyFilter("")
 					} else {
-						a.repoColorFilter = repoColorFilterUntagged
+						applyFilter(repoColorFilterUntagged)
 					}
 				})
 			}
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if a.repoColorFilter == "" {
+		ui.Show(func() bool { return curFilter() == "" }, func() {
 			groupBtn := ui.ButtonBase().Key("group-repos-by-color").
 				Role(ui.RoleToggleButton).
 				Label(tr("按颜色分组")).
 				Tooltip(tr("按颜色分组")).
-				Checked(a.repoGroupByColor).
-				Style(style.Height(22), style.Padding(0, 8), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+				Checked(curGrouped).
+				Style(
+					style.Height(22), style.Padding(0, 8), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer),
+					style.Background(func() style.Color {
+						if curGrouped() {
+							return style.Palette.Accent.Alpha(0.12)
+						}
+						return style.Transparent
+					}),
+					style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))),
+					style.Pressed(style.Background(style.Palette.SurfacePressed)),
+				).
 				Style(colorMotion())
-			groupCol := style.Palette.TextMuted
-			groupBtn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.6))),
-				style.Pressed(style.Background(style.Palette.SurfacePressed)))
-			if a.repoGroupByColor {
-				groupCol = style.Palette.Accent
-				groupBtn.Style(style.Background(style.Palette.Accent.Alpha(0.12)))
-			}
 			groupBtn.Children(func() {
-				lbl := ui.Text(tr("分组")).Style(style.FontSize(12), style.TextColor(groupCol), style.SingleLine(true))
-				if a.repoGroupByColor {
-					// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
-					lbl.Style(style.FontWeight(500))
-				}
+				ui.Text(tr("分组")).Style(
+					style.FontSize(12),
+					style.SingleLine(true),
+					style.TextColor(func() style.Color {
+						if curGrouped() {
+							return style.Palette.Accent
+						}
+						return style.Palette.TextMuted
+					}),
+					style.FontWeight(func() style.Weight {
+						if curGrouped() {
+							return 500
+						}
+						return 400
+					}),
+				)
 			})
-			// TODO(mygo 1.0): this handler changes a.repoGroupByColor, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			groupBtn.OnClick(func() {
 				a.repoGroupByColor = !a.repoGroupByColor
+				a.bumpRepoFilterRev()
 				a.queueSession()
+
 			})
-		}
+		})
 	})
 }
 
@@ -761,6 +909,7 @@ func (a *app) sidebarWorktreeOwnership(items []string) (map[string]bool, map[str
 }
 
 type sidebarRepoPlan struct {
+	filter       string
 	items        []string
 	visibleItems []string
 	rows         []sidebarRow
@@ -808,6 +957,7 @@ func (a *app) buildSidebarRepoPlan(sanitizeFilter bool) sidebarRepoPlan {
 	return sidebarRepoPlan{
 		items:        items,
 		visibleItems: visibleItems,
+		filter:       filter,
 		rows:         rows,
 		usedColors:   usedColors,
 		hasUntagged:  hasUntagged,
@@ -984,9 +1134,6 @@ func (a *app) sidebarWorktreeRow(p string, wt repoWorktree, padL float32, isActi
 	var dirty bool
 	if wt.prunable == "" {
 		_, dirty, _, _ = a.repoStatus(p)
-		if !a.isRepoSummaryFresh(p) {
-			a.ensureRepoSummary(p)
-		}
 	}
 	tip := p
 	if wt.prunable != "" {
