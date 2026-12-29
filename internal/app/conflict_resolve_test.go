@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -188,7 +189,8 @@ func TestConflictSnapshotResolveMarkAndProtections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm()&0o111 == 0 {
+	// Windows 没有可执行位，文件权限恒为 0666，无法验证保留。
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("expected executable permission preserved, got %v", info.Mode().Perm())
 	}
 	inspC, err := inspectConflictFile(ctx, dir, "run.sh")

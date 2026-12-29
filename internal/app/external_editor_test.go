@@ -27,6 +27,20 @@ func editorArgs(plan editorLaunchPlan, err error) (string, []string, error) {
 	return plan.bin, plan.args, err
 }
 
+// scrollEditorControlIntoView 把「默认编辑器」控件滚进设置正文的可视区。
+// Windows 的通用页多两行字体设置，900x760 的窗口里该控件初始落在折叠线以下；
+// 每次选完菜单项，正文会回到顶部，所以每次点击前都要重新滚。
+func scrollEditorControlIntoView(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	for i := 0; i < 8; i++ {
+		if node, ok := tt.AccessByRole(ui.RoleMenuButton, "默认编辑器"); ok && node.Bounds.W > 0 && node.Bounds.Y+node.Bounds.H < 680 {
+			return
+		}
+		tt.Scroll(ui.Point{X: 450, Y: 380}, 0, 120)
+		tt.Frame()
+	}
+}
+
 func TestResolveEditorCommand(t *testing.T) {
 	noStat := func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
 	noPath := func(string) (string, error) { return "", errors.New("not found") }
@@ -135,16 +149,7 @@ func TestExternalEditorSettingsAndPersistence(t *testing.T) {
 		t.Fatalf("missing external editor setting: %q", tt.Texts())
 	}
 
-	scrollToEditor := func() {
-		for i := 0; i < 8; i++ {
-			if node, ok := tt.AccessByRole(ui.RoleMenuButton, "默认编辑器"); ok && node.Bounds.Y+node.Bounds.H < 680 {
-				return
-			}
-			tt.Scroll(ui.Point{X: 450, Y: 380}, 0, 120)
-			tt.Frame()
-		}
-	}
-	scrollToEditor()
+	scrollEditorControlIntoView(t, tt)
 
 	clickControl(t, tt, "默认编辑器")
 	if err := tt.ChooseMenuItem("Cursor"); err != nil {
@@ -158,6 +163,7 @@ func TestExternalEditorSettingsAndPersistence(t *testing.T) {
 		t.Fatalf("unexpected menu label: %q", a.openEditorMenuLabel())
 	}
 
+	scrollEditorControlIntoView(t, tt)
 	clickControl(t, tt, "默认编辑器")
 	if err := tt.ChooseMenuItem("自定义…"); err != nil {
 		t.Fatal(err)
@@ -450,6 +456,7 @@ func TestExternalEditorSettingsFilteredDropdownAndWarning(t *testing.T) {
 		t.Fatalf("expected missing preset warning, got %q", tt.Texts())
 	}
 
+	scrollEditorControlIntoView(t, tt)
 	clickControl(t, tt, "默认编辑器")
 	labels := tt.Menu()
 	// Should contain 系统默认, Zed (installed), GoLand (active selection), 自定义… — not uninstalled presets like Sublime Text.

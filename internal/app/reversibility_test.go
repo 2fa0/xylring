@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -106,9 +107,10 @@ func TestDiscardUndoSnapshotTrackedAndUntracked(t *testing.T) {
 	if got, _ := os.ReadFile(file); string(got) != "edited locally\n" {
 		t.Fatalf("expected undo to restore edited content, got %q", got)
 	}
+	// Windows 没有可执行位，文件权限恒为 0666，无法验证恢复。
 	if info, err := os.Stat(file); err != nil {
 		t.Fatal(err)
-	} else if info.Mode().Perm()&0o111 == 0 {
+	} else if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("expected undo to restore executable permission, got %o", info.Mode().Perm())
 	}
 
