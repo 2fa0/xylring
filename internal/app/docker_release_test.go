@@ -86,28 +86,18 @@ func TestDockerSettingsCannotBypassWriteGuard(t *testing.T) {
 func TestDockerSelectedGlobalSettingsUseHostGit(t *testing.T) {
 	isolateSettingsGit(t)
 	a, _ := dockerTestApp(t)
-	a.openSettings()
-	updates := make(chan func(), 4)
+	updates := make(chan func(), 16)
 	a.dispatch = func(f func()) { updates <- f }
+	a.openSettings()
 	a.loadSettingsGit(false, false)
-	select {
-	case f := <-updates:
-		f()
-	case <-time.After(10 * time.Second):
-		t.Fatal("settings read timed out")
-	}
+	waitUpdates(t, updates, func() bool { return !a.settings.global.busy })
 	if a.settings.global.err != "" || !a.settings.global.loaded {
 		t.Fatalf("host settings not read: %+v", a.settings.global)
 	}
 	a.settings.global.fields[0].enabled = true
 	a.settings.global.fields[0].value = "Host Identity"
 	a.loadSettingsGit(false, true)
-	select {
-	case f := <-updates:
-		f()
-	case <-time.After(10 * time.Second):
-		t.Fatal("settings save timed out")
-	}
+	waitUpdates(t, updates, func() bool { return !a.settings.global.busy })
 	if a.settings.global.err != "" {
 		t.Fatal(a.settings.global.err)
 	}

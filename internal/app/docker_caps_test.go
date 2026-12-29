@@ -179,8 +179,9 @@ var errDockerTestOffline = &dockerUnavailableError{message: "Docker 未运行或
 
 func TestDockerDraftCandidateOnlyOffersSameRecreatedContainer(t *testing.T) {
 	oldConfig := userConfigDir
-	userConfigDir = func() (string, error) { return t.TempDir(), nil }
-	t.Cleanup(func() { userConfigDir = oldConfig })
+	cfg := t.TempDir()
+	userConfigDir = func() (string, error) { return cfg, nil }
+	t.Cleanup(func() { waitDockerNamesSave(); userConfigDir = oldConfig })
 	rememberDockerContainer(fakeDockerContainerID, "demo-app")
 	tab := newTab(1, dockerTestKey("/workspace/api"))
 	tab.commitMsg = "unfinished message"

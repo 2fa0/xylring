@@ -120,6 +120,7 @@ func (a *app) quickPull(tab *repoTab) {
 					a.banner = "拉取失败: " + msg
 				}
 				a.pendingToast = "拉取失败"
+				a.refresh(tab)
 			} else {
 				a.pendingToast = "拉取成功"
 				a.refresh(tab)
