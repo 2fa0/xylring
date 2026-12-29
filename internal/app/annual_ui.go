@@ -554,6 +554,12 @@ func (a *app) annualChromeToolbar(padR, rightPadL, rightW float32) {
 	})
 }
 
+func (a *app) annualContentState() annualScreenState {
+	state := a.annual.screen.Get()
+	state.expandAgents, state.expandModels = false, false
+	return state
+}
+
 func (a *app) annualScreen() {
 	c := ui.Current()
 	v := &a.annual
@@ -573,7 +579,7 @@ func (a *app) annualScreen() {
 			ui.DynamicOn(func() string { return a.workspaceView.Get().banner }, func(string) {
 				a.globalAlertBanner(nil)
 			})
-			ui.DynamicOn(func() annualScreenState { return v.screen.Get() }, func(annualScreenState) {
+			ui.DynamicOn(a.annualContentState, func(annualScreenState) {
 				if len(v.paths) == 0 {
 					ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(32)).Children(func() {
 						ui.Text(tr("请先打开一个本地仓库。")).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(14))
@@ -820,10 +826,10 @@ func (v *annualView) summary() {
 	if len(st.agents) > 0 || len(st.models) > 0 {
 		ui.Row().Style(s.Gap(12), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
 			if len(st.agents) > 0 {
-				v.rankCard("agents", tr("Agent 分布"), st.agents, colors[0], &v.expandAgents)
+				ui.DynamicOn(func() bool { return v.screen.Get().expandAgents }, func(bool) { v.rankCard("agents", tr("Agent 分布"), st.agents, colors[0], &v.expandAgents) })
 			}
 			if len(st.models) > 0 {
-				v.rankCard("models", tr("模型分布"), st.models, colors[1], &v.expandModels)
+				ui.DynamicOn(func() bool { return v.screen.Get().expandModels }, func(bool) { v.rankCard("models", tr("模型分布"), st.models, colors[1], &v.expandModels) })
 			}
 		})
 	}
@@ -951,7 +957,7 @@ func (v *annualView) rankCard(key, title string, counts map[string]int, accent s
 				}
 				ui.ButtonBase().Key("annual-toggle-"+key).Label(toggleLabel).
 					Style(s.Padding(2, 6), s.Radius(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
-					OnClick(func() { *expanded = !*expanded; v.gen++ }).
+					OnClick(func() { *expanded = !*expanded }).
 					Children(func() {
 						ui.Text(toggleLabel).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 					})
