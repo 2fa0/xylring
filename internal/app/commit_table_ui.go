@@ -104,18 +104,26 @@ func (a *app) graphMain(includeBottom bool) {
 	}
 	a.historyToolbar(tab)
 	a.commitPane(tab, includeBottom)
-	ui.Row().Style(s.Padding(4, 12), s.Gap(12), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if tab.loaded && !tab.loading && tab.inspecting == zeroHash && tab.comparison == nil && !tab.worktree {
-			ui.Textf(tr("%d 条提交"), len(tab.commits)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	ui.Row().Key("history-status-bar").Style(
+		s.Width(s.Fill), s.Height(24), s.Padding(0, 12), s.Gap(12), s.Align(s.Center), s.NoShrink(true),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border.Alpha(0.55)),
+		s.Background(s.Palette.Surface.Alpha(0.35)),
+	).Children(func() {
+		if tab.loaded && !tab.loading {
+			ui.Textf(tr("%d 条提交"), len(tab.commits)).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if tab.err != "" {
-			ui.Text(trMessage(tab.err)).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			ui.Text(trMessage(tab.err)).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		} else if tab.notice != "" {
-			ui.Text(trMessage(tab.notice)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			ui.Text(trMessage(tab.notice)).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		}
 	})
+}
+
+const dockedInspectorBreakpoint float32 = 1100
+
+func (a *app) dockRightInspector(tab *repoTab, mainW float32) bool {
+	return tab != nil && a.hasRightInspector(tab) && mainW >= dockedInspectorBreakpoint
 }
 
 func (a *app) commitPane(tab *repoTab, includeBottom bool) {
@@ -153,7 +161,13 @@ func (a *app) commitPane(tab *repoTab, includeBottom bool) {
 	}
 	columns := a.commitColumns(tab)
 	mainW := a.workspaceMainWidth()
+	hasRight := a.hasRightInspector(tab)
+	docked := a.dockRightInspector(tab, mainW)
 	tableMainW := mainW
+	if docked {
+		inspectorW := a.inspectFilesPaneWidth(tab, mainW)
+		tableMainW = max(float32(520), mainW-inspectorW)
+	}
 	syncCommitTableFlex(tab, tableMainW, columns)
 	subjectColW := a.subjectColumnWidth(columns)
 	hasRefsCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
@@ -162,9 +176,8 @@ func (a *app) commitPane(tab *repoTab, includeBottom bool) {
 	hasProvCol := slices.ContainsFunc(columns, func(col ui.TableColumn) bool {
 		return col.ID == "provenance"
 	})
-	hasRight := a.hasRightInspector(tab)
 	var rightWidthSig *ui.Signal[float32]
-	if hasRight {
+	if hasRight && !docked {
 		rightWidthSig = ui.NewSignal(a.inspectFilesPaneWidth(tab, mainW))
 	}
 	graph := func() {
@@ -195,8 +208,30 @@ func (a *app) commitPane(tab *repoTab, includeBottom bool) {
 			})
 		})
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if hasRight {
+	if docked {
+		leftW := tableMainW
+		left := ui.NewSignal(leftW)
+		ui.Split(left, func() {
+			graph()
+		}, func() {
+			ui.Column().Key(fmt.Sprintf("inspect-docked-pane-%d", tab.id)).
+				Style(s.Grow(1), s.MinWidth(240), s.MinHeight(0), s.Background(s.Palette.Surface)).
+				Children(func() {
+					a.inspectFilesPane(tab)
+				})
+		}).Reset(max(float32(520), mainW-defaultInspectorWidth)).
+			Key(fmt.Sprintf("commit-inspect-split-%d", tab.id)).
+			Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+		ui.Watch(left.Get, func(value, previous float32) {
+			if mainW > 0 && value != previous && value != leftW {
+				maxRight := max(float32(240), mainW-480)
+				next := max(float32(240), min(mainW-value, maxRight))
+				tab.inspectSplit = next
+				a.inspectorWidth = next
+				a.queueSession()
+			}
+		})
+	} else if hasRight {
 		ui.Column().Key(fmt.Sprintf("commit-pane-host-%d", tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 			graph()
 			a.floatingRightInspector(tab, mainW, rightWidthSig)
@@ -574,7 +609,12 @@ func (a *app) workspaceMainWidth() float32 {
 }
 
 func (a *app) commitTableWidth(tab *repoTab) float32 {
-	return a.workspaceMainWidth()
+	mainW := a.workspaceMainWidth()
+	if a.dockRightInspector(tab, mainW) {
+		inspectorW := a.inspectFilesPaneWidth(tab, mainW)
+		return max(float32(520), mainW-inspectorW)
+	}
+	return mainW
 }
 
 func commitColumnsMask(columns []ui.TableColumn) uint8 {

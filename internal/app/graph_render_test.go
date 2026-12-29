@@ -466,20 +466,11 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 		t.Fatal("未找到哈希列头")
 	}
 
-	if err := tt.Click("modify document"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	tt.Advance(250 * time.Millisecond)
-	tt.Frame()
-
-	// 拖动年轮列右边缘改宽，会连带把前方的 subject 写入 Columns.Widths。
+	// 先在未展开详情时拖动年轮列右边缘改宽，会连带把前方的 subject 写入 Columns.Widths。
 	dateHdr, ok := tt.Find("日期")
 	if !ok {
 		t.Fatal("未找到日期列头")
 	}
-	// 表头格子的左边缘就是它所在列的左边缘，拖拽点落在条目列右边缘 8px 宽的
-	// 缩放热区内。
 	dragX, dragY := dateHdr.X-4, dateHdr.Y+dateHdr.H/2
 	tt.Press(ui.Point{X: dragX, Y: dragY}, 0)
 	tt.MoveTo(ui.Point{X: dragX - 46, Y: dragY})
@@ -494,30 +485,11 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	if !ok {
 		t.Fatal("拖动后未找到哈希列头")
 	}
-
-	if err := tt.Click("关闭详情"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-
-	// 右侧详情栏改为浮动覆盖后，开关详情栏不再改变主表宽度，用户列宽和位置均保持不变。
-	if got := tab.list.columnLayout().Widths["provenance"]; got != provW {
-		t.Fatalf("用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
-	}
-	closedHashHdr, ok := tt.Find("哈希")
-	if !ok {
-		t.Fatal("关闭详情后未找到哈希列头")
-	}
-	if closedHashHdr.X < resizedHashHdr.X-2 || closedHashHdr.X > resizedHashHdr.X+2 {
-		t.Fatalf("关闭右侧详情栏后表格列位置发生变化: closedHashHdr.X=%v want≈%v", closedHashHdr.X, resizedHashHdr.X)
-	}
-	if initialHashHdr.X <= closedHashHdr.X {
-		t.Fatalf("拖动缩小年轮列后哈希列位置应相应左移: initial=%v resized=%v", initialHashHdr.X, closedHashHdr.X)
+	if initialHashHdr.X <= resizedHashHdr.X {
+		t.Fatalf("拖动缩小年轮列后哈希列位置应相应左移: initial=%v resized=%v", initialHashHdr.X, resizedHashHdr.X)
 	}
 
-	// 再次打开浮动详情栏时，主表仍不被挤压、哈希列位置保持不变。
+	// 宽屏展开平齐分栏详情时，自动隐藏日期/作者/哈希三列，避免挤压描述列，同时保留用户年轮列宽。
 	if err := tt.Click("modify document"); err != nil {
 		t.Fatal(err)
 	}
@@ -525,21 +497,32 @@ func TestCommitTableReflowsAfterColumnResizeAndClosingInspector(t *testing.T) {
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	if got := tab.list.columnLayout().Widths["provenance"]; got != provW {
-		t.Fatalf("再次打开详情后用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
+		t.Fatalf("打开详情后用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
 	}
-	reopenedHashHdr, ok := tt.Find("哈希")
-	if !ok {
-		t.Fatal("再次打开详情后未找到哈希列头")
+	for _, hidden := range []string{"日期", "作者", "哈希"} {
+		if _, found := tt.Find(hidden); found {
+			t.Fatalf("平齐分栏展开详情时应隐藏 %s 列", hidden)
+		}
 	}
-	if reopenedHashHdr.X < closedHashHdr.X-2 || reopenedHashHdr.X > closedHashHdr.X+2 {
-		t.Fatalf("再次打开浮动详情栏后主表发生挤压位移: reopened=%v closed=%v", reopenedHashHdr.X, closedHashHdr.X)
+
+	// 关闭详情后三列自动恢复，且用户调整过的年轮列宽保持不变。
+	if err := tt.Click("关闭详情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if got := tab.list.columnLayout().Widths["provenance"]; got != provW {
+		t.Fatalf("关闭详情后用户调整过的年轮列宽丢失: got=%v want=%v", got, provW)
+	}
+	for _, restored := range []string{"日期", "作者", "哈希"} {
+		if _, found := tt.Find(restored); !found {
+			t.Fatalf("关闭详情后未恢复 %s 列", restored)
+		}
 	}
 
 	// 真正缩小窗口后触发重排时，subject 仍会解除定宽以适配较窄主区域。
 	tt.Resize(1200, 900)
-	if err := tt.Click("关闭详情"); err != nil {
-		t.Fatal(err)
-	}
 	tt.Frame()
 	if _, frozen := tab.list.columnLayout().Widths["subject"]; frozen {
 		t.Fatalf("缩小窗口后 subject 仍被定宽锁死: widths=%v", tab.list.columnLayout().Widths)
@@ -559,7 +542,7 @@ func TestFloatingRightInspectorOverlayAndResize(t *testing.T) {
 	tab.head = tab.commits[0].hash
 	tab.compareFiles = []fileChange{{status: "M", path: "main.go"}}
 
-	const winW, winH = 1280, 720
+	const winW, winH = 1040, 720
 	a := &app{tabs: []*repoTab{tab}, sidebarHidden: true, refsInline: true, dispatch: func(func()) {}}
 	tt := ui.NewTester(a.view, winW, winH)
 	defer retireTester(tt)
@@ -657,7 +640,7 @@ func TestExitDiffKeepsFloatingInspectorSteady(t *testing.T) {
 	)
 	tab.reader.note = "diff content"
 
-	const winW, winH = 1280, 720
+	const winW, winH = 1040, 720
 	a := &app{tabs: []*repoTab{tab}, sidebarHidden: true, refsInline: true, dispatch: func(func()) {}}
 	tt := ui.NewTester(a.view, winW, winH)
 	defer retireTester(tt)
@@ -723,9 +706,9 @@ func TestExitDiffWithSidebarDoesNotWhiplashGraph(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 图谱 header on exit frame")
 	}
-	firstHandle, ok := tt.Find("调整详情面板宽度")
+	firstFilter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
 	if !ok {
-		t.Fatal("missing resize handle on exit frame")
+		t.Fatal("missing 过滤文件 field on exit frame")
 	}
 	for _, ms := range []int{16, 16, 32, 60, 120} {
 		tt.Advance(time.Duration(ms) * time.Millisecond)
@@ -734,15 +717,15 @@ func TestExitDiffWithSidebarDoesNotWhiplashGraph(t *testing.T) {
 		if !ok {
 			t.Fatal("missing 图谱 header during settle")
 		}
-		h, ok := tt.Find("调整详情面板宽度")
+		f, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
 		if !ok {
-			t.Fatal("missing resize handle during settle")
+			t.Fatal("missing 过滤文件 field during settle")
 		}
 		if g.X < firstGraph.X-1 || g.X > firstGraph.X+1 {
 			t.Fatalf("graph header shifted after exiting diff: first=%.1f now=%.1f (after +%dms)", firstGraph.X, g.X, ms)
 		}
-		if h.X < firstHandle.X-1 || h.X > firstHandle.X+1 {
-			t.Fatalf("floating inspector shifted after exiting diff: first=%.1f now=%.1f (after +%dms)", firstHandle.X, h.X, ms)
+		if f.Bounds.X < firstFilter.Bounds.X-1 || f.Bounds.X > firstFilter.Bounds.X+1 {
+			t.Fatalf("docked inspector shifted after exiting diff: first=%.1f now=%.1f (after +%dms)", firstFilter.Bounds.X, f.Bounds.X, ms)
 		}
 	}
 }

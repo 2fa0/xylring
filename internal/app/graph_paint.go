@@ -289,8 +289,12 @@ func (a *app) commitColumnSpecs(tab *repoTab) []commitColumnSpec {
 
 func (a *app) commitColumns(tab *repoTab) []ui.TableColumn {
 	specs := a.commitColumnSpecs(tab)
+	hideInspectMeta := a.dockRightInspector(tab, a.workspaceMainWidth())
 	cols := make([]ui.TableColumn, 0, len(specs))
 	for _, spec := range specs {
+		if hideInspectMeta && (spec.col.ID == "date" || spec.col.ID == "author" || spec.col.ID == "hash") {
+			continue
+		}
 		if a.commitColumnVisibleFor(tab, spec.col.ID, spec.defaultVisible) {
 			cols = append(cols, spec.col)
 		}
