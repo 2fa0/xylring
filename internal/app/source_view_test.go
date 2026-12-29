@@ -372,6 +372,20 @@ func TestSourceTreeFolderClickToggles(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
+	outline := sv.outline.view
+	tab.worktreeFiles = []fileChange{{path: "README.md", status: "M"}}
+	sv.bumpTree()
+	tt.Frame()
+	if outline != sv.outline.view || !tt.HasExactText("M") {
+		t.Fatalf("missing live source status: %v", tt.Texts())
+	}
+	tab.worktreeFiles = nil
+	sv.bumpTree()
+	tt.Frame()
+	if outline != sv.outline.view || tt.HasExactText("M") {
+		t.Fatalf("stale source status: %v", tt.Texts())
+	}
+
 	// Root directory "pkg" starts expanded by prepareTree().
 	if !tt.HasText("app.go") {
 		t.Fatalf("expected pkg to start expanded and show app.go, texts=%v", tt.Texts())

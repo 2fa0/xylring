@@ -204,6 +204,17 @@ func TestReviewScreenMountsTopBarAndResponsiveLayout(t *testing.T) {
 		t.Fatalf("close inspector button should not appear inside review left pane")
 	}
 
+	tester.Resize(800, 700)
+	tester.Frame()
+	if _, ok := tester.Find(tr("改动文件")); ok {
+		t.Fatal("file pane remained inline after shrinking")
+	}
+	tester.Resize(1280, 800)
+	tester.Frame()
+	if _, ok := tester.Find(tr("改动文件")); !ok {
+		t.Fatal("file pane missing after widening")
+	}
+
 	narrowTester := ui.NewTester(func() { a.reviewScreen(tab) }, 800, 700)
 	defer retireTester(narrowTester)
 	narrowTester.Frame()

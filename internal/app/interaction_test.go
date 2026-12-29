@@ -814,3 +814,147 @@ func TestRepoColorGroupEdgeCasesAndPersistence(t *testing.T) {
 		t.Fatal("expected restored app to keep repoGroupByColor=true")
 	}
 }
+
+func TestColorFilterDoesNotRebuildWorkspace(t *testing.T) {
+	dir1 := "/home/alice/projects/alpha"
+	dir2 := "/home/alice/projects/beta"
+	dir3 := "/home/alice/projects/gamma"
+	tab := newTab(1, dir1)
+	defer tab.cancel()
+	tab.commits = []commit{{hash: hashN(1), subject: "base"}}
+	tab.head = tab.commits[0].hash
+	tab.loaded = true
+	a := &app{
+		tabs:                []*repoTab{tab},
+		found:               []string{dir1, dir2, dir3},
+		repoColors:          map[string]string{dir1: "blue", dir2: "red", dir3: "yellow"},
+		repoSummaries:       map[string]repoSummary{dir1: {branch: "main"}, dir2: {branch: "main"}, dir3: {branch: "main"}},
+		reviewBuildCounters: &reviewBuildMetrics{},
+	}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.Frame()
+	beforeWS := a.reviewBuildCounters.workspace
+
+	for range 5 {
+		for _, label := range []string{"玫瑰粉", "蓝色", "黄色", "全部"} {
+			if err := tt.Click(label); err != nil {
+				t.Fatalf("Click(%q) failed: %v", label, err)
+			}
+			tt.Frame()
+		}
+	}
+	if afterWS := a.reviewBuildCounters.workspace; afterWS != beforeWS {
+		t.Fatalf("color filter rebuilt workspace: before=%d after=%d", beforeWS, afterWS)
+	}
+	a.bumpRepoSummaryRev()
+	tt.Frame()
+	if afterWS := a.reviewBuildCounters.workspace; afterWS != beforeWS {
+		t.Fatalf("repoSummaryRev rebuilt workspace: before=%d after=%d", beforeWS, afterWS)
+	}
+}
+
+func TestSidebarUpdatesWorktreeColorOptions(t *testing.T) {
+	parent, child := "/home/alice/projects/demo-app", "/home/alice/projects/service-api"
+	tab := newTab(1, parent)
+	defer tab.cancel()
+	a := &app{tabs: []*repoTab{tab}, found: []string{parent, child}, repoColors: map[string]string{parent: "blue", child: "red"}, repoSummaries: make(map[string]repoSummary)}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.Frame()
+	if err := tt.Click("玫瑰粉"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.repoColorFilter != "red" {
+		t.Fatal("missing initial filter")
+	}
+	a.installRepoSummary(parent, repoSummary{branch: "main", worktrees: []repoWorktree{{path: child}}, worktreesChecked: time.Now()})
+	tt.Frame()
+	if a.repoColorFilter != "" {
+		t.Fatal("filter survived loss of its last root")
+	}
+	if _, ok := tt.Find("玫瑰粉"); ok {
+		t.Fatal("stale worktree color filter")
+	}
+	list := a.repoListState.view
+	a.installRepoSummary(parent, repoSummary{branch: "release"})
+	tt.Frame()
+	if list != a.repoListState.view || !tt.HasText("release") {
+		t.Fatalf("branch change should update one row: %v", tt.Texts())
+	}
+}
+
+func TestRefreshKeepsMountedFileRows(t *testing.T) {
+	for _, tree := range []bool{false, true} {
+		tab := newTab(1, "/home/alice/projects/demo-app")
+		defer tab.cancel()
+		f := fileChange{path: "main.go", status: "M", hasStat: true, added: 12}
+		tab.setCompareFiles([]fileChange{f})
+		a := &app{tabs: []*repoTab{tab}}
+		tt := ui.NewTester(func() {
+			if tree {
+				a.fileTreeList(tab)
+			} else {
+				a.fileFlatList(tab)
+			}
+		}, 900, 620)
+		defer retireTester(tt)
+		tt.Frame()
+		list, outline := tab.fileList.view, tab.fileOutline.view
+		if !tt.HasText("+12") {
+			t.Fatalf("initial counts missing: %v", tt.Texts())
+		}
+		f.added = 27
+		tab.setCompareFiles([]fileChange{f})
+		tt.Frame()
+		if !tt.HasText("+27") || tt.HasText("+12") || list != tab.fileList.view || outline != tab.fileOutline.view {
+			t.Fatalf("tree=%v failed to update in place: %v", tree, tt.Texts())
+		}
+	}
+}
+
+func TestBoardDrawerTracksSelectedTaskOnly(t *testing.T) {
+	tasks := boardWallFixture(2)
+	a := &app{showBoard: true, board: boardState{loaded: true, selectedID: tasks[0].ID, file: boardFile{Tasks: tasks}}}
+	a.syncBoardDrafts(tasks[0])
+	before := a.currentWindowDrawer()
+	next := slices.Clone(tasks)
+	next[1].Title = "other"
+	a.applyBoardFile(boardFile{Tasks: next})
+	if a.currentWindowDrawer() != before {
+		t.Fatal("unrelated change invalidated drawer")
+	}
+	next = slices.Clone(next)
+	next[0].Title = "selected"
+	a.applyBoardFile(boardFile{Tasks: next})
+	if a.currentWindowDrawer() == before {
+		t.Fatal("drawer missed selected task change")
+	}
+}
+
+func TestAnnualExpansionKeepsPage(t *testing.T) {
+	a := &app{}
+	a.ensureViewSignals()
+	v := &a.annual
+	counts := map[string]int{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7}
+	builds := 0
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(a.annualContentState, func(annualScreenState) {
+			builds++
+			ui.DynamicOn(func() bool { return v.screen.Get().expandAgents }, func(bool) {
+				v.rankCard("agents", tr("Agent 分布"), counts, s.Palette.Accent, &v.expandAgents)
+			})
+		})
+	}, 720, 650)
+	defer retireTester(tt)
+	tt.Frame()
+	if err := tt.Click("展开全部 (7)"); err != nil {
+		t.Fatal(err)
+	}
+	a.updateWindowPage()
+	tt.Frame()
+	if builds != 1 || !tt.HasText("收起") {
+		t.Fatalf("builds=%d texts=%v", builds, tt.Texts())
+	}
+}

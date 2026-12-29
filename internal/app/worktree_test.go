@@ -607,3 +607,96 @@ func TestWorktreeRemovalDetectsReflogOnlyCommitsAndDraftAndPrunableChanges(t *te
 		t.Fatal("expected prunable reflog change to trigger re-confirmation via stateDigest")
 	}
 }
+
+func TestWorktreeBadgesUpdateInPlace(t *testing.T) {
+	tab := newTab(1, "/home/alice/projects/demo-app")
+	defer tab.cancel()
+	tab.commits = []commit{{hash: hashN(1), subject: "base"}}
+	tab.head = tab.commits[0].hash
+	tab.worktreeFiles = []fileChange{
+		{path: "a.txt", extra: "未暂存", workStatus: 'M', status: "M"},
+		{path: "b.txt", extra: "未跟踪", workStatus: '?', status: "A"},
+	}
+	tab.worktreeCount = len(tab.worktreeFiles)
+	a := &app{tabs: []*repoTab{tab}}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.Frame()
+	for _, want := range []string{"未暂存 1", "未跟踪 1"} {
+		if !tt.HasText(want) {
+			t.Fatalf("initial badges missing %q in %q", want, tt.Texts())
+		}
+	}
+
+	next := []fileChange{
+		{path: "s1.txt", extra: "已暂存", indexStatus: 'A', workStatus: ' ', status: "A"},
+		{path: "u1.txt", extra: "未暂存", indexStatus: ' ', workStatus: 'M', status: "M"},
+		{path: "u2.txt", extra: "未暂存", indexStatus: ' ', workStatus: 'M', status: "M"},
+		{path: "n1.txt", extra: "未跟踪", indexStatus: '?', workStatus: '?', status: "A"},
+		{path: "n2.txt", extra: "未跟踪", indexStatus: '?', workStatus: '?', status: "A"},
+		{path: "n3.txt", extra: "未跟踪", indexStatus: '?', workStatus: '?', status: "A"},
+	}
+	a.applyWorktree(tab, next)
+	tt.Frame()
+	for _, want := range []string{"已暂存 1", "未暂存 2", "未跟踪 3"} {
+		if !tt.HasText(want) {
+			t.Fatalf("updated badges missing %q in %q", want, tt.Texts())
+		}
+	}
+	for _, stale := range []string{"未暂存 1", "未跟踪 1"} {
+		if tt.HasText(stale) {
+			t.Fatalf("stale badge %q still present in %q", stale, tt.Texts())
+		}
+	}
+}
+
+func TestApplyWorktreeBumpsRepoSummaryRev(t *testing.T) {
+	tab := newTab(1, "/home/alice/projects/demo-app")
+	defer tab.cancel()
+	tab.branch = "main"
+	a := &app{
+		tabs:           []*repoTab{tab},
+		repoSummaries:  map[string]repoSummary{tab.path: {branch: "main", dirty: false}},
+		repoSummaryRev: ui.NewSignal(uint64(0)),
+	}
+	before := a.repoSummaryRev.Peek()
+	dirty := []fileChange{{path: "a.txt", extra: "未暂存", workStatus: 'M', status: "M"}}
+	a.applyWorktree(tab, dirty)
+	if got := a.repoSummaryRev.Peek(); got != before+1 {
+		t.Fatalf("dirty flip should bump repoSummaryRev from %d to %d, got %d", before, before+1, got)
+	}
+	a.applyWorktree(tab, dirty)
+	if got := a.repoSummaryRev.Peek(); got != before+1 {
+		t.Fatalf("unchanged summary should not bump repoSummaryRev, got %d", got)
+	}
+	a.applyWorktree(tab, nil)
+	if got := a.repoSummaryRev.Peek(); got != before+2 {
+		t.Fatalf("clean flip should bump repoSummaryRev to %d, got %d", before+2, got)
+	}
+}
+
+func TestCommitRowRefsUpdateInPlace(t *testing.T) {
+	tab := newTab(1, "/home/alice/projects/demo-app")
+	defer tab.cancel()
+	h := hashN(1)
+	tab.commits = []commit{{hash: h, subject: "initial"}}
+	tab.head = h
+	tab.refs = map[[20]byte][]refInfo{h: {{name: "main", kind: refBranch}}}
+	a := &app{tabs: []*repoTab{tab}}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.Frame()
+	if !tt.HasText("main") {
+		t.Fatalf("initial ref badge missing in %q", tt.Texts())
+	}
+
+	tab.refs = map[[20]byte][]refInfo{h: {{name: "release", kind: refBranch}}}
+	tab.bumpCommitDataRev()
+	tt.Frame()
+	if !tt.HasText("release") {
+		t.Fatalf("updated ref badge missing in %q", tt.Texts())
+	}
+	if tt.HasText("main") {
+		t.Fatalf("stale ref badge still present in %q", tt.Texts())
+	}
+}

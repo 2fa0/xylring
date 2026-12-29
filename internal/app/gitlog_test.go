@@ -358,3 +358,34 @@ func TestGitLogPanelShowsAndClears(t *testing.T) {
 		t.Fatal("clearing the panel kept the entries")
 	}
 }
+
+func TestGitLogRowUpdatesInPlace(t *testing.T) {
+	resetGitLog(t)
+	dir := t.TempDir()
+	id := gitLog.Begin(dir, []string{"fetch", "origin"})
+	a := &app{}
+	a.openGitLogTarget(dir, id, false)
+	defer func() {
+		gitLogView.open.Set(false)
+		gitLogView.entries.Set(nil)
+		gitLogView.selected.Set(0)
+	}()
+	tt := ui.NewTester(func() { a.gitLogModal() }, 900, 620)
+	defer retireTester(tt)
+	tt.Frame()
+	if !tt.HasText("进行中") {
+		t.Fatalf("expected running row in %q", tt.Texts())
+	}
+
+	gitLog.Finish(id, gitCallFailed, 42*time.Millisecond, 128, nil, []byte("fatal: boom"))
+	a.updateWindowPage()
+	tt.Frame()
+	if tt.HasText("进行中") {
+		t.Fatalf("stale running text remained in %q", tt.Texts())
+	}
+	for _, want := range []string{"42 ms", "128", "fatal: boom"} {
+		if !tt.HasText(want) {
+			t.Fatalf("updated git log row missing %q in %q", want, tt.Texts())
+		}
+	}
+}
