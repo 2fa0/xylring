@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://2fa0.github.io/xylring/sitemap.xml

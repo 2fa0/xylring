@@ -6,16 +6,31 @@
   <title>Xylring — Lightweight native Git cockpit for AI-assisted coding</title>
   <meta name="description" content="Built natively with Go and MyGo, with no bundled browser engine. Track AI commit volume, agent and model provenance, cross-repo boards, and lingering worktrees in one window." />
   <meta name="theme-color" content="#faf7f2" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <meta name="author" content="Xylring" />
+  <link rel="canonical" href="https://2fa0.github.io/xylring/en/" />
+  <link rel="alternate" hreflang="en" href="https://2fa0.github.io/xylring/en/" />
+  <link rel="alternate" hreflang="zh-CN" href="https://2fa0.github.io/xylring/" />
+  <link rel="alternate" hreflang="x-default" href="https://2fa0.github.io/xylring/" />
+  <meta property="og:site_name" content="Xylring" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:locale:alternate" content="zh_CN" />
+  <meta property="og:url" content="https://2fa0.github.io/xylring/en/" />
   <meta property="og:title" content="Xylring — Lightweight native Git cockpit for AI-assisted coding" />
   <meta property="og:description" content="See commit volume, AI agent/model attribution, cross-repo boards, and lingering worktrees without opening a heavy IDE." />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="../assets/graph-zh.jpg" />
+  <meta property="og:image" content="https://2fa0.github.io/xylring/assets/graph-zh.jpg" />
+  <meta property="og:image:width" content="1600" />
+  <meta property="og:image:height" content="1006" />
+  <meta property="og:image:alt" content="Xylring main interface: Bezier commit graph, provenance column, and docked right inspector" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Xylring" />
   <meta name="twitter:description" content="Lightweight native Git cockpit for AI-assisted coding (macOS &amp; Windows, Apache 2.0)." />
-  <meta name="twitter:image" content="../assets/graph-zh.jpg" />
+  <meta name="twitter:image" content="https://2fa0.github.io/xylring/assets/graph-zh.jpg" />
+  <meta name="twitter:image:alt" content="Xylring main interface: Bezier commit graph, provenance column, and docked right inspector" />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="apple-touch-icon" href="../assets/logo.png" />
+  <link rel="preload" as="image" href="../assets/graph-zh.jpg" fetchpriority="high" />
   <link rel="stylesheet" href="../styles.css" />
   <script>
     (function () {
@@ -27,6 +42,81 @@
       } catch (e) {}
       document.documentElement.classList.add("hero-enter");
     })();
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://2fa0.github.io/xylring/en/#website",
+        "url": "https://2fa0.github.io/xylring/en/",
+        "name": "Xylring",
+        "inLanguage": "en",
+        "description": "Lightweight native Git client built with Go and MyGo: track AI commit volume, agent and model provenance, cross-repo boards, and lingering worktrees in one window."
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://2fa0.github.io/xylring/en/#software",
+        "name": "Xylring",
+        "url": "https://2fa0.github.io/xylring/en/",
+        "image": "https://2fa0.github.io/xylring/assets/graph-zh.jpg",
+        "applicationCategory": "DeveloperApplication",
+        "applicationSubCategory": "Git client",
+        "operatingSystem": "macOS 13+, Windows 10, Windows 11",
+        "softwareVersion": "0.13.1",
+        "isAccessibleForFree": true,
+        "license": "https://github.com/2fa0/xylring/blob/main/LICENSE",
+        "downloadUrl": "https://github.com/2fa0/xylring/releases/latest",
+        "codeRepository": "https://github.com/2fa0/xylring",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "description": "Lightweight native Git desktop client built with Go and MyGo, with no bundled browser engine. Track commit volume, AI agent and model attribution, cross-repo boards, and lingering worktrees in one window."
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://2fa0.github.io/xylring/en/#faq",
+        "inLanguage": "en",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Does Xylring upload code or logs?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Xylring has zero telemetry or automatic log uploads; logs and session state stay on disk. It only contacts your configured Git remote when you run fetch, pull, or push, or when optional auto-fetch is enabled (which you can turn off in Settings)."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need to install the provenance hook?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Xylring works out of the box as a native Git client. Unlabeled commits render normally with their origin listed as unknown."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What works inside Docker containers?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The first release connects to running Linux containers over the local Unix socket for history, search, comparisons, staging, switching existing branches, and regular commits."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Why Go and MyGo instead of Electron?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Keeping a full browser engine resident just to inspect Git state is heavy. MyGo delivers a native desktop UI that opens fast and stays light."
+            }
+          }
+        ]
+      }
+    ]
+  }
   </script>
 </head>
 <body>

@@ -6,16 +6,31 @@
   <title>Xylring · 年轮 — AI 编程时代的轻量原生 Git 驾驶舱</title>
   <meta name="description" content="用 Go 与 MyGo 原生构建的轻量 Git 桌面客户端。不内置浏览器内核，在同一窗口看清 AI 提交量、Agent/模型溯源、跨项目看板与尚未清理的 Worktree。" />
   <meta name="theme-color" content="#faf7f2" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <meta name="author" content="Xylring" />
+  <link rel="canonical" href="https://2fa0.github.io/xylring/" />
+  <link rel="alternate" hreflang="zh-CN" href="https://2fa0.github.io/xylring/" />
+  <link rel="alternate" hreflang="en" href="https://2fa0.github.io/xylring/en/" />
+  <link rel="alternate" hreflang="x-default" href="https://2fa0.github.io/xylring/" />
+  <meta property="og:site_name" content="Xylring · 年轮" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:locale:alternate" content="en_US" />
+  <meta property="og:url" content="https://2fa0.github.io/xylring/" />
   <meta property="og:title" content="Xylring · 年轮 — AI 编程时代的轻量原生 Git 驾驶舱" />
   <meta property="og:description" content="不打开重型 IDE，一眼看清 AI 提交量、模型/Agent 归属、跨项目看板与残留 Worktree。" />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="./assets/graph-zh.jpg" />
+  <meta property="og:image" content="https://2fa0.github.io/xylring/assets/graph-zh.jpg" />
+  <meta property="og:image:width" content="1600" />
+  <meta property="og:image:height" content="1006" />
+  <meta property="og:image:alt" content="Xylring 主界面：贝塞尔提交图谱、独立「年轮」列与右侧停靠检视栏" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Xylring · 年轮" />
   <meta name="twitter:description" content="AI 编程时代的轻量原生 Git 驾驶舱（macOS &amp; Windows，Apache 2.0 开源）。" />
-  <meta name="twitter:image" content="./assets/graph-zh.jpg" />
+  <meta name="twitter:image" content="https://2fa0.github.io/xylring/assets/graph-zh.jpg" />
+  <meta name="twitter:image:alt" content="Xylring 主界面：贝塞尔提交图谱、独立「年轮」列与右侧停靠检视栏" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="apple-touch-icon" href="./assets/logo.png" />
+  <link rel="preload" as="image" href="./assets/graph-zh.jpg" fetchpriority="high" />
   <link rel="stylesheet" href="./styles.css" />
   <script>
     (function () {
@@ -27,6 +42,82 @@
       } catch (e) {}
       document.documentElement.classList.add("hero-enter");
     })();
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://2fa0.github.io/xylring/#website",
+        "url": "https://2fa0.github.io/xylring/",
+        "name": "Xylring · 年轮",
+        "inLanguage": "zh-CN",
+        "description": "用 Go 与 MyGo 原生构建的轻量 Git 桌面客户端，看清 AI 提交量、Agent/模型溯源、跨项目看板与尚未清理的 Worktree。"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://2fa0.github.io/xylring/#software",
+        "name": "Xylring",
+        "alternateName": "年轮",
+        "url": "https://2fa0.github.io/xylring/",
+        "image": "https://2fa0.github.io/xylring/assets/graph-zh.jpg",
+        "applicationCategory": "DeveloperApplication",
+        "applicationSubCategory": "Git client",
+        "operatingSystem": "macOS 13+, Windows 10, Windows 11",
+        "softwareVersion": "0.13.1",
+        "isAccessibleForFree": true,
+        "license": "https://github.com/2fa0/xylring/blob/main/LICENSE",
+        "downloadUrl": "https://github.com/2fa0/xylring/releases/latest",
+        "codeRepository": "https://github.com/2fa0/xylring",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "description": "用 Go 与 MyGo 原生构建的轻量 Git 桌面客户端，不内置浏览器内核。在同一窗口看清提交改动量、Agent 与模型归属、跨项目看板以及遗留的 Worktree。"
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://2fa0.github.io/xylring/#faq",
+        "inLanguage": "zh-CN",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Xylring 会上传我的代码或日志吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "不会。Xylring 不包含任何遥测或自动日志上传；日志与会话仅保存在本机配置目录。仅当你主动执行 fetch、pull、push，或开启了「自动获取」时，才会通过系统 Git 连接你配置的远程仓库；自动获取可在设置中关闭。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "没有安装年轮 Hook 也可以使用吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "可以。Xylring 作为原生 Git 图形客户端开箱即用，未标注的提交会正常显示在图谱中，仅来源归属记为未知。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Docker 容器仓库目前支持哪些操作？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "第一版支持通过本机 Unix socket 连接运行中的 Linux 容器，进行历史浏览、搜索、任意版本对比、暂存/取消暂存、切换已有分支与普通提交，首版先验收 macOS。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "为什么用 Go + MyGo 而不是 Electron？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "初衷是不为了看一眼 Git 状态而常驻重型编辑器。MyGo 让应用不必内置浏览器内核，保持原生、轻量与启动即用。"
+            }
+          }
+        ]
+      }
+    ]
+  }
   </script>
 </head>
 <body>
