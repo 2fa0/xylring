@@ -205,6 +205,7 @@ func TestReviewBaselineBuildCountsAndFocusObservation(t *testing.T) {
 	a.dispatch = loop.Dispatch
 	a.reviewFetchFn = fetcher.Fetch
 	a.reviewBuildCounters = counters
+	a.reviewPrefetchDisabled = true
 
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
@@ -245,6 +246,7 @@ func TestReviewNarrowRedrawScopePreservesFocusAndScroll(t *testing.T) {
 	a.dispatch = loop.Dispatch
 	a.reviewFetchFn = fetcher.Fetch
 	a.reviewBuildCounters = counters
+	a.reviewPrefetchDisabled = true
 	a.lastWinWidth = 1280
 
 	tab := newTab(1, "/tmp/demo-app")
@@ -325,6 +327,7 @@ func TestReviewNarrowDrawerDoesNotRebuildWorkspaceAndRestoresFocus(t *testing.T)
 	a.dispatch = loop.Dispatch
 	a.reviewFetchFn = fetcher.Fetch
 	a.reviewBuildCounters = counters
+	a.reviewPrefetchDisabled = true
 	a.lastWinWidth = 800
 
 	tab := newTab(1, "/tmp/demo-app")

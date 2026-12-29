@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -17,9 +18,10 @@ import (
 )
 
 const (
-	reviewCacheMaxEntries = 24
-	reviewCacheMaxBytes   = 12 << 20
-	reviewLoadingDelay    = 120 * time.Millisecond
+	reviewCacheMaxEntries  = 24
+	reviewCacheMaxBytes    = 12 << 20
+	reviewLoadingDelay     = 120 * time.Millisecond
+	reviewPrefetchMaxBytes = 512 << 10
 )
 
 type reviewCacheKey struct {
@@ -31,20 +33,31 @@ type reviewCacheKey struct {
 }
 
 type reviewCacheEntry struct {
-	key         reviewCacheKey
-	fileKey     string
-	stamp       string
-	oldData     []byte
-	newData     []byte
-	sourceData  []byte
-	note        string
-	errText     string
-	imageDiff   *imageDiff
-	singleImage *imageInfo
-	blameLines  []blameLine
-	blameRev    string
-	blamePath   string
-	sizeBytes   int64
+	key          reviewCacheKey
+	fileKey      string
+	stamp        string
+	oldData      []byte
+	newData      []byte
+	sourceData   []byte
+	note         string
+	errText      string
+	imageDiff    *imageDiff
+	singleImage  *imageInfo
+	blameLines   []blameLine
+	blameRev     string
+	blamePath    string
+	sizeBytes    int64
+	fromPrefetch bool
+	used         bool
+}
+
+type reviewPrefetchMetrics struct {
+	started            int
+	completed          int
+	hits               int
+	reusedInFlight     int
+	evictedUnusedBytes int64
+	peakBytes          int64
 }
 
 type reviewContentCache struct {
@@ -52,6 +65,7 @@ type reviewContentCache struct {
 	maxBytes   int64
 	totalBytes int64
 	entries    []*reviewCacheEntry // MRU at index 0
+	metrics    reviewPrefetchMetrics
 }
 
 func newReviewContentCache(maxEntries int, maxBytes int64) *reviewContentCache {
@@ -77,10 +91,26 @@ func (c *reviewContentCache) get(key reviewCacheKey) (*reviewCacheEntry, bool) {
 				copy(c.entries[1:i+1], c.entries[0:i])
 				c.entries[0] = e
 			}
+			if e.fromPrefetch && !e.used {
+				e.used = true
+				c.metrics.hits++
+			}
 			return e, true
 		}
 	}
 	return nil, false
+}
+
+func (c *reviewContentCache) has(key reviewCacheKey) bool {
+	if c == nil {
+		return false
+	}
+	for _, e := range c.entries {
+		if e.key == key {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *reviewContentCache) put(entry *reviewCacheEntry) {
@@ -99,8 +129,14 @@ func (c *reviewContentCache) put(entry *reviewCacheEntry) {
 	}
 	c.entries = slices.Insert(c.entries, 0, entry)
 	c.totalBytes += entry.sizeBytes
+	if c.totalBytes > c.metrics.peakBytes {
+		c.metrics.peakBytes = c.totalBytes
+	}
 	for len(c.entries) > c.maxEntries || (len(c.entries) > 1 && c.totalBytes > c.maxBytes) {
 		last := c.entries[len(c.entries)-1]
+		if last.fromPrefetch && !last.used {
+			c.metrics.evictedUnusedBytes += last.sizeBytes
+		}
 		c.totalBytes -= last.sizeBytes
 		c.entries = c.entries[:len(c.entries)-1]
 	}
@@ -114,6 +150,9 @@ func (c *reviewContentCache) invalidateRepo(repoKey string) {
 	var total int64
 	for _, e := range c.entries {
 		if e.key.repoKey == repoKey {
+			if e.fromPrefetch && !e.used {
+				c.metrics.evictedUnusedBytes += e.sizeBytes
+			}
 			continue
 		}
 		kept = append(kept, e)
@@ -134,6 +173,9 @@ func (c *reviewContentCache) invalidateLiveEntries(repoKey string, fileKeys map[
 	for _, e := range c.entries {
 		if e.key.repoKey == repoKey && e.key.contentGen != 0 {
 			if fileKeys == nil || fileKeys[e.fileKey] {
+				if e.fromPrefetch && !e.used {
+					c.metrics.evictedUnusedBytes += e.sizeBytes
+				}
 				continue
 			}
 		}
@@ -142,6 +184,13 @@ func (c *reviewContentCache) invalidateLiveEntries(repoKey string, fileKeys map[
 	}
 	c.entries = kept
 	c.totalBytes = total
+}
+
+type reviewPrefetchInFlight struct {
+	key    reviewCacheKey
+	cancel context.CancelFunc
+	done   chan struct{}
+	entry  *reviewCacheEntry
 }
 
 type reviewReaderState struct {
@@ -165,6 +214,9 @@ type reviewReaderState struct {
 	imageMode            int
 	imageActual          bool
 	staleSelectionLocked bool
+	prefetchGen          uint64
+	prefetchInFlight     *reviewPrefetchInFlight
+	lastStepDir          int
 }
 
 func (r *reviewReaderState) hasActiveSelection() bool {
@@ -207,8 +259,19 @@ func (r *reviewReaderState) cancelLoadingTimer() {
 	r.showLoading = false
 }
 
+func (r *reviewReaderState) cancelPrefetch() {
+	r.prefetchGen++
+	if r.prefetchInFlight != nil {
+		if r.prefetchInFlight.cancel != nil {
+			r.prefetchInFlight.cancel()
+		}
+		r.prefetchInFlight = nil
+	}
+}
+
 func (r *reviewReaderState) cancelLoad() {
 	r.cancelLoadingTimer()
+	r.cancelPrefetch()
 	if r.loadCancel != nil {
 		r.loadCancel()
 		r.loadCancel = nil
@@ -399,15 +462,27 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 	contentGen := reviewCacheContentGen(tab, target)
 	req := tab.nav.beginLoad(tab.id, target.key(), contentGen, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
 	cacheKey := a.reviewCacheKeyFor(tab, target, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
+
+	// Reuse an in-flight prefetch if it is already fetching this exact cache key.
+	var reusedPrefetch *reviewPrefetchInFlight
+	if pf := tab.reader.prefetchInFlight; pf != nil && pf.key == cacheKey {
+		reusedPrefetch = pf
+		tab.reader.prefetchInFlight = nil
+		tab.reader.prefetchGen++
+	}
 	tab.reader.cancelLoad()
 	tab.reader.targetKey = target.key()
 	tab.reader.view = target.view
 
 	// Cache hit path: apply synchronously without flashing loading state.
 	if cached, hit := tab.reader.ensureCache().get(cacheKey); hit {
+		if reusedPrefetch != nil && reusedPrefetch.cancel != nil {
+			reusedPrefetch.cancel()
+		}
 		tab.reader.loading = false
 		tab.reader.showLoading = false
 		a.applyReviewCacheEntry(tab, target, cached, cur.pos, layout)
+		a.scheduleReviewPrefetch(tab)
 		a.updateWindowPage()
 		return
 	}
@@ -432,6 +507,15 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 	ignoreWS := a.diffIgnoreWhitespace
 	diffLayout := layout.effectiveDiffLayout
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if reusedPrefetch != nil {
+		origCancel := cancel
+		cancel = func() {
+			origCancel()
+			if reusedPrefetch.cancel != nil {
+				reusedPrefetch.cancel()
+			}
+		}
+	}
 	tab.reader.loadCancel = cancel
 
 	fetch := a.fetchReviewCacheEntry
@@ -440,20 +524,196 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 	}
 	go func() {
 		defer cancel()
-		entry := fetch(ctx, repoPath, target, cacheKey, ignoreWS, diffLayout)
+		var entry *reviewCacheEntry
+		reused := false
+		if reusedPrefetch != nil {
+			select {
+			case <-reusedPrefetch.done:
+				if reusedPrefetch.entry != nil {
+					entry = reusedPrefetch.entry
+					reused = true
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+		if entry == nil {
+			entry = fetch(ctx, repoPath, target, cacheKey, ignoreWS, diffLayout)
+		}
 		a.post(func() {
 			if tab.closed || !tab.nav.matchesLoad(req) || tab.nav.mode != workspaceModeReview {
 				return
 			}
 			tab.reader.cancelLoadingTimer()
 			tab.reader.loading = false
+			if reused {
+				tab.reader.ensureCache().metrics.reusedInFlight++
+			}
 			if entry.errText == "" {
+				entry.fromPrefetch = false
+				entry.used = true
 				tab.reader.ensureCache().put(entry)
 			}
 			a.applyReviewCacheEntry(tab, target, entry, cur.pos, a.reviewLayoutFor(0, tab))
+			a.scheduleReviewPrefetch(tab)
 			a.updateWindowPage()
 		})
 	}()
+}
+
+func reviewPrefetchEntryAcceptable(entry *reviewCacheEntry) bool {
+	if entry == nil || entry.errText != "" || entry.note != "" {
+		return false
+	}
+	if entry.imageDiff != nil || entry.singleImage != nil {
+		return false
+	}
+	total := int64(len(entry.oldData) + len(entry.newData) + len(entry.sourceData))
+	if total > reviewPrefetchMaxBytes || entry.sizeBytes > reviewPrefetchMaxBytes {
+		return false
+	}
+	if bytes.IndexByte(entry.oldData, 0) >= 0 || bytes.IndexByte(entry.newData, 0) >= 0 || bytes.IndexByte(entry.sourceData, 0) >= 0 {
+		return false
+	}
+	return true
+}
+
+func reviewPrefetchWorktreeFileTooLarge(repoPath string, target reviewFileTarget) bool {
+	checkRef := func(ref reviewVersionRef) bool {
+		if ref.kind != "worktree" || ref.path == "" {
+			return false
+		}
+		info, err := os.Stat(filepath.Join(repoPath, filepath.FromSlash(ref.path)))
+		return err == nil && info.Size() > reviewPrefetchMaxBytes
+	}
+	if target.view == reviewViewDiff {
+		base, head := resolveReviewDiffEndpoints(target)
+		return checkRef(base) || checkRef(head)
+	}
+	return checkRef(resolveReviewSourceVersion(target))
+}
+
+func (a *app) scheduleReviewPrefetch(tab *repoTab) {
+	if a.reviewPrefetchDisabled || tab == nil || tab.closed || tab.reader.loading || tab.reader.errText != "" || tab.reader.note != "" {
+		return
+	}
+	if isDockerRepoPath(tab.path) {
+		return
+	}
+	cur, ok := tab.nav.currentEntry()
+	if !ok || cur.mode != workspaceModeReview {
+		return
+	}
+	if cur.source.kind == reviewSourceRepoTree || cur.target.leftPane == reviewLeftHistory || cur.target.compareActive || cur.target.historySnapshotKind != "" {
+		return
+	}
+	if cur.target.view != reviewViewDiff && cur.target.view != reviewViewSource {
+		return
+	}
+	order := a.visibleFileOrder(tab)
+	if len(order) < 2 {
+		return
+	}
+	curPos := slices.Index(order, tab.fileSel)
+	if curPos < 0 {
+		curKey := cur.target.fileIdentityKey()
+		for i, idx := range order {
+			if idx >= 0 && idx < len(tab.compareFiles) && tab.compareFiles[idx].rowKey() == curKey {
+				curPos = i
+				break
+			}
+		}
+	}
+	if curPos < 0 {
+		return
+	}
+
+	offsets := []int{1, -1}
+	if tab.reader.lastStepDir < 0 {
+		offsets = []int{-1, 1}
+	}
+	layout := a.reviewLayoutFor(0, tab)
+	cache := tab.reader.ensureCache()
+	for _, off := range offsets {
+		neighborPos := curPos + off
+		if neighborPos < 0 || neighborPos >= len(order) {
+			continue
+		}
+		fileIdx := order[neighborPos]
+		if fileIdx < 0 || fileIdx >= len(tab.compareFiles) {
+			continue
+		}
+		fc := tab.compareFiles[fileIdx]
+		if isImageFile(fc.path) || isImageFile(fc.oldPath) {
+			continue
+		}
+		candTarget := a.buildReviewTargetForChange(tab, cur.source, fc)
+		candTarget.view = cur.target.view
+		candTarget.leftPane = cur.target.leftPane
+		if !candTarget.allowsView(candTarget.view) {
+			continue
+		}
+		if reviewPrefetchWorktreeFileTooLarge(tab.path, candTarget) {
+			continue
+		}
+		candKey := a.reviewCacheKeyFor(tab, candTarget, a.diffIgnoreWhitespace, layout.effectiveDiffLayout)
+		if cache.has(candKey) {
+			continue
+		}
+		if pf := tab.reader.prefetchInFlight; pf != nil && pf.key == candKey {
+			return
+		}
+		tab.reader.cancelPrefetch()
+		gen := tab.reader.prefetchGen
+		repoKey := tab.nav.repoKey
+		sourceKey := cur.source.key()
+		repoPath := tab.path
+		ignoreWS := a.diffIgnoreWhitespace
+		diffLayout := layout.effectiveDiffLayout
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		pf := &reviewPrefetchInFlight{
+			key:    candKey,
+			cancel: cancel,
+			done:   make(chan struct{}),
+		}
+		tab.reader.prefetchInFlight = pf
+		cache.metrics.started++
+
+		fetch := a.fetchReviewCacheEntry
+		if a.reviewFetchFn != nil {
+			fetch = a.reviewFetchFn
+		}
+		go func() {
+			defer cancel()
+			entry := fetch(ctx, repoPath, candTarget, candKey, ignoreWS, diffLayout)
+			pf.entry = entry
+			close(pf.done)
+			a.post(func() {
+				if tab.reader.prefetchInFlight == pf {
+					tab.reader.prefetchInFlight = nil
+				}
+				if tab.closed || tab.nav.mode != workspaceModeReview || tab.reader.prefetchGen != gen || tab.nav.repoKey != repoKey {
+					return
+				}
+				nowCur, nowOK := tab.nav.currentEntry()
+				if !nowOK || nowCur.source.key() != sourceKey {
+					return
+				}
+				if reviewCacheContentGen(tab, candTarget) != candKey.contentGen {
+					return
+				}
+				if reviewPrefetchEntryAcceptable(entry) {
+					entry.fromPrefetch = true
+					entry.used = false
+					tab.reader.ensureCache().put(entry)
+					tab.reader.ensureCache().metrics.completed++
+				}
+				// After directional neighbor finishes, prefetch the opposite neighbor if uncached.
+				a.scheduleReviewPrefetch(tab)
+			})
+		}()
+		return
+	}
 }
 
 func (a *app) scheduleReviewAfter(d time.Duration, fn func()) func() {

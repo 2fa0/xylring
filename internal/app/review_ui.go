@@ -948,6 +948,7 @@ func (a *app) reviewTopBar(tab *repoTab, layout reviewLayoutPlan) {
 	if a.reviewBuildCounters != nil {
 		a.reviewBuildCounters.topBar++
 	}
+	tab.reviewSigs.ensure(a, tab)
 	cur, hasCur := tab.nav.currentEntry()
 	var src reviewSource
 	var target reviewFileTarget

@@ -197,6 +197,11 @@ func (a *app) stepReviewList(tab *repoTab, delta int) bool {
 	if next == pos {
 		return false
 	}
+	if delta > 0 {
+		tab.reader.lastStepDir = 1
+	} else {
+		tab.reader.lastStepDir = -1
+	}
 	a.openReviewFromInspectFile(tab, order[next])
 	return true
 }

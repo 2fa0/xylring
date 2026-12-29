@@ -138,9 +138,10 @@ type app struct {
 	syncContext         *ui.Context
 	syncCancel          func()
 	rev                 *ui.Signal[uint64]
-	reviewFetchFn       func(ctx context.Context, repoPath string, target reviewFileTarget, key reviewCacheKey, ignoreWS bool, diffLayout int) *reviewCacheEntry
-	reviewAfterFn       func(d time.Duration, fn func()) (stop func())
-	reviewBuildCounters *reviewBuildMetrics
+	reviewFetchFn          func(ctx context.Context, repoPath string, target reviewFileTarget, key reviewCacheKey, ignoreWS bool, diffLayout int) *reviewCacheEntry
+	reviewAfterFn          func(d time.Duration, fn func()) (stop func())
+	reviewBuildCounters    *reviewBuildMetrics
+	reviewPrefetchDisabled bool
 	summaryMu        sync.Mutex
 	repoSummaries    map[string]repoSummary
 	summaryRunning   map[string]bool

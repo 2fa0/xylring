@@ -138,6 +138,7 @@ func TestReviewBaselineTargetSwitchAndStaleWriteback(t *testing.T) {
 	a.dispatch = loop.Dispatch
 	a.reviewAfterFn = clock.After
 	a.reviewFetchFn = fetcher.Fetch
+	a.reviewPrefetchDisabled = true
 
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
@@ -227,6 +228,7 @@ func TestReviewDelayedLoadingIndicatorAndCancellation(t *testing.T) {
 	a.dispatch = loop.Dispatch
 	a.reviewAfterFn = clock.After
 	a.reviewFetchFn = fetcher.Fetch
+	a.reviewPrefetchDisabled = true
 
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true
@@ -302,6 +304,7 @@ func TestReviewCacheHitAcrossRealNavigationAndWorktreeDataRevInvalidation(t *tes
 	a := newApp()
 	a.dispatch = loop.Dispatch
 	a.reviewFetchFn = fetcher.Fetch
+	a.reviewPrefetchDisabled = true
 
 	// 1) Fixed commit: A -> B -> A must hit cache (0 extra fetches for second A).
 	tab := newTab(1, "/tmp/demo-app")
@@ -371,4 +374,164 @@ func TestReviewCacheHitAcrossRealNavigationAndWorktreeDataRevInvalidation(t *tes
 	if fetcher.CallCount() != beforeReturn+1 {
 		t.Fatalf("worktree dataRev bump must miss cache and refetch")
 	}
+}
+
+func TestReviewAdjacentPrefetchDirectionReuseAndIsolation(t *testing.T) {
+	fetcher := newDelayedReviewFetcher()
+	loop := newTestMainLoop()
+
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewFetchFn = fetcher.Fetch
+	a.reviewPrefetchDisabled = false
+
+	tab := newTab(1, "/tmp/demo-app")
+	tab.loaded = true
+	tab.worktree = true
+	tab.compareFiles = []fileChange{
+		{path: "a.go", status: "M", side: sideUnstaged},
+		{path: "b.go", status: "M", side: sideUnstaged},
+		{path: "logo.png", status: "M", side: sideUnstaged},
+		{path: "c.go", status: "M", side: sideUnstaged},
+		{path: "d.go", status: "M", side: sideUnstaged},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+
+	// Open a.go (idx 0): foreground fetches a.go, then background prefetches b.go (idx 1).
+	a.openReviewFromInspectFile(tab, 0)
+	reqA := fetcher.WaitNext(t)
+	reqA.Complete("oldA\n", "newA\n")
+	loop.WaitAndDrain(t)
+
+	// Prefetch for b.go starts automatically in background.
+	pfB := fetcher.WaitNext(t)
+	if pfB.target.path != "b.go" {
+		t.Fatalf("expected directional prefetch for b.go, got %s", pfB.target.path)
+	}
+	pfB.Complete("oldB\n", "newB\n")
+	loop.WaitAndDrain(t)
+
+	// Prefetch must not touch read state or recent list.
+	if tab.fileViewed(tab.compareFiles[1].rowKey()) {
+		t.Fatalf("prefetch must never mark file as viewed")
+	}
+	if len(tab.nav.recent) != 1 || tab.nav.recent[0].path != "a.go" {
+		t.Fatalf("prefetch must not mutate recent list, got %+v", tab.nav.recent)
+	}
+
+	// Step forward (+1) to b.go: synchronous prefetch hit!
+	a.stepReviewList(tab, 1)
+	if tab.reader.loading {
+		t.Fatalf("stepping to prefetched b.go should hit cache synchronously")
+	}
+	if tab.reader.ensureCache().metrics.hits < 1 {
+		t.Fatalf("expected prefetch hit recorded, got %+v", tab.reader.ensureCache().metrics)
+	}
+
+	// Jump to c.go (idx 3) and test in-flight prefetch reuse for d.go (idx 4).
+	a.openReviewFromInspectFile(tab, 3)
+	reqC := fetcher.WaitNext(t)
+	reqC.Complete("oldC\n", "newC\n")
+	loop.WaitAndDrain(t)
+
+	pfD := fetcher.WaitNext(t)
+	if pfD.target.path != "d.go" {
+		t.Fatalf("expected prefetch for d.go, got %s", pfD.target.path)
+	}
+	// Step to d.go while pfD is still in-flight -> must reuse in-flight fetch without issuing another fetch!
+	fetchesBeforeD := fetcher.CallCount()
+	a.stepReviewList(tab, 1)
+	if fetcher.CallCount() != fetchesBeforeD {
+		t.Fatalf("foreground should reuse in-flight prefetch for d.go instead of issuing duplicate fetch (before=%d after=%d)", fetchesBeforeD, fetcher.CallCount())
+	}
+	pfD.Complete("oldD\n", "newD\n")
+	for tab.reader.loading {
+		loop.WaitAndDrain(t)
+	}
+	if tab.reader.loading || tab.reader.diff == nil {
+		t.Fatalf("reused in-flight prefetch should populate d.go")
+	}
+	if tab.reader.ensureCache().metrics.reusedInFlight < 1 {
+		t.Fatalf("expected reusedInFlight >= 1, got %+v", tab.reader.ensureCache().metrics)
+	}
+}
+
+func TestReviewPrefetchToggleMetricsComparison(t *testing.T) {
+	runScenario := func(prefetchEnabled bool, pattern []int) (fgWaits int, totalFetches int, m reviewPrefetchMetrics) {
+		fetcher := newDelayedReviewFetcher()
+		loop := newTestMainLoop()
+
+		a := newApp()
+		a.dispatch = loop.Dispatch
+		a.reviewFetchFn = fetcher.Fetch
+		a.reviewPrefetchDisabled = !prefetchEnabled
+
+		tab := newTab(1, "/tmp/demo-app")
+		tab.loaded = true
+		tab.worktree = true
+		tab.reader.cache = newReviewContentCache(8, 1<<20)
+		tab.compareFiles = make([]fileChange, 12)
+		for i := range tab.compareFiles {
+			tab.compareFiles[i] = fileChange{
+				path:   filepath.Join("pkg", "f"+string(rune('a'+i))+".go"),
+				status: "M",
+				side:   sideUnstaged,
+			}
+		}
+		a.tabs = []*repoTab{tab}
+		a.active = 0
+
+		drainFetches := func() {
+			for {
+				select {
+				case req := <-fetcher.arrived:
+					req.Complete("old\n", "new\n")
+					loop.WaitAndDrain(t)
+				case <-time.After(15 * time.Millisecond):
+					return
+				}
+			}
+		}
+
+		for _, idx := range pattern {
+			prevSel := tab.fileSel
+			if idx > prevSel {
+				tab.reader.lastStepDir = 1
+			} else if idx < prevSel {
+				tab.reader.lastStepDir = -1
+			}
+			a.openReviewFromInspectFile(tab, idx)
+			if tab.reader.loading {
+				fgWaits++
+			}
+			drainFetches()
+		}
+		return fgWaits, fetcher.CallCount(), tab.reader.ensureCache().metrics
+	}
+
+	seq := []int{0, 1, 2, 3, 4, 5, 6, 7}
+	offWaits, _, _ := runScenario(false, seq)
+	onWaits, _, onSeqMetrics := runScenario(true, seq)
+	if onWaits >= offWaits {
+		t.Fatalf("sequential browse with prefetch ON should reduce foreground waits: off=%d on=%d metrics=%+v", offWaits, onWaits, onSeqMetrics)
+	}
+	if onSeqMetrics.hits == 0 || onSeqMetrics.peakBytes == 0 {
+		t.Fatalf("expected prefetch hits and peakBytes tracked on sequential browse: %+v", onSeqMetrics)
+	}
+
+	backAndForth := []int{0, 1, 0, 1, 0, 1}
+	bfOff, _, _ := runScenario(false, backAndForth)
+	bfOn, _, _ := runScenario(true, backAndForth)
+	if bfOff > 2 || bfOn > 2 {
+		t.Fatalf("back-and-forth should stay cached after first 2 files: off=%d on=%d", bfOff, bfOn)
+	}
+
+	randomJump := []int{0, 9, 2, 11, 4, 8, 1, 10, 6}
+	_, _, randMetrics := runScenario(true, randomJump)
+	if randMetrics.peakBytes == 0 {
+		t.Fatalf("expected peakBytes > 0 on random jump: %+v", randMetrics)
+	}
+	t.Logf("E1 prefetch comparison: seq waits off=%d on=%d (hits=%d peak=%dB) | random evictedUnused=%dB peak=%dB",
+		offWaits, onWaits, onSeqMetrics.hits, onSeqMetrics.peakBytes, randMetrics.evictedUnusedBytes, randMetrics.peakBytes)
 }

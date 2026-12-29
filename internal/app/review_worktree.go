@@ -208,6 +208,7 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 
 	// Evict only changed live worktree entries; keep immutable commit snapshots intact.
 	if len(changedKeys) > 0 {
+		tab.reader.cancelPrefetch()
 		tab.reader.ensureCache().invalidateLiveEntries(tab.nav.repoKey, changedKeys)
 	}
 

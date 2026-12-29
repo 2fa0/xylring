@@ -102,6 +102,7 @@ func TestReviewExternalRefreshIsolatesBEditAndProtectsActiveSelection(t *testing
 	a := newApp()
 	a.dispatch = loop.Dispatch
 	a.reviewFetchFn = fetcher.Fetch
+	a.reviewPrefetchDisabled = true
 
 	tab := newTab(1, "/tmp/demo-app")
 	tab.loaded = true

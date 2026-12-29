@@ -134,14 +134,13 @@ func (l *testMainLoop) Drain() int {
 
 func (l *testMainLoop) WaitAndDrain(t *testing.T) {
 	t.Helper()
-	if l.Drain() > 0 {
-		return
-	}
-	select {
-	case <-l.ready:
-		l.Drain()
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for dispatched UI callback")
+	deadline := time.After(3 * time.Second)
+	for l.Drain() == 0 {
+		select {
+		case <-l.ready:
+		case <-deadline:
+			t.Fatal("timed out waiting for dispatched UI callback")
+		}
 	}
 }
 
