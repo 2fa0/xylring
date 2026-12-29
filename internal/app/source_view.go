@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 type sourceSubMode int
@@ -60,6 +61,11 @@ type sourceViewState struct {
 	codeImage       *imageInfo
 	imageFitActual  bool
 	imageShowSource bool
+	codeMarkdown    bool
+	codeMdDoc       string
+	codeMdOpts      *markdown.Options
+	codeMdScroll    *ui.ScrollState
+	mdShowSource    bool
 	pendingLine     int
 
 	blame     *blameTabState
@@ -123,6 +129,9 @@ func (s *sourceViewState) currentLine() int {
 			return s.blame.focusLine.Peek()
 		}
 	case sourceSubCode:
+		if (s.codeImage != nil && !s.imageShowSource) || (s.codeMarkdown && !s.mdShowSource) {
+			return 0
+		}
 		if s.codeState.Buffer != nil {
 			if pos := s.codeState.CursorPos(); pos.Line >= 0 {
 				return pos.Line + 1
@@ -615,6 +624,10 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 				sv.imageShowSource = true
 				sv.bumpDetail()
 			}
+			if sv.codeMarkdown && !sv.mdShowSource {
+				sv.mdShowSource = true
+				sv.bumpDetail()
+			}
 			target := line - 1
 			sv.codeState.GoTo(editor.Pos{Line: target})
 			sv.codeState.ScrollTo(target)
@@ -630,8 +643,15 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 	sv.codeNote = ""
 	sv.codeState = editor.State{}
 	sv.codeImage = nil
+	sv.codeMarkdown = false
+	sv.codeMdDoc = ""
+	sv.codeMdOpts = nil
 	if !sameFile {
 		sv.imageShowSource = false
+		sv.mdShowSource = false
+		sv.codeMdScroll = ui.NewScrollState()
+	} else if sv.codeMdScroll == nil {
+		sv.codeMdScroll = ui.NewScrollState()
 	}
 	sv.pendingLine = line
 	repo := t.path
@@ -662,6 +682,9 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 		}
 		var imgInfo *imageInfo
 		var state editor.State
+		var isMd bool
+		var mdDoc string
+		var mdAssets map[string][]byte
 		if err == nil && note == "" {
 			switch {
 			case isSVGFile(filePath):
@@ -687,6 +710,21 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 						note = fmt.Sprintf("图片解码失败：%v", err)
 					}
 				}
+			case isMarkdownFile(filePath):
+				isMd = true
+				mdDoc = string(content)
+				buf := editor.NewBuffer(mdDoc)
+				buf.SetLanguage(editor.LanguageFor(filePath))
+				state = editor.State{
+					Buffer:   buf,
+					ReadOnly: true,
+					Label:    filePath + " (" + revLabel + ")",
+				}
+				docRef := reviewVersionRef{kind: "worktree", path: filePath}
+				if rev != "" {
+					docRef = reviewVersionRef{kind: "commit", rev: rev, path: filePath}
+				}
+				mdAssets = readMarkdownAssets(ctx, repo, docRef, content)
 			default:
 				buf := editor.NewBuffer(string(content))
 				buf.SetLanguage(editor.LanguageFor(filePath))
@@ -704,10 +742,22 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 			sv.codeLoading = false
 			sv.codeState = state
 			sv.codeImage = imgInfo
+			sv.codeMarkdown = isMd
+			sv.codeMdDoc = mdDoc
+			if isMd {
+				sv.codeMdOpts = sourceMarkdownOptions(filePath, mdAssets, func(dest string) bool {
+					return a.openMarkdownLinkInSourceView(t, sv, filePath, dest)
+				})
+			} else {
+				sv.codeMdOpts = nil
+			}
 			sv.codeNote = note
 			if sv.pendingLine > 0 && sv.codeState.Buffer != nil {
 				if sv.codeImage != nil {
 					sv.imageShowSource = true
+				}
+				if sv.codeMarkdown {
+					sv.mdShowSource = true
 				}
 				target := sv.pendingLine - 1
 				sv.pendingLine = 0
@@ -913,6 +963,10 @@ func (a *app) handleSourceFind(t *repoTab) {
 	case sv.selectedPath != "" && sv.subMode == sourceSubCode && sv.codeState.Buffer != nil:
 		if sv.codeImage != nil && !sv.imageShowSource {
 			sv.imageShowSource = true
+			sv.bumpDetail()
+		}
+		if sv.codeMarkdown && !sv.mdShowSource {
+			sv.mdShowSource = true
 			sv.bumpDetail()
 		}
 		sv.codeState.Run(editor.Find)

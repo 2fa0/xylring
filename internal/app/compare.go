@@ -674,14 +674,39 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 			if len(files) == 0 {
 				t.restoreDiff, t.restoreFile = nil, ""
 				t.diffNote = "没有文件变化"
+				if cur, ok := t.nav.currentEntry(); ok && cur.mode == workspaceModeReview && cur.source.kind == reviewSourceCommit && cur.source.to == to &&
+					(cur.source.from != from || cur.source.parentIdx != t.inspectParent) {
+					cur.source = a.buildReviewSource(t)
+					cur.target = reviewFileTarget{leftPane: cur.target.leftPane, view: cur.target.view}
+					t.reader.cancelLoad()
+					t.reader.clearContent()
+					t.reader.note = "这两个版本没有文件差异"
+					a.updateWindowPage()
+				}
 				return
 			}
 			if cur, ok := t.nav.currentEntry(); ok && cur.mode == workspaceModeReview && cur.source.kind == reviewSourceCommit && cur.source.to == to {
+				parentChanged := cur.source.from != from || cur.source.parentIdx != t.inspectParent
 				t.fileSel = restoreFileIndex(files, cur.target.fileIdentityKey())
+				if parentChanged && t.fileSel < 0 {
+					t.fileSel = 0
+				}
 				if t.fileSel >= 0 && t.fileList.selected != nil {
 					t.fileList.selected.Set(files[t.fileSel].rowKey())
 				}
 				t.resetFileTree()
+				if parentChanged && t.fileSel >= 0 && t.fileSel < len(files) {
+					source := a.buildReviewSource(t)
+					target := a.buildReviewTargetForChange(t, source, files[t.fileSel])
+					target.leftPane = cur.target.leftPane
+					if target.allowsView(cur.target.view) {
+						target.view = cur.target.view
+					}
+					cur.source = source
+					pos, _ := t.nav.readingPosFor(source, target)
+					t.nav.updateReviewInPlace(target, pos, false)
+					a.loadReviewTarget(t)
+				}
 				return
 			}
 			autoLoad := t.diffOpen || t.comparison != nil || t.restoreDiff != nil || t.restoreFile != ""
@@ -1165,7 +1190,7 @@ func (a *app) fileHoverActions(t *repoTab, rowKey string, hovered bool) {
 		return btn
 	}
 	ui.Row().Style(style.Gap(2), style.Align(style.Center), style.Padding(2, 6), style.Background(bg), style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Radius(0, theme.Radius, theme.Radius, 0)).Label(tr("文件操作")).Children(func() {
-		fileReviewButton(t, f)
+		ui.DynamicOn(t.reviewRev.Get, func(uint64) { fileReviewButton(t, f) })
 		if t.worktree {
 			a.worktreeStageHoverButtons(t, f)
 		}
@@ -1177,15 +1202,17 @@ func (a *app) fileHoverActions(t *repoTab, rowKey string, hovered bool) {
 				copyFilePath(t.path, cur.path, ui.Current().Modifiers())
 			}
 		})
-		open := suppress(fileIconButton("open-review-file-"+rowKey, "在审查模式打开", iconOpenTab).Disabled(t.compareLoading || t.diffLoading))
-		open.OnClick(func() {
-			t.suppressFileRowOpen = true
-			t.rightInspectorClickFile = ""
-			if curIdx, _, ok := t.findCompareFileByKey(rowKey); ok {
-				a.openReviewFromInspectFile(t, curIdx)
-			}
-		})
-		if t.query.filePath == "" {
+		if !a.isReviewMode(t) {
+			open := suppress(fileIconButton("open-review-file-"+rowKey, "在审查模式打开", iconOpenTab).Disabled(t.compareLoading || t.diffLoading))
+			open.OnClick(func() {
+				t.suppressFileRowOpen = true
+				t.rightInspectorClickFile = ""
+				if curIdx, _, ok := t.findCompareFileByKey(rowKey); ok {
+					a.openReviewFromInspectFile(t, curIdx)
+				}
+			})
+		}
+		if t.query.filePath == "" || a.isReviewMode(t) {
 			suppress(fileIconButton("file-history-"+rowKey, "文件历史", iconHistory)).OnClick(func() {
 				t.suppressFileRowOpen = true
 				t.rightInspectorClickFile = ""
@@ -1690,17 +1717,26 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, rowKey string) {
 	resolve := func() (int, fileChange, bool) {
 		return t.findCompareFileByKey(rowKey)
 	}
-	m.Item(tr("在审查模式打开")).OnClick(func() {
-		if curIdx, _, ok := resolve(); ok {
-			a.openReviewFromInspectFile(t, curIdx)
-		}
-	})
+	if !a.isReviewMode(t) {
+		m.Item(tr("在审查模式打开")).OnClick(func() {
+			if curIdx, _, ok := resolve(); ok {
+				a.openReviewFromInspectFile(t, curIdx)
+			}
+		})
+	}
 	if t.worktree {
 		a.worktreeFileMenu(m, t, f)
 	}
 	if !t.worktree {
 		m.Item(tr("行追溯")).OnClick(func() {
-			if _, cur, ok := resolve(); ok {
+			if curIdx, cur, ok := resolve(); ok {
+				if a.isReviewMode(t) {
+					a.openReviewFromInspectFile(t, curIdx)
+					if entry, hasCur := t.nav.currentEntry(); hasCur && entry.target.allowsView(reviewViewBlame) {
+						a.reviewSetView(t, reviewViewBlame)
+						return
+					}
+				}
 				a.openReviewBlame(t, hashHex(t.diffTo), cur.path, 0)
 			}
 		})
@@ -1714,13 +1750,25 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, rowKey string) {
 		}
 	} else if t.worktree && f.extra != "未跟踪" {
 		m.Item(tr("行追溯")).OnClick(func() {
-			if _, cur, ok := resolve(); ok {
+			if curIdx, cur, ok := resolve(); ok {
+				if a.isReviewMode(t) {
+					a.openReviewFromInspectFile(t, curIdx)
+					if entry, hasCur := t.nav.currentEntry(); hasCur && entry.target.allowsView(reviewViewBlame) {
+						a.reviewSetView(t, reviewViewBlame)
+						return
+					}
+				}
 				a.openReviewBlame(t, "", cur.path, 0)
 			}
 		})
 	}
 	m.Item(tr("查看此版本完整文件")).OnClick(func() {
-		if _, cur, ok := resolve(); ok {
+		if curIdx, cur, ok := resolve(); ok {
+			if a.isReviewMode(t) {
+				a.openReviewFromInspectFile(t, curIdx)
+				a.reviewSetView(t, reviewViewSource)
+				return
+			}
 			rev := hashHex(t.diffTo)
 			revLabel := shortHash(t.diffTo)
 			if t.worktree {
@@ -1730,7 +1778,7 @@ func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, rowKey string) {
 			a.openReviewFileAtLine(t, cur.path, rev, revLabel, 0)
 		}
 	})
-	if t.query.filePath == "" {
+	if t.query.filePath == "" || a.isReviewMode(t) {
 		m.Item(tr("查看文件历史")).OnClick(func() {
 			if curIdx, _, ok := resolve(); ok {
 				a.openFileHistoryAt(t, curIdx)

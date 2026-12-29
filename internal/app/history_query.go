@@ -698,10 +698,9 @@ func (a *app) historyScopeControls(t *repoTab) {
 		scope = 1
 	}
 	trackBg := style.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := style.Hex("#FFFFFF")
+	pillActiveBg := paletteForTheme(th).pillActiveBg
 	if th.Dark {
 		trackBg = style.RGBA(255, 255, 255, 0.05)
-		pillActiveBg = style.Hex("#232630")
 	}
 	// TODO(mygo 1.0): ui.SegmentedBase takes a signal in 1.0, not a pointer: keep scope in a *ui.Signal and pass it
 	scopeSig := draftSignal(&scope)

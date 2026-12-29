@@ -14,13 +14,13 @@ func reviewTestHash(b byte) [20]byte {
 }
 
 func TestComputeReviewLayoutBreakpoints(t *testing.T) {
-	t.Run("wide screen defaults to 240px file pane and hidden sidebar", func(t *testing.T) {
+	t.Run("wide screen defaults to 320px file pane and hidden sidebar", func(t *testing.T) {
 		plan := computeReviewLayout(1280, 260, 0, false, false, false, 0)
 		if !plan.wide || !plan.filePaneInline || plan.filePaneOverlay {
 			t.Fatalf("unexpected wide plan: %+v", plan)
 		}
-		if plan.filePaneWidth != 240 {
-			t.Fatalf("filePaneWidth = %v, want 240", plan.filePaneWidth)
+		if plan.filePaneWidth != 320 {
+			t.Fatalf("filePaneWidth = %v, want 320", plan.filePaneWidth)
 		}
 		if plan.sidebarInline || plan.sidebarOverlay {
 			t.Fatalf("sidebar should be hidden by default in review: %+v", plan)
@@ -31,31 +31,31 @@ func TestComputeReviewLayoutBreakpoints(t *testing.T) {
 	})
 
 	t.Run("wide screen expanding sidebar keeps inline when code >= 680", func(t *testing.T) {
-		plan := computeReviewLayout(1280, 260, 240, false, true, false, 0)
+		plan := computeReviewLayout(1280, 260, 320, false, true, false, 0)
 		if !plan.sidebarInline || plan.sidebarOverlay {
 			t.Fatalf("expected inline sidebar on 1280px: %+v", plan)
 		}
-		if plan.codeWidth != 780 {
-			t.Fatalf("codeWidth = %v, want 780", plan.codeWidth)
+		if plan.codeWidth != 700 {
+			t.Fatalf("codeWidth = %v, want 700", plan.codeWidth)
 		}
 		if plan.effectiveDiffLayout != 0 {
-			t.Fatalf("expected split diff when codeWidth=780")
+			t.Fatalf("expected split diff when codeWidth=700")
 		}
 	})
 
 	t.Run("wide screen demotes sidebar to overlay when code < 680", func(t *testing.T) {
-		plan := computeReviewLayout(1100, 260, 240, false, true, false, 0)
+		plan := computeReviewLayout(1100, 260, 320, false, true, false, 0)
 		if plan.sidebarInline || !plan.sidebarOverlay {
 			t.Fatalf("expected sidebar demoted to overlay at 1100px: %+v", plan)
 		}
-		if plan.codeWidth != 860 {
-			t.Fatalf("codeWidth = %v, want 860", plan.codeWidth)
+		if plan.codeWidth != 780 {
+			t.Fatalf("codeWidth = %v, want 780", plan.codeWidth)
 		}
 	})
 
-	t.Run("medium screen 960-1099 uses 200px file pane and overlay sidebar", func(t *testing.T) {
+	t.Run("medium screen 960-1099 uses 280px file pane and overlay sidebar", func(t *testing.T) {
 		plan := computeReviewLayout(1024, 260, 0, false, true, false, 0)
-		if !plan.medium || !plan.filePaneInline || plan.filePaneWidth != 200 {
+		if !plan.medium || !plan.filePaneInline || plan.filePaneWidth != 280 {
 			t.Fatalf("unexpected medium plan: %+v", plan)
 		}
 		if plan.sidebarInline || !plan.sidebarOverlay {
@@ -92,9 +92,9 @@ func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
 	tab.compareFiles = []fileChange{{path: "main.go", status: "M"}}
 	a.tabs = []*repoTab{tab}
 	a.active = 0
-	a.lastWinWidth = 1280
+	a.lastWinWidth = 1360
 
-	if !a.repoSidebarVisible(1280, tab) {
+	if !a.repoSidebarVisible(1360, tab) {
 		t.Fatalf("expected sidebar visible in timeline")
 	}
 
@@ -105,7 +105,7 @@ func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
 	if a.sidebarHidden {
 		t.Fatalf("entering review must not mutate a.sidebarHidden")
 	}
-	if a.repoSidebarVisible(1280, tab) {
+	if a.repoSidebarVisible(1360, tab) {
 		t.Fatalf("sidebar should be hidden by default upon entering review")
 	}
 
@@ -116,8 +116,8 @@ func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
 	if a.sidebarHidden {
 		t.Fatalf("toggling sidebar in review must not mutate a.sidebarHidden")
 	}
-	if !a.repoSidebarVisible(1280, tab) {
-		t.Fatalf("expected temporary sidebar visible on 1280px")
+	if !a.repoSidebarVisible(1360, tab) {
+		t.Fatalf("expected temporary sidebar visible on 1360px")
 	}
 
 	a.exitReviewMode(tab)
@@ -127,7 +127,7 @@ func TestReviewModeSidebarPreservesGlobalSetting(t *testing.T) {
 	if a.sidebarHidden {
 		t.Fatalf("a.sidebarHidden should remain false")
 	}
-	if !a.repoSidebarVisible(1280, tab) {
+	if !a.repoSidebarVisible(1360, tab) {
 		t.Fatalf("expected global sidebar restored on timeline")
 	}
 }
@@ -196,6 +196,9 @@ func TestReviewScreenMountsTopBarAndResponsiveLayout(t *testing.T) {
 	}
 	if _, ok := tester.Find(tr("提交")); ok {
 		t.Fatalf("narrow commit button should not appear on 1280px")
+	}
+	if _, ok := tester.Find(tr("关闭详情")); ok {
+		t.Fatalf("close inspector button should not appear inside review left pane")
 	}
 
 	narrowTester := ui.NewTester(func() { a.reviewScreen(tab) }, 800, 700)
@@ -390,5 +393,116 @@ func TestReviewNarrowDrawerDoesNotRebuildWorkspaceAndRestoresFocus(t *testing.T)
 	}
 	if !tab.nav.fileToggleBtn.Focused() {
 		t.Fatalf("expected focus restored to file toggle button after closing narrow drawer")
+	}
+}
+
+func TestReviewChromeHostsTopBarAndHidesRepoControls(t *testing.T) {
+	loop := newTestMainLoop()
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
+	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
+	tab.loaded = true
+	tab.branch = "feat/review-chrome"
+	tab.worktree = true
+	tab.commits = []commit{{hash: reviewTestHash(1), subject: "init"}}
+	tab.compareFiles = []fileChange{
+		{path: "internal/app/app.go", status: "M", side: sideUnstaged},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+	a.openReviewFromInspectFile(tab, 0)
+
+	tester := ui.NewTester(a.view, 1280, 800)
+	defer retireTester(tester)
+	tester.Frame()
+
+	if !a.chromeHostsReviewTopBar {
+		t.Fatalf("expected full view to host review top bar in chrome")
+	}
+	if _, ok := tester.Find(tr("后退")); !ok {
+		t.Fatalf("expected review back button in chrome toolbar")
+	}
+	if _, ok := tester.Find(tr("Diff")); !ok {
+		t.Fatalf("expected Diff/Source/Blame switch in chrome toolbar")
+	}
+	if _, ok := tester.Find(tr("拉取或获取远程更新")); ok {
+		t.Fatalf("pull button should be hidden in review mode")
+	}
+	if _, ok := tester.Find(tr("推送当前分支")); ok {
+		t.Fatalf("push button should be hidden in review mode")
+	}
+	if _, ok := tester.Find("demo-app · feat/review-chrome"); ok {
+		t.Fatalf("repo branch button should be hidden in review mode")
+	}
+}
+
+func TestReviewOpenFileHistorySwitchesLeftPaneInsteadOfClearingFiles(t *testing.T) {
+	loop := newTestMainLoop()
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
+	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
+	tab.loaded = true
+	tab.inspecting = reviewTestHash(1)
+	tab.diffTo = reviewTestHash(1)
+	tab.commits = []commit{{hash: reviewTestHash(1), subject: "init"}}
+	tab.compareFiles = []fileChange{
+		{path: "CONTRIBUTING.md", status: "M"},
+		{path: "README.md", status: "M"},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+	a.openReviewFromInspectFile(tab, 0)
+
+	a.openFileHistoryAt(tab, 1)
+
+	if !a.isReviewMode(tab) {
+		t.Fatalf("expected to remain in review mode")
+	}
+	if len(tab.compareFiles) != 2 {
+		t.Fatalf("expected compareFiles preserved, got %d", len(tab.compareFiles))
+	}
+	if tab.query.filePath != "" {
+		t.Fatalf("expected timeline query untouched in review mode, got %q", tab.query.filePath)
+	}
+	cur, ok := tab.nav.currentEntry()
+	if !ok {
+		t.Fatalf("expected active review entry")
+	}
+	if cur.target.path != "README.md" {
+		t.Fatalf("expected review target switched to README.md, got %q", cur.target.path)
+	}
+	if cur.target.leftPane != reviewLeftHistory {
+		t.Fatalf("expected review left pane switched to history, got %v", cur.target.leftPane)
+	}
+}
+
+func TestReviewCompareModeHidesCompareCloseButton(t *testing.T) {
+	loop := newTestMainLoop()
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
+	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
+	tab.loaded = true
+	from, to := reviewTestHash(1), reviewTestHash(2)
+	tab.comparison = &commitComparison{from: from, to: to, fromLabel: "main", toLabel: "feat"}
+	tab.diffFrom, tab.diffTo = from, to
+	tab.compareFiles = []fileChange{
+		{path: "a.go", status: "M"},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+	a.openReviewFromInspectFile(tab, 0)
+
+	tester := ui.NewTester(func() { a.reviewScreen(tab) }, 1280, 800)
+	defer retireTester(tester)
+	tester.Frame()
+
+	if _, ok := tester.Find(tr("返回")); ok {
+		t.Fatalf("compare-close button should be hidden in review mode")
 	}
 }

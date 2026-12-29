@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 const (
@@ -44,12 +45,33 @@ type reviewCacheEntry struct {
 	errText      string
 	imageDiff    *imageDiff
 	singleImage  *imageInfo
+	mdAssets     map[string][]byte
 	blameLines   []blameLine
 	blameRev     string
 	blamePath    string
 	sizeBytes    int64
 	fromPrefetch bool
 	used         bool
+}
+
+func (e *reviewCacheEntry) releaseImages() {
+	if e == nil {
+		return
+	}
+	if e.imageDiff != nil {
+		e.imageDiff.old.releasePixels()
+		e.imageDiff.new.releasePixels()
+	}
+	if e.singleImage != nil {
+		e.singleImage.releasePixels()
+	}
+}
+
+func imageInfoPixelBytes(info *imageInfo) int64 {
+	if info == nil || info.img == nil || info.width <= 0 || info.height <= 0 {
+		return 0
+	}
+	return int64(info.width) * int64(info.height) * 4
 }
 
 type reviewPrefetchMetrics struct {
@@ -123,6 +145,9 @@ func (c *reviewContentCache) put(entry *reviewCacheEntry) {
 	}
 	for i, existing := range c.entries {
 		if existing.key == entry.key {
+			if existing != entry {
+				existing.releaseImages()
+			}
 			c.totalBytes -= existing.sizeBytes
 			c.entries = slices.Delete(c.entries, i, i+1)
 			break
@@ -138,6 +163,7 @@ func (c *reviewContentCache) put(entry *reviewCacheEntry) {
 		if last.fromPrefetch && !last.used {
 			c.metrics.evictedUnusedBytes += last.sizeBytes
 		}
+		last.releaseImages()
 		c.totalBytes -= last.sizeBytes
 		c.entries = c.entries[:len(c.entries)-1]
 	}
@@ -154,6 +180,7 @@ func (c *reviewContentCache) invalidateRepo(repoKey string) {
 			if e.fromPrefetch && !e.used {
 				c.metrics.evictedUnusedBytes += e.sizeBytes
 			}
+			e.releaseImages()
 			continue
 		}
 		kept = append(kept, e)
@@ -177,6 +204,7 @@ func (c *reviewContentCache) invalidateLiveEntries(repoKey string, fileKeys map[
 				if e.fromPrefetch && !e.used {
 					c.metrics.evictedUnusedBytes += e.sizeBytes
 				}
+				e.releaseImages()
 				continue
 			}
 		}
@@ -206,6 +234,12 @@ type reviewReaderState struct {
 	imageDiff            *imageDiff
 	sourceState          editor.State
 	singleImage          *imageInfo
+	mdFileKey            string
+	mdDoc                string
+	mdOpts               *markdown.Options
+	mdScroll             *ui.ScrollState
+	mdIsMarkdown         bool
+	mdShowSource         bool
 	blame                *blameTabState
 	note                 string
 	errText              string
@@ -304,6 +338,9 @@ func (r *reviewReaderState) clearContent() {
 	r.imageDiff = nil
 	r.sourceState = editor.State{}
 	r.singleImage = nil
+	r.mdDoc = ""
+	r.mdOpts = nil
+	r.mdIsMarkdown = false
 	r.blame = nil
 	r.note = ""
 	r.errText = ""
@@ -520,7 +557,9 @@ func (a *app) captureReviewReadingPos(tab *repoTab) reviewReadingPos {
 			}
 		}
 	case reviewViewSource:
-		if tab.reader.sourceState.Buffer != nil {
+		if tab.reader.mdIsMarkdown && !tab.reader.mdShowSource {
+			pos.line = 0
+		} else if tab.reader.sourceState.Buffer != nil {
 			st := &tab.reader.sourceState
 			if st.Buffer.LineCount() > 0 {
 				pos.line = st.Buffer.Pos(st.Cursor()).Line + 1
@@ -613,13 +652,12 @@ func reviewCacheContentGen(tab *repoTab, target reviewFileTarget) uint64 {
 	return tab.nav.dataRev + 1
 }
 
-func (a *app) reviewCacheKeyFor(tab *repoTab, target reviewFileTarget, ignoreWS bool, diffLayout int) reviewCacheKey {
+func (a *app) reviewCacheKeyFor(tab *repoTab, target reviewFileTarget, ignoreWS bool, _ int) reviewCacheKey {
 	return reviewCacheKey{
 		repoKey:          tab.nav.repoKey,
 		targetKey:        target.key(),
 		contentGen:       reviewCacheContentGen(tab, target),
-		ignoreWhitespace: ignoreWS,
-		diffLayout:       diffLayout,
+		ignoreWhitespace: target.view == reviewViewBlame && ignoreWS,
 	}
 }
 
@@ -703,7 +741,7 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 		if reusedPrefetch != nil {
 			select {
 			case <-reusedPrefetch.done:
-				if reusedPrefetch.entry != nil {
+				if reusedPrefetch.entry != nil && reusedPrefetch.entry.errText == "" {
 					entry = reusedPrefetch.entry
 					reused = true
 				}
@@ -942,7 +980,7 @@ func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target
 				old: oldInfo,
 				new: newInfo,
 			}
-			entry.sizeBytes = int64(len(oldBytes) + len(newBytes))
+			entry.sizeBytes = int64(len(oldBytes)+len(newBytes)) + imageInfoPixelBytes(oldInfo) + imageInfoPixelBytes(newInfo)
 			return entry
 		}
 		entry.oldData = oldBytes
@@ -968,7 +1006,7 @@ func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target
 				return entry
 			}
 			entry.singleImage = info
-			entry.sizeBytes = int64(len(data))
+			entry.sizeBytes = int64(len(data)) + imageInfoPixelBytes(info)
 			return entry
 		}
 		// Source and diff share a two-sided review stamp.
@@ -990,6 +1028,12 @@ func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target
 		}
 		entry.sourceData = data
 		entry.sizeBytes = int64(len(data))
+		if isMarkdownFile(ver.path) && len(data) > 0 {
+			entry.mdAssets = readMarkdownAssets(ctx, repoPath, ver, data)
+			for _, ab := range entry.mdAssets {
+				entry.sizeBytes += int64(len(ab))
+			}
+		}
 		return entry
 
 	case reviewViewBlame:
@@ -1086,7 +1130,8 @@ func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry
 			return
 		}
 		ver := resolveReviewSourceVersion(target)
-		buf := editor.NewBuffer(string(entry.sourceData))
+		docText := string(entry.sourceData)
+		buf := editor.NewBuffer(docText)
 		buf.SetLanguage(editor.LanguageFor(ver.path))
 		tab.reader.sourceState = editor.State{
 			Buffer:        buf,
@@ -1094,6 +1139,29 @@ func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry
 			ReadOnly:      true,
 			Label:         ver.path,
 			RenderFindBar: renderFindBar,
+		}
+		if isMarkdownFile(ver.path) {
+			fileKey := target.fileIdentityKey()
+			sameFile := tab.reader.mdFileKey == fileKey
+			tab.reader.mdFileKey = fileKey
+			tab.reader.mdIsMarkdown = true
+			tab.reader.mdDoc = docText
+			if tab.reader.mdScroll == nil || !sameFile {
+				tab.reader.mdScroll = ui.NewScrollState()
+			}
+			if !sameFile {
+				tab.reader.mdShowSource = false
+			}
+			if pos.line > 0 {
+				tab.reader.mdShowSource = true
+			}
+			verCopy := ver
+			tab.reader.mdOpts = sourceMarkdownOptions(ver.path, entry.mdAssets, func(dest string) bool {
+				return a.openMarkdownLinkInReview(tab, verCopy, dest)
+			})
+		} else {
+			tab.reader.mdFileKey = ""
+			tab.reader.mdShowSource = false
 		}
 
 	case reviewViewBlame:
@@ -1158,6 +1226,16 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 		).Children(func() {
 			ui.Text(tr("文件已在外部修改，当前视图为旧版本")).Style(style.FontSize(12), style.TextColor(style.Palette.Warning), style.Grow(1))
 			ui.Button(tr("重新加载")).Key("review-stale-reload").Style(style.Padding(2, 8), style.FontSize(12)).OnClick(func() {
+				if current, ok := tab.nav.currentEntry(); ok && current.source.kind == reviewSourceWorktree {
+					if _, row, found := tab.findCompareFileByKey(current.target.fileIdentityKey()); found {
+						target := a.buildReviewTargetForChange(tab, current.source, row)
+						if target.allowsView(current.target.view) {
+							target.view = current.target.view
+						}
+						target.leftPane = current.target.leftPane
+						tab.nav.updateReviewInPlace(target, a.captureReviewReadingPos(tab), false)
+					}
+				}
 				tab.reader.staleSelectionLocked = false
 				a.loadReviewTarget(tab)
 			})
@@ -1177,7 +1255,12 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 		if tab.reader.diff != nil || tab.reader.simpleDiff != nil {
 			ui.Row().Key(fmt.Sprintf("review-diff-controls-%d", tab.id)).Style(style.Width(style.Fill), style.Padding(4, 10), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.Background(style.Palette.Surface.Alpha(0.3)), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				ui.Box().Style(style.Grow(1))
+				if tab.reader.diff != nil {
+					diffHunkNavControls(tab.reader.diff)
+					diffExpandToggle(tab.reader.diff)
+				}
 				a.diffLayoutToggle()
+				a.diffConnectorsToggle(layout.effectiveDiffLayout)
 				a.diffIgnoreWhitespaceToggle(tab)
 				a.diffWrapToggle()
 				findTip := "在 Diff 中查找 (⌘F)"
@@ -1196,6 +1279,7 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 				tab.reader.diff.Layout = editor.DiffSplit
 			}
 			tab.reader.diff.Wrap = a.diffWrap
+			tab.reader.diff.Connectors = a.diffConnectors && layout.effectiveDiffLayout == 0
 			editor.DiffView(tab.reader.diff).
 				Key(fmt.Sprintf("review-diff-%d-%d", tab.id, tab.reader.contentVer)).
 				Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
@@ -1213,8 +1297,36 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 
 	case reviewViewSource:
 		if tab.reader.singleImage != nil {
+			ui.Row().Key(fmt.Sprintf("review-source-img-controls-%d", tab.id)).Style(style.Width(style.Fill), style.Padding(4, 10), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.Background(style.Palette.Surface.Alpha(0.3)), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Box().Style(style.Grow(1))
+				a.imageFitToggleButton(fmt.Sprintf("review-source-img-fit-%d", tab.id), &tab.reader.imageActual, func() {
+					tab.reader.imageActual = !tab.reader.imageActual
+				})
+			})
 			a.imageSingleView(tab.reader.singleImage, cur.target.path, tab.reader.imageActual)
 			return
+		}
+		if tab.reader.mdIsMarkdown {
+			ui.Row().Key(fmt.Sprintf("review-source-md-controls-%d", tab.id)).Style(style.Width(style.Fill), style.Padding(4, 10), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.Background(style.Palette.Surface.Alpha(0.3)), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Box().Style(style.Grow(1))
+				if tab.reader.mdShowSource && tab.reader.sourceState.Buffer != nil {
+					findTip := "在文件中查找 (⌘F)"
+					if runtime.GOOS != "darwin" {
+						findTip = "在文件中查找 (Ctrl+F)"
+					}
+					paneIconButton("review-source-md-find", tr("在文件中查找"), iconSearch).Tooltip(tr(findTip)).OnClick(func() {
+						a.handleReviewFind(tab)
+					})
+				}
+				markdownModeSwitch(fmt.Sprintf("review-source-md-toggle-%d", tab.id), tab.reader.mdShowSource, func(showSource bool) {
+					tab.reader.mdShowSource = showSource
+					a.updateWindowPage()
+				})
+			})
+			if !tab.reader.mdShowSource {
+				renderMarkdownPreview(fmt.Sprintf("review-md-%d-%d", tab.id, tab.reader.contentVer), tab.reader.mdDoc, tab.reader.mdOpts, tab.reader.mdScroll)
+				return
+			}
 		}
 		if tab.reader.sourceState.Buffer != nil {
 			editor.View(&tab.reader.sourceState).

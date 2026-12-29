@@ -60,7 +60,7 @@ func TestReviewWriteGuardAndStaleStampRejection(t *testing.T) {
 	tab.loaded = true
 	tab.worktree = true
 	tab.head = reviewTestHash(1)
-	fc := fileChange{path: "main.go", status: "M", side: sideUnstaged, indexVersion: "v1"}
+	fc := fileChange{path: "main.go", status: "M", side: sideUnstaged, indexVersion: "v1", worktreeVersion: "wt1"}
 	tab.compareFiles = []fileChange{fc}
 	tab.worktreeFiles = []fileChange{fc}
 	a.tabs = []*repoTab{tab}
@@ -75,6 +75,13 @@ func TestReviewWriteGuardAndStaleStampRejection(t *testing.T) {
 	if !a.verifyReviewWriteStamp(tab, stamp) {
 		t.Fatalf("matching stamp should verify")
 	}
+
+	// Mutate worktreeVersion on unstaged file (external edit) -> stale stamp must be rejected.
+	tab.compareFiles[0].worktreeVersion = "wt2"
+	if a.verifyReviewWriteStamp(tab, stamp) {
+		t.Fatalf("stale worktreeVersion must be rejected")
+	}
+	tab.compareFiles[0].worktreeVersion = "wt1"
 
 	// Mutate indexVersion (external edit) -> stale stamp must be rejected.
 	tab.compareFiles[0].indexVersion = "v2"

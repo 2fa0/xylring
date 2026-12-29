@@ -96,6 +96,10 @@ func (a *app) handleReviewFind(tab *repoTab) bool {
 		}
 	case reviewViewSource:
 		if tab.reader.sourceState.Buffer != nil {
+			if tab.reader.mdIsMarkdown && !tab.reader.mdShowSource {
+				tab.reader.mdShowSource = true
+				a.updateWindowPage()
+			}
 			tab.reader.sourceState.Run(editor.Find)
 			return true
 		}
@@ -302,7 +306,7 @@ func (a *app) reviewMarkViewedAndNextUnread(tab *repoTab) bool {
 	if !ok || cur.mode != workspaceModeReview {
 		return false
 	}
-	if tab.reader.loading || tab.reader.errText != "" || tab.reader.staleSelectionLocked {
+	if tab.reader.loading || tab.reader.errText != "" || tab.reader.note != "" || tab.reader.staleSelectionLocked {
 		return false
 	}
 	if cur.source.kind == reviewSourceRepoTree || cur.target.compareActive || cur.target.historySnapshotKind != "" {
@@ -361,7 +365,7 @@ func (a *app) reviewMarkViewedAndNextUnread(tab *repoTab) bool {
 
 // reviewToggleStageCurrentFile stages or unstages the current worktree file ('s').
 func (a *app) reviewToggleStageCurrentFile(tab *repoTab) bool {
-	if a.stageKeyRepeat || !a.isReviewMode(tab) || !a.canWriteInReview(tab) || tab.pullBusy {
+	if a.stageKeyRepeat || !a.isReviewMode(tab) || tab.reader.loading || tab.reader.errText != "" || !a.canWriteInReview(tab) || tab.pullBusy {
 		return false
 	}
 	cur, ok := tab.nav.currentEntry()

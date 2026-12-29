@@ -24,10 +24,7 @@ func sidebarToggleTip(visible bool) string {
 func (a *app) emptyState() {
 	c := ui.Current()
 	t := c.Theme()
-	canvasBg := style.Hex("#F4F3EF")
-	if t.Dark {
-		canvasBg = style.Hex("#111215")
-	}
+	canvasBg := paletteForTheme(t).canvasBg
 	wood := woodColor(t)
 	dotCol := style.RGBA(15, 23, 42, 0.045)
 	if t.Dark {
@@ -147,10 +144,7 @@ func (a *app) recentRepoRow(i int, path string) {
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	hovered, focused := ui.NewSignal(false), ui.NewSignal(false)
 	row.OnHover(hovered.Set).OnFocus(focused.Set)
-	cardBg := style.Hex("#FFFFFF")
-	if t.Dark {
-		cardBg = style.Hex("#1A1D24")
-	}
+	cardBg := paletteForTheme(t).cardBg
 	row.Style(
 		style.Background(cardBg),
 		style.BorderWidth(1), style.BorderColor(style.LightDark(style.RGBA(15, 23, 42, 0.08), style.RGBA(255, 255, 255, 0.08))),
@@ -288,6 +282,9 @@ func (a *app) inspectFilesPaneWidth(tab *repoTab, mainW float32) float32 {
 	}
 	w := tab.inspectSplit
 	if w <= 0 {
+		w = a.inspectorWidth
+	}
+	if w <= 0 {
 		w = defaultInspectorWidth
 	}
 	if mainW > 0 {
@@ -326,10 +323,7 @@ func (a *app) repoItems() []string {
 }
 
 func repoSidebarBackground(t *ui.Theme) style.Color {
-	if t.Dark {
-		return style.Hex("#141519")
-	}
-	return style.Hex("#F7F6F3")
+	return paletteForTheme(t).sidebarBg
 }
 
 type sidebarBodyKey struct {
@@ -1071,11 +1065,7 @@ func sidebarListTheme() *ui.Theme {
 	theme := *c.Theme()
 	// 保留 theme.Accent 供 MyGo 绘制拖拽排序时的插入提示线和圆点；
 	// 选中行底色由 ListState.SelectionColor 控制，悬停态由 styleSidebarCardRow 绘制。
-	if theme.Dark {
-		theme.InactiveAccent = style.Hex("#21242D")
-	} else {
-		theme.InactiveAccent = style.Hex("#FFFFFF")
-	}
+	theme.InactiveAccent = paletteForTheme(&theme).activeRowBg
 	theme.SurfaceHover = style.Transparent
 	theme.AccentText = theme.Text
 	theme.Radius = 8
@@ -1098,8 +1088,9 @@ func styleSidebarCardRow(row ui.Element, isActive bool) {
 		))))
 		return
 	}
+	pal := paletteForTheme(ui.Current().Theme())
 	row.Style(
-		style.Background(style.LightDark(style.Hex("#FFFFFF"), style.Hex("#21242D"))),
+		style.Background(pal.activeRowBg),
 		style.BorderColor(style.LightDark(style.RGBA(15, 23, 42, 0.09), style.RGBA(255, 255, 255, 0.10))),
 		style.Shadow(
 			style.BoxShadow{Y: 1, Blur: 3, Color: style.LightDark(style.RGBA(15, 23, 42, 0.06), style.RGBA(0, 0, 0, 0.28))},
@@ -1140,6 +1131,7 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
 		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
 		panel.Style(style.MinWidth(196)).Style(style.Padding(5)).Style(style.Gap(1)).Style(style.Radius(10))
+		pal := paletteForTheme(t)
 		highlightBg := style.Hex("#0062CC")
 		dotHoverBg := style.RGBA(15, 23, 42, 0.08)
 		dotEdge := style.RGBA(0, 0, 0, 0.16)
@@ -1147,7 +1139,7 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
 			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
 			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			panel.Style(style.Background(style.Hex("#25272F"))).
+			panel.Style(style.Background(pal.menuPanelBg)).
 				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, 0.12))).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)})).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.28)}))
@@ -1158,7 +1150,7 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
 			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
 			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			panel.Style(style.Background(style.Hex("#FFFFFF"))).
+			panel.Style(style.Background(pal.menuPanelBg)).
 				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(15, 23, 42, 0.12))).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.14)})).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.08)}))

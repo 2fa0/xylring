@@ -276,6 +276,8 @@ func (a *app) floatingRightInspector(tab *repoTab, mainW float32, widthSig *ui.S
 					if ev.Clicks >= 2 {
 						resizing.Set(false)
 						tab.inspectSplit = 0
+						a.inspectorWidth = 0
+						a.queueSession()
 						next := a.clampFloatingInspectorWidth(tab, defaultInspectorWidth, c.Size().Peek().Width, mainW)
 						widthSig.Set(next)
 						return
@@ -289,12 +291,14 @@ func (a *app) floatingRightInspector(tab *repoTab, mainW float32, widthSig *ui.S
 					}
 					next := a.clampFloatingInspectorWidth(tab, resizeStartW+resizeFrom-ev.Window.X, c.Size().Peek().Width, mainW)
 					tab.inspectSplit = next
+					a.inspectorWidth = next
 					widthSig.Set(next)
 				case ui.PointerRelease, ui.PointerCancel:
 					if !resizing.Peek() {
 						return
 					}
 					resizing.Set(false)
+					a.queueSession()
 				}
 			}).
 			Children(func() {

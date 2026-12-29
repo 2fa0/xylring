@@ -57,8 +57,9 @@ var (
 	iconDownload     = uikit.IconDownload
 	iconUpload       = uikit.IconUpload
 	iconScrollTop    = uikit.IconScrollTop
-	iconChevronDown  = uikit.IconChevronDown
-	iconGitCompare   = uikit.IconGitCompare
+	iconChevronDown    = uikit.IconChevronDown
+	iconChevronUp      = uikit.IconChevronUp
+	iconGitCompare     = uikit.IconGitCompare
 	iconGitBranch    = uikit.IconGitBranch
 	iconSearch       = uikit.IconSearch
 	iconLocate       = uikit.IconLocate
@@ -74,8 +75,10 @@ var (
 	iconMinimize     = uikit.IconMinimize
 	iconAlertCircle  = uikit.IconAlertCircle
 	iconLock         = uikit.IconLock
-	iconExpandAll    = uikit.IconExpandAll
-	iconCollapseAll  = uikit.IconCollapseAll
+	iconExpandAll      = uikit.IconExpandAll
+	iconCollapseAll    = uikit.IconCollapseAll
+	iconUnfoldVertical = uikit.IconUnfoldVertical
+	iconFoldVertical   = uikit.IconFoldVertical
 	iconPlus         = uikit.IconPlus
 	iconMinus        = uikit.IconMinus
 	iconFileText     = uikit.IconFileText
@@ -103,8 +106,9 @@ var (
 	iconContainer    = uikit.IconContainer
 	iconStar         = uikit.IconStar
 	iconPin          = uikit.IconPin
-	iconRotateCcw    = uikit.IconRotateCcw
-	iconArrowUpDown  = uikit.IconArrowUpDown
+	iconRotateCcw      = uikit.IconRotateCcw
+	iconArrowUpDown    = uikit.IconArrowUpDown
+	iconSpline         = uikit.IconSpline
 	iconTreeRings    = uikit.IconTreeRings
 	iconRingSettings = uikit.IconRingSettings
 	iconStarFilled   = uikit.IconStarFilled

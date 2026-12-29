@@ -11,6 +11,7 @@ type workspaceView struct {
 	fileView          int
 	diffLayout        int
 	diffWrap          bool
+	diffConnectors    bool
 	refsInline        bool
 	diffIgnoreSpace   bool
 	sidebarHidden     bool
@@ -57,7 +58,7 @@ type workspaceView struct {
 func (a *app) workspaceSnapshot() workspaceView {
 	state := workspaceView{
 		tab: a.activeTab(), fileView: a.fileView, diffLayout: a.diffLayout,
-		diffWrap: a.diffWrap, refsInline: a.refsInline, diffIgnoreSpace: a.diffIgnoreWhitespace, sidebarHidden: a.sidebarHidden,
+		diffWrap: a.diffWrap, diffConnectors: a.diffConnectors, refsInline: a.refsInline, diffIgnoreSpace: a.diffIgnoreWhitespace, sidebarHidden: a.sidebarHidden,
 		colorFilter: a.repoColorFilter, groupRepos: a.repoGroupByColor, banner: a.banner,
 	}
 	tab := state.tab

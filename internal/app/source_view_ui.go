@@ -26,10 +26,9 @@ func (a *app) chromeWorkspaceModeSwitch(tab *repoTab) {
 		mode = 1
 	}
 	trackBg := s.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := s.Hex("#FFFFFF")
+	pillActiveBg := paletteForTheme(th).pillActiveBg
 	if th.Dark {
 		trackBg = s.RGBA(255, 255, 255, 0.05)
-		pillActiveBg = s.Hex("#232630")
 	}
 	modeSig := draftSignal(&mode)
 	seg := ui.SegmentedBase(modeSig)
@@ -375,10 +374,9 @@ func (a *app) sourceSubModeSwitch(tab *repoTab, sv *sourceViewState) {
 	th := c.Theme()
 	cur := int(sv.subMode)
 	trackBg := s.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := s.Hex("#FFFFFF")
+	pillActiveBg := paletteForTheme(th).pillActiveBg
 	if th.Dark {
 		trackBg = s.RGBA(255, 255, 255, 0.05)
-		pillActiveBg = s.Hex("#232630")
 	}
 	modeSig := draftSignal(&cur)
 	seg := ui.SegmentedBase(modeSig)
@@ -436,8 +434,6 @@ func (a *app) sourceDetailPane(tab *repoTab, sv *sourceViewState) {
 		}).Style(s.Grow(1))
 		return
 	}
-	c := ui.Current()
-	theme := c.Theme()
 	ui.Column().Key(fmt.Sprintf("source-detail-%d", tab.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		// 右侧文件顶部工具栏
 		ui.Row().Style(
@@ -460,46 +456,24 @@ func (a *app) sourceDetailPane(tab *repoTab, sv *sourceViewState) {
 						toggleLabel = "预览"
 						toggleTip = "预览 SVG 图像"
 					}
-					toggleBtn := ui.ButtonBase().Key("source-svg-toggle").Style(
-						s.Height(24), s.Padding(0, 8), s.Radius(theme.Radius), s.Cursor(s.CursorPointer), s.NoShrink(true),
-						s.Align(s.Center), s.Justify(s.Center), colorMotion(),
-					).Label(tr(toggleLabel)).Tooltip(tr(toggleTip))
-					if sv.imageShowSource {
-						toggleBtn.Style(s.Background(s.Palette.Accent.Alpha(0.16)), s.TextColor(s.Palette.Accent), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.4)))
-					} else {
-						toggleBtn.Style(s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-					}
-					toggleBtn.Children(func() {
-						ui.Text(tr(toggleLabel)).Style(s.FontSize(12), s.SingleLine(true))
-					})
-					toggleBtn.OnClick(func() {
+					sourceTogglePillButton("source-svg-toggle", sv.imageShowSource, toggleLabel, toggleTip, func() {
 						sv.imageShowSource = !sv.imageShowSource
 						sv.bumpDetail()
 					})
 				}
-				if sv.codeImage != nil && !sv.imageShowSource {
-					fitLabel := "自适应"
-					fitTip := "当前自适应窗口，点击切换至 1:1 实际尺寸"
-					if sv.imageFitActual {
-						fitLabel = "1:1 尺寸"
-						fitTip = "当前 1:1 实际尺寸，点击切换至自适应缩放"
-					}
-					fitBtn := ui.ButtonBase().Key("source-img-fit").Style(
-						s.Height(24), s.Padding(0, 8), s.Radius(theme.Radius), s.Cursor(s.CursorPointer), s.NoShrink(true),
-						s.Align(s.Center), s.Justify(s.Center), colorMotion(),
-					).Label(tr(fitLabel)).Tooltip(tr(fitTip))
-					if sv.imageFitActual {
-						fitBtn.Style(s.Background(s.Palette.Accent.Alpha(0.16)), s.TextColor(s.Palette.Accent), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.4)))
-					} else {
-						fitBtn.Style(s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-					}
-					fitBtn.Children(func() {
-						ui.Text(tr(fitLabel)).Style(s.FontSize(12), s.SingleLine(true))
+				if sv.codeMarkdown && sv.codeState.Buffer != nil {
+					markdownModeSwitch("source-md-toggle", sv.mdShowSource, func(showSource bool) {
+						sv.mdShowSource = showSource
+						sv.bumpDetail()
 					})
-					fitBtn.OnClick(func() {
+				}
+				if sv.codeImage != nil && !sv.imageShowSource {
+					a.imageFitToggleButton("source-img-fit", &sv.imageFitActual, func() {
 						sv.imageFitActual = !sv.imageFitActual
 						sv.bumpDetail()
 					})
+				} else if sv.codeMarkdown && !sv.mdShowSource {
+					// 预览态隐藏文本查找图标，需要查找时可切回源码或按 ⌘F 自动切换。
 				} else if sv.codeState.Buffer != nil {
 					findTip := "在文件中查找 (⌘F)"
 					if runtime.GOOS != "darwin" {
@@ -578,6 +552,10 @@ func (a *app) sourceCodeBody(tab *repoTab, sv *sourceViewState) {
 	}
 	if sv.codeImage != nil && !sv.imageShowSource {
 		a.imageSingleView(sv.codeImage, sv.selectedPath, sv.imageFitActual)
+		return
+	}
+	if sv.codeMarkdown && !sv.mdShowSource {
+		renderMarkdownPreview(fmt.Sprintf("source-md-%d-%d", tab.id, sv.codeGen), sv.codeMdDoc, sv.codeMdOpts, sv.codeMdScroll)
 		return
 	}
 	if sv.codeNote != "" && sv.codeState.Buffer == nil {

@@ -1380,17 +1380,11 @@ func (a *app) boardCard(wallCard boardWallCard, hero bool) bool {
 		card.Style(style.Padding(15, 16))
 	}
 
-	switch {
-	case isFocus:
-		if t.Dark {
-			card.Style(style.Background(style.Hex("#211F1B")))
-		} else {
-			card.Style(style.Background(style.Hex("#FFFCF6")))
-		}
-	case t.Dark:
-		card.Style(style.Background(style.Hex("#1A1D24")))
-	default:
-		card.Style(style.Background(style.Hex("#FFFFFF")))
+	pal := paletteForTheme(t)
+	if isFocus {
+		card.Style(style.Background(pal.focusCardBg))
+	} else {
+		card.Style(style.Background(pal.cardBg))
 	}
 
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })

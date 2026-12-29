@@ -24,9 +24,12 @@ type settingsView struct {
 	open, confirm, editor, dirty                     bool
 	globalDirty, localDirty, globalEmpty, localEmpty bool
 	page, generation                                 int
+	editorProbeGen                                   uint64
+	editorDraft                                      string
 	global, local                                    dialogView
 	prefs                                            appPreferences
 	appearance                                       string
+	lightTheme, darkTheme                            string
 }
 
 type boardDialogView struct {

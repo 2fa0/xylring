@@ -562,10 +562,7 @@ func (a *app) annualScreen() {
 		v.screen = ui.NewSignal(a.annualScreenSnapshot())
 	}
 	t := c.Theme()
-	canvasBg := s.Hex("#F4F3EF")
-	if t.Dark {
-		canvasBg = s.Hex("#111215")
-	}
+	canvasBg := paletteForTheme(t).canvasBg
 
 	body := func() {
 		ui.Column().Key("annual-workspace").Style(

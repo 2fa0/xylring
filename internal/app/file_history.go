@@ -94,11 +94,20 @@ func (a *app) openFileHistoryAt(t *repoTab, i int) {
 	if i < 0 || i >= len(t.compareFiles) {
 		return
 	}
+	if a.isReviewMode(t) {
+		a.openReviewFromInspectFile(t, i)
+		a.reviewSetLeftPane(t, reviewLeftHistory)
+		return
+	}
 	t.fileSel = i
 	a.openFileHistory(t)
 }
 
 func (a *app) openFileHistory(t *repoTab) {
+	if a.isReviewMode(t) {
+		a.reviewSetLeftPane(t, reviewLeftHistory)
+		return
+	}
 	if t.fileSel < 0 || t.fileSel >= len(t.compareFiles) || t.query.filePath != "" {
 		return
 	}

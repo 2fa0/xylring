@@ -154,3 +154,128 @@ func TestDiffHunkNavKeyReachesTheDiff(t *testing.T) {
 		t.Fatalf("K 应回到第 %d 行，停在 %d", want, got)
 	}
 }
+
+func TestDiffToolbarEnhancements(t *testing.T) {
+	a := &app{diffLayout: 0, diffConnectors: true}
+	d := preparedDiff(a)
+	if !d.Connectors {
+		t.Fatal("prepareDiffState 应透传 diffConnectors")
+	}
+
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			ui.Row().Children(func() {
+				diffStatsSummary(d)
+				diffHunkNavControls(d)
+				diffExpandToggle(d)
+				a.diffConnectorsToggle(a.diffLayout)
+			})
+			editor.DiffView(d).Key("diff")
+		})
+	}, 900, 500)
+	defer retireTester(tt)
+	tt.Frame()
+
+	hunks := d.Hunks()
+	if len(hunks) != 2 {
+		t.Fatalf("应有 2 个差异块，得到 %d 个", len(hunks))
+	}
+
+	// 点击“下一个差异块”从起点跳到第 1 块，再跳到第 2 块，再点不越界。
+	if err := tt.Click("下一个差异块"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := d.CursorPos().Line; got != hunks[0].NewStart {
+		t.Fatalf("首次点下一个应停在第 %d 行，实为 %d", hunks[0].NewStart, got)
+	}
+	if err := tt.Click("下一个差异块"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := d.CursorPos().Line; got != hunks[1].NewStart {
+		t.Fatalf("第二次点下一个应停在第 %d 行，实为 %d", hunks[1].NewStart, got)
+	}
+	if err := tt.Click("下一个差异块"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := d.CursorPos().Line; got != hunks[1].NewStart {
+		t.Fatalf("末块再点下一个应停在第 %d 行，实为 %d", hunks[1].NewStart, got)
+	}
+	if err := tt.Click("上一个差异块"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := d.CursorPos().Line; got != hunks[0].NewStart {
+		t.Fatalf("点上一个应回到第 %d 行，实为 %d", hunks[0].NewStart, got)
+	}
+
+	// 展开/收起全部上下文。
+	if d.Expanded() {
+		t.Fatal("初始应折叠未修改上下文")
+	}
+	if err := tt.Click("展开全部上下文"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !d.Expanded() {
+		t.Fatal("点击展开后 Expanded() 应为 true")
+	}
+	if err := tt.Click("折叠未修改上下文"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if d.Expanded() {
+		t.Fatal("点击折叠后 Expanded() 应为 false")
+	}
+
+	// 切换连接带开关。
+	if err := tt.Click("连接带"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.diffConnectors {
+		t.Fatal("点击连接带后应关闭")
+	}
+}
+
+func TestSettingsDiffConnectorsRowVisibleAndToggleable(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	a := newApp()
+	if a.diffConnectors {
+		t.Fatal("newApp 默认应关闭连接带")
+	}
+	if a.preferences().Connectors {
+		t.Fatal("默认状态下 Connectors 应为 false")
+	}
+	a.settings = settingsState{open: true, page: settingsPageDiff}
+	tt := ui.NewTester(a.view, 900, 760)
+	defer retireTester(tt)
+	tt.Frame()
+	el, ok := tt.AccessByRole(ui.RoleSwitch, "并排差异显示连接带")
+	if !ok {
+		t.Fatal("设置页缺少「并排差异显示连接带」开关")
+	}
+	if el.Bounds.W <= 0 || el.Bounds.H <= 0 || el.Bounds.Y+el.Bounds.H > 760 {
+		t.Fatalf("开关尺寸或位置异常: %+v", el.Bounds)
+	}
+	if err := tt.Click("并排差异显示连接带"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.diffConnectors {
+		t.Fatal("点击开关后 diffConnectors 应为 true")
+	}
+	if !a.preferences().Connectors {
+		t.Fatal("开启后 preferences().Connectors 应为 true")
+	}
+	if err := tt.Click("并排差异显示连接带"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.diffConnectors || a.preferences().Connectors {
+		t.Fatal("再次点击开关后应重新关闭连接带")
+	}
+}

@@ -1207,10 +1207,7 @@ func (a *app) boardScreen() {
 		a.board.wallMeasure = ui.NewSignal(uint64(0))
 	}
 	t := c.Theme()
-	canvasBg := style.Hex("#F4F3EF")
-	if t.Dark {
-		canvasBg = style.Hex("#111215")
-	}
+	canvasBg := paletteForTheme(t).canvasBg
 	dotCol := style.RGBA(15, 23, 42, 0.045)
 	if t.Dark {
 		dotCol = style.RGBA(255, 255, 255, 0.032)

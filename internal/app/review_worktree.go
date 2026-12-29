@@ -7,12 +7,13 @@ import (
 
 // reviewWriteStamp captures the exact worktree target identity before a write starts.
 type reviewWriteStamp struct {
-	repoKey      string
-	side         fileSide
-	path         string
-	head         [20]byte
-	indexVersion string
-	status       string
+	repoKey         string
+	side            fileSide
+	path            string
+	head            [20]byte
+	indexVersion    string
+	worktreeVersion string
+	status          string
 }
 
 func captureReviewWriteStamp(tab *repoTab, fc fileChange) reviewWriteStamp {
@@ -20,12 +21,13 @@ func captureReviewWriteStamp(tab *repoTab, fc fileChange) reviewWriteStamp {
 		return reviewWriteStamp{}
 	}
 	return reviewWriteStamp{
-		repoKey:      canonicalWorktreeKey(tab.path),
-		side:         fc.side,
-		path:         fc.path,
-		head:         tab.head,
-		indexVersion: fc.indexVersion,
-		status:       fc.status,
+		repoKey:         canonicalWorktreeKey(tab.path),
+		side:            fc.side,
+		path:            fc.path,
+		head:            tab.head,
+		indexVersion:    fc.indexVersion,
+		worktreeVersion: fc.worktreeVersion,
+		status:          fc.status,
 	}
 }
 
@@ -87,7 +89,8 @@ func (a *app) verifyReviewWriteStamp(tab *repoTab, expected reviewWriteStamp) bo
 	}
 	key := fileChange{path: expected.path, side: expected.side}.rowKey()
 	_, curFile, found := tab.findCompareFileByKey(key)
-	if !found || curFile.indexVersion != expected.indexVersion || curFile.status != expected.status {
+	if !found || curFile.indexVersion != expected.indexVersion || curFile.status != expected.status ||
+		(expected.side == sideUnstaged && curFile.worktreeVersion != expected.worktreeVersion) {
 		tab.notice = tr("文件状态已变化，已自动刷新")
 		a.pendingToast = tab.notice
 		a.refreshWorktree(tab)
@@ -196,7 +199,7 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 	}
 	changedKeys := make(map[string]bool)
 	for k, prev := range prevByKey {
-		if next, exists := nextByKey[k]; !exists || reviewWorktreeRowChanged(prev, next) {
+		if next, exists := nextByKey[k]; !exists || reviewWorktreeRowChanged(prev, next) || (prev.side == sideStaged && (tab.reviewWorktreeHead != tab.head || (cur.target.side == sideStaged && cur.target.baseRev.hash != tab.head))) {
 			changedKeys[k] = true
 		}
 	}
@@ -255,6 +258,9 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 	tab.reader.staleSelectionLocked = false
 	tab.nav.bumpContentRev()
 	target := a.buildReviewTargetForChange(tab, cur.source, chosen)
+	if chosen.rowKey() == prevKey && target.allowsView(cur.target.view) {
+		target.view = cur.target.view
+	}
 	target.leftPane = cur.target.leftPane
 	pos := a.captureReviewReadingPos(tab)
 	if chosen.rowKey() != prevKey {
@@ -300,7 +306,8 @@ func (a *app) reverifyReviewedWorktreeChanges(tab *repoTab, prevRaw, nextRaw []f
 	for k, rec := range records {
 		prev, wasPresent := prevByKey[k]
 		next, present := nextByKey[k]
-		if !present && !wasPresent || present && wasPresent && !reviewWorktreeRowChanged(prev, next) {
+		baselineChanged := next.side == sideStaged && tab.reviewWorktreeHead != tab.head
+		if !present && !wasPresent || present && wasPresent && !baselineChanged && !reviewWorktreeRowChanged(prev, next) {
 			continue
 		}
 		if active && rec.viewed {

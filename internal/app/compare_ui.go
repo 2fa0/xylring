@@ -50,14 +50,13 @@ func historyPaneMotion() style.Attr {
 	)
 }
 
-func fileViewToggleWidget(key, label string, view *int) {
+func fileViewToggleWidget(key, label string, view *int, onChange func()) {
 	c := ui.Current()
 	theme := c.Theme()
 	trackBg := style.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := style.Hex("#FFFFFF")
+	pillActiveBg := paletteForTheme(theme).pillActiveBg
 	if theme.Dark {
 		trackBg = style.RGBA(255, 255, 255, 0.05)
-		pillActiveBg = style.Hex("#232630")
 	}
 	seg := ui.SegmentedBase(draftSignal(view))
 	seg.Group.Key(key)
@@ -110,10 +109,15 @@ func fileViewToggleWidget(key, label string, view *int) {
 			})
 		}
 	})
+	if onChange != nil {
+		seg.Group.OnChange(onChange)
+	}
 }
 
 func (a *app) fileViewToggle() {
-	fileViewToggleWidget("file-view", "文件视图", &a.fileView)
+	fileViewToggleWidget("file-view", "文件视图", &a.fileView, func() {
+		a.queueSession()
+	})
 }
 
 func (a *app) inspectAmbientColor(t *repoTab) style.Color {
@@ -392,10 +396,9 @@ func (a *app) mergeParentBar(t *repoTab) {
 		selected = 0
 	}
 	trackBg := style.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := style.Hex("#FFFFFF")
+	pillActiveBg := paletteForTheme(theme).pillActiveBg
 	if theme.Dark {
 		trackBg = style.RGBA(255, 255, 255, 0.05)
-		pillActiveBg = style.Hex("#232630")
 	}
 	ui.Row().Key(fmt.Sprintf("merge-parent-bar-%d", t.id)).Style(style.Width(style.Fill), style.Padding(2, 8, 6, 8), style.Gap(6), style.Align(style.Center), style.Wrap(true), style.NoShrink(true)).Children(func() {
 		ui.Text(tr("对比")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
@@ -509,7 +512,7 @@ func (a *app) fileListHeader(t *repoTab) {
 				})
 			}
 		})
-		if t.comparison != nil {
+		if t.comparison != nil && !a.isReviewMode(t) {
 			paneIconButton("compare-close", tr("返回"), iconBack).OnClick(func() {
 				a.endComparison(t)
 			})
@@ -529,7 +532,7 @@ func (a *app) fileListHeader(t *repoTab) {
 		paneIconButton("copy-diff-notes", tr("复制审阅笔记"), iconCopy).Disabled(len(t.diffNotes) == 0).OnClick(func() {
 			a.copyDiffNotes(t)
 		})
-		if !a.hasInspectDiff(t) {
+		if !a.hasInspectDiff(t) && !a.isReviewMode(t) {
 			closeIconButton("close-inspector-pane", tr("关闭详情")).Style(style.NoShrink(true)).OnClick(func() {
 				a.closeBottomPane(t)
 			})
@@ -649,7 +652,15 @@ func (a *app) fileDiffHeader(t *repoTab) {
 		if t.imageDiff != nil {
 			a.imageDiffControls(t.id, t.imageDiff, &t.imageViewMode, &t.imageFitActual)
 		} else {
+			if t.diff != nil {
+				if t.diffMaximized {
+					diffStatsSummary(t.diff)
+				}
+				diffHunkNavControls(t.diff)
+				diffExpandToggle(t.diff)
+			}
 			a.diffLayoutToggle()
+			a.diffConnectorsToggle(a.diffLayout)
 			a.diffIgnoreWhitespaceToggle(t)
 			a.diffWrapToggle()
 			if t.diff != nil || t.simpleDiff != nil {
@@ -682,6 +693,7 @@ func (a *app) currentDiffLayout() editor.DiffLayout {
 func (a *app) prepareDiffState(d *editor.DiffState) {
 	d.Wrap = a.diffWrap
 	d.Layout = a.currentDiffLayout()
+	d.Connectors = a.diffConnectors
 	d.Font.Family = a.effectiveMonoFont()
 	if d.RenderFindBar == nil {
 		d.RenderFindBar = renderFindBar
@@ -777,10 +789,9 @@ func (a *app) diffLayoutToggle() {
 	c := ui.Current()
 	theme := c.Theme()
 	trackBg := style.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := style.Hex("#FFFFFF")
+	pillActiveBg := paletteForTheme(theme).pillActiveBg
 	if theme.Dark {
 		trackBg = style.RGBA(255, 255, 255, 0.05)
-		pillActiveBg = style.Hex("#232630")
 	}
 	// TODO(mygo 1.0): ui.SegmentedBase takes a signal in 1.0, not a pointer: keep a.diffLayout in a *ui.Signal and pass it
 	seg := ui.SegmentedBase(draftSignal(&a.diffLayout))
@@ -835,6 +846,9 @@ func (a *app) diffLayoutToggle() {
 			})
 		}
 	})
+	seg.Group.OnChange(func() {
+		a.queueSession()
+	})
 }
 
 func (a *app) diffIgnoreWhitespaceToggle(t *repoTab) {
@@ -852,13 +866,14 @@ func (a *app) diffIgnoreWhitespaceToggle(t *repoTab) {
 	btn := ui.ButtonBase().Key("diff-ignore-whitespace").Style(style.Height(24), style.Padding(0, 9), style.Radius(12), style.Cursor(style.CursorPointer), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(tr("忽略空白")).Tooltip(tr("忽略空白字符改动")).Style(colorMotion())
 	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	btn.Style(style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.8)), style.When(func() bool { return a.diffIgnoreWhitespace }, style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4))), style.When(func() bool { return !(a.diffIgnoreWhitespace) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))), style.When(func() bool { return !(a.diffIgnoreWhitespace) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
+	btn.Style(style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.8)), style.When(func() bool { a.live(); return a.diffIgnoreWhitespace }, style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4))), style.When(func() bool { a.live(); return !(a.diffIgnoreWhitespace) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))), style.When(func() bool { a.live(); return !(a.diffIgnoreWhitespace) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
 	btn.Children(func() {
 		ui.Text(tr("忽略空白")).Style(style.FontSize(12), style.SingleLine(true))
 	})
 	// TODO(mygo 1.0): this handler changes a.diffIgnoreWhitespace, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	btn.OnClick(func() {
 		a.diffIgnoreWhitespace = !a.diffIgnoreWhitespace
+		a.queueSession()
 		if a.isReviewMode(t) {
 			a.checkpointReview(t)
 			a.loadReviewTarget(t)
@@ -875,13 +890,172 @@ func (a *app) diffWrapToggle() {
 	btn := ui.ButtonBase().Key("diff-wrap-toggle").Style(style.Height(24), style.Padding(0, 9), style.Radius(12), style.Cursor(style.CursorPointer), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(tr("折行")).Tooltip(tr("折行显示长行")).Style(colorMotion())
 	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	btn.Style(style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.8)), style.When(func() bool { return a.diffWrap }, style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4))), style.When(func() bool { return !(a.diffWrap) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))), style.When(func() bool { return !(a.diffWrap) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
+	btn.Style(style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.8)), style.When(func() bool { a.live(); return a.diffWrap }, style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4))), style.When(func() bool { a.live(); return !(a.diffWrap) }, style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))), style.When(func() bool { a.live(); return !(a.diffWrap) }, style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text), style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
 	btn.Children(func() {
 		ui.Text(tr("折行")).Style(style.FontSize(12), style.SingleLine(true))
 	})
 	// TODO(mygo 1.0): this handler changes a.diffWrap, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	btn.OnClick(func() {
 		a.diffWrap = !a.diffWrap
+		a.queueSession()
+	})
+}
+
+func (a *app) diffConnectorsToggle(effectiveLayout int) {
+	if effectiveLayout == 1 {
+		btn := ui.ButtonBase().Key("diff-connectors-toggle").
+			Style(style.Height(24), style.Padding(0, 9), style.Radius(12), style.NoShrink(true),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Background(style.Palette.Surface.Alpha(0.5)), style.TextColor(style.Palette.TextMuted.Alpha(0.5)),
+				style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5))).
+			Label(tr("连接带")).Tooltip(tr("连接带仅在并排视图可用")).Disabled(true)
+		btn.Children(func() {
+			ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+				ui.Icon(iconSpline).Style(style.Width(13), style.Height(13))
+				ui.Text(tr("连接带")).Style(style.FontSize(12), style.SingleLine(true))
+			})
+		})
+		return
+	}
+	btn := ui.ButtonBase().Key("diff-connectors-toggle").
+		Style(style.Height(24), style.Padding(0, 9), style.Radius(12), style.Cursor(style.CursorPointer), style.NoShrink(true),
+			style.Align(style.Center), style.Justify(style.Center)).
+		Label(tr("连接带")).Tooltip(tr("在左右分栏中显示连接带")).Style(colorMotion())
+	btn.Style(style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted),
+		style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.8)),
+		style.When(func() bool { a.live(); return a.diffConnectors },
+			style.Background(style.Palette.Accent.Alpha(0.16)), style.TextColor(style.Palette.Accent),
+			style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4))),
+		style.When(func() bool { a.live(); return !a.diffConnectors },
+			style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text),
+				style.BorderWidth(1), style.BorderColor(style.Palette.Border))),
+		style.When(func() bool { a.live(); return !a.diffConnectors },
+			style.Pressed(style.Background(style.Palette.SurfacePressed), style.TextColor(style.Palette.Text),
+				style.BorderWidth(1), style.BorderColor(style.Palette.Border))))
+	btn.Children(func() {
+		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+			ui.Icon(iconSpline).Style(style.Width(13), style.Height(13))
+			ui.Text(tr("连接带")).Style(style.FontSize(12), style.SingleLine(true))
+		})
+	})
+	btn.OnClick(func() {
+		a.diffConnectors = !a.diffConnectors
+		a.queueSession()
+	})
+}
+
+func diffStatsSummary(d *editor.DiffState) {
+	if d == nil {
+		return
+	}
+	added, deleted := d.Stats()
+	if added == 0 && deleted == 0 {
+		return
+	}
+	ui.Row().Key("diff-stats-summary").Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		if added > 0 {
+			ui.Text(func() string {
+				a, _ := d.Stats()
+				return fmt.Sprintf("+%d", a)
+			}).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.Success), style.SingleLine(true))
+		}
+		if deleted > 0 {
+			ui.Text(func() string {
+				_, del := d.Stats()
+				return fmt.Sprintf("-%d", del)
+			}).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.Danger), style.SingleLine(true))
+		}
+	})
+}
+
+func diffHunkNavControls(d *editor.DiffState) {
+	if d == nil {
+		return
+	}
+	rev := ui.NewSignal(0)
+	ui.Show(func() bool { return len(d.Hunks()) > 0 }, func() {
+		ui.Row().Key("diff-hunk-nav").Style(style.Gap(2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Text(func() string {
+				_ = rev.Get()
+				hunks := d.Hunks()
+				if len(hunks) == 0 {
+					return ""
+				}
+				cur, _ := d.CurrentHunk()
+				if cur < 0 {
+					return fmt.Sprintf("—/%d", len(hunks))
+				}
+				return fmt.Sprintf("%d/%d", cur+1, len(hunks))
+			}).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.Padding(0, 4), style.SingleLine(true), style.NoShrink(true))
+
+			paneIconButton("diff-hunk-prev", tr("上一个差异块"), iconChevronUp).
+				Style(style.When(func() bool {
+					_ = rev.Get()
+					cur, _ := d.CurrentHunk()
+					return len(d.Hunks()) == 0 || cur <= 0
+				}, style.TextColor(style.Palette.TextMuted.Alpha(0.35)))).
+				OnClick(func() {
+					hunks := d.Hunks()
+					if len(hunks) == 0 {
+						return
+					}
+					cur, _ := d.CurrentHunk()
+					if cur <= 0 {
+						return
+					}
+					d.GoToHunk(cur - 1)
+					d.Focus()
+					rev.Set(rev.Get() + 1)
+				})
+
+			paneIconButton("diff-hunk-next", tr("下一个差异块"), iconChevronDown).
+				Style(style.When(func() bool {
+					_ = rev.Get()
+					hunks := d.Hunks()
+					cur, _ := d.CurrentHunk()
+					return len(hunks) == 0 || cur >= len(hunks)-1
+				}, style.TextColor(style.Palette.TextMuted.Alpha(0.35)))).
+				OnClick(func() {
+					hunks := d.Hunks()
+					if len(hunks) == 0 {
+						return
+					}
+					cur, _ := d.CurrentHunk()
+					next := cur + 1
+					if next >= len(hunks) {
+						return
+					}
+					d.GoToHunk(next)
+					d.Focus()
+					rev.Set(rev.Get() + 1)
+				})
+		})
+	})
+}
+
+func diffExpandToggle(d *editor.DiffState) {
+	if d == nil {
+		return
+	}
+	ui.Dynamic(func() {
+		expanded := d.Expanded()
+		label := tr("展开全部上下文")
+		ic := iconUnfoldVertical
+		if expanded {
+			label = tr("折叠未修改上下文")
+			ic = iconFoldVertical
+		}
+		btn := paneIconButton("diff-expand-toggle", label, ic)
+		if expanded {
+			btn.Style(style.Background(style.Palette.Accent.Alpha(0.14)), style.TextColor(style.Palette.Accent))
+		}
+		btn.OnClick(func() {
+			if d.Expanded() {
+				d.CollapseAll()
+			} else {
+				d.ExpandAll()
+			}
+		})
 	})
 }
 
@@ -1007,7 +1181,7 @@ func fileReviewButton(t *repoTab, f fileChange) {
 		tip = "标记为未读"
 	}
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-	btn := ui.ButtonBase().Key("file-review-"+f.rowKey()).Label(tr(tip)).Tooltip(tr(tip)).
+	btn := ui.ButtonBase().Key("file-review-"+f.rowKey()).Label(tr(tip)).Tooltip(tr(tip)).Disabled(!reviewed && !t.fileStampKnown(f.rowKey())).
 		Style(style.Padding(4), style.Radius(theme.Radius), style.Cursor(style.CursorPointer), style.NoShrink(true)).Style(colorMotion())
 	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })

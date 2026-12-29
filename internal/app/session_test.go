@@ -541,3 +541,42 @@ func TestUnchangedSessionDoesNotAllocateSnapshot(t *testing.T) {
 		t.Fatal("file selection change was missed")
 	}
 }
+
+func TestSessionPersistsPanelWidths(t *testing.T) {
+	config := t.TempDir()
+	old := userConfigDir
+	userConfigDir = func() (string, error) { return config, nil }
+	defer func() { userConfigDir = old }()
+
+	a := newApp()
+	a.persist = true
+	a.sessionReady = true
+	a.repoSplit = 360
+	a.inspectorWidth = 410
+	a.reviewFilePaneWidth = 350
+	a.queueSession()
+	close(a.sessionWrites)
+	a.sessionWrites = nil
+	<-a.sessionDone
+
+	restored := newApp()
+	if restored.repoSplit != 360 || restored.inspectorWidth != 410 || restored.reviewFilePaneWidth != 350 {
+		t.Fatalf("restored widths = (%v, %v, %v), want (360, 410, 350)",
+			restored.repoSplit, restored.inspectorWidth, restored.reviewFilePaneWidth)
+	}
+
+	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
+	if got := restored.inspectFilesPaneWidth(tab, 1200); got != 410 {
+		t.Fatalf("inspectFilesPaneWidth = %v, want 410", got)
+	}
+	if plan := restored.reviewLayoutFor(1440, tab); plan.filePaneWidth != 350 {
+		t.Fatalf("review filePaneWidth = %v, want 350", plan.filePaneWidth)
+	}
+
+	// Without an explicit review width, wide review inherits the user's repo sidebar width.
+	restored.reviewFilePaneWidth = 0
+	if plan := restored.reviewLayoutFor(1440, tab); plan.filePaneWidth != 360 {
+		t.Fatalf("review filePaneWidth without override = %v, want 360 (repoSplit)", plan.filePaneWidth)
+	}
+}

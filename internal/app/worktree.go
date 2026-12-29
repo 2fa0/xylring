@@ -120,7 +120,10 @@ func worktreeBadges(files []fileChange) []string {
 func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	hadRow := t.hasWorktreeRow()
 	count := len(files)
-	same := slices.Equal(t.worktreeFiles, files)
+	// A staged diff depends on HEAD even if porcelain and the index are identical.
+	headChanged := t.reviewWorktreeHead != t.head
+	defer func() { t.reviewWorktreeHead = t.head }()
+	same := slices.Equal(t.worktreeFiles, files) && !headChanged
 	t.worktreeCount = count
 	t.publishCommitRows()
 	prevWorktree := t.worktreeFiles
@@ -133,8 +136,6 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 			t.nav.bumpDataRev()
 		}
 		a.reverifyReviewedWorktreeChanges(t, prevWorktree, files)
-	}
-	if !same {
 		a.onSourceWorktreeChanged(t, prevWorktree, files)
 	}
 	a.summaryMu.Lock()
@@ -555,11 +556,17 @@ func (a *app) enqueueWorktreeStage(t *repoTab, f fileChange, kind stageOpKind, r
 func (op *worktreeStageOp) validateDisk(ctx context.Context) error {
 	stale := errors.New(tr("文件状态已变化，已自动刷新"))
 	head, err := resolveCommit(ctx, op.repoPath, "HEAD")
-	if head != op.stamp.head || (err != nil && head != zeroHash) {
+	if head != op.stamp.head {
 		return stale
 	}
 	if err != nil {
-		if _, err := runGit(ctx, op.repoPath, "symbolic-ref", "-q", "HEAD"); err != nil {
+		// Only accept a genuinely unborn branch when HEAD cannot resolve.
+		ref, refErr := runGit(ctx, op.repoPath, "symbolic-ref", "-q", "HEAD")
+		if refErr != nil {
+			return stale
+		}
+		refs, refErr := runGit(ctx, op.repoPath, "for-each-ref", "--format=%(refname)", strings.TrimSpace(string(ref)))
+		if refErr != nil || len(refs) > 0 {
 			return stale
 		}
 	}
@@ -569,6 +576,9 @@ func (op *worktreeStageOp) validateDisk(ctx context.Context) error {
 	var files []fileChange
 	if isDockerRepoPath(op.repoPath) {
 		files, err = worktreeStatus(ctx, op.repoPath)
+		if err != nil {
+			return err
+		}
 	} else {
 		// Preserve rename detection but fingerprint only the requested path.
 		raw, readErr := runGit(ctx, op.repoPath, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
@@ -593,9 +603,6 @@ func (op *worktreeStageOp) validateDisk(ctx context.Context) error {
 			}
 			files = append(files, f)
 		}
-	}
-	if err != nil {
-		return err
 	}
 	for _, row := range expandWorktreeRows(files) {
 		if row.path != op.path || row.extra == "冲突" {

@@ -12,10 +12,10 @@ const (
 	reviewWideBreakpoint   float32 = 1100
 	reviewNarrowBreakpoint float32 = 960
 	reviewMinCodeWidth     float32 = 680
-	reviewWideFilePaneW    float32 = 240
-	reviewMediumFilePaneW  float32 = 200
-	reviewMinFilePaneW     float32 = 180
-	reviewMaxFilePaneW     float32 = 420
+	reviewWideFilePaneW    float32 = defaultSidebarWidth
+	reviewMediumFilePaneW  float32 = 280
+	reviewMinFilePaneW     float32 = 200
+	reviewMaxFilePaneW     float32 = 480
 )
 
 type reviewLayoutPlan struct {
@@ -121,12 +121,19 @@ func (a *app) effectiveWinWidth(winW float32) float32 {
 func (a *app) reviewLayoutFor(winW float32, tab *repoTab) reviewLayoutPlan {
 	w := a.effectiveWinWidth(winW)
 	if tab == nil {
-		return computeReviewLayout(w, a.repoSplit, 0, false, false, false, a.diffLayout)
+		return computeReviewLayout(w, a.repoSplit, a.reviewFilePaneWidth, false, false, false, a.diffLayout)
+	}
+	leftW := tab.nav.leftPaneWidth
+	if leftW <= 0 {
+		leftW = a.reviewFilePaneWidth
+	}
+	if leftW <= 0 && w >= reviewWideBreakpoint && a.repoSplit > 0 {
+		leftW = a.repoSplit
 	}
 	return computeReviewLayout(
 		w,
 		a.repoSplit,
-		tab.nav.leftPaneWidth,
+		leftW,
 		tab.nav.leftPaneCollapsed,
 		tab.nav.sidebarDrawerOpen,
 		tab.nav.fileDrawerOpen,
@@ -521,8 +528,10 @@ type reviewReaderViewState struct {
 	errText              string
 	imageMode            int
 	imageActual          bool
+	mdShowSource         bool
 	diffLayout           int
 	diffWrap             bool
+	diffConnectors       bool
 	diffIgnoreWS         bool
 }
 
@@ -620,8 +629,10 @@ func (a *app) reviewReaderSnapshot(tab *repoTab) reviewReaderViewState {
 		errText:              tab.reader.errText,
 		imageMode:            tab.reader.imageMode,
 		imageActual:          tab.reader.imageActual,
+		mdShowSource:         tab.reader.mdShowSource,
 		diffLayout:           layout.effectiveDiffLayout,
 		diffWrap:             a.diffWrap,
+		diffConnectors:       a.diffConnectors,
 		diffIgnoreWS:         a.diffIgnoreWhitespace,
 	}
 }
@@ -951,21 +962,34 @@ func (a *app) reviewScreen(tab *repoTab) {
 	a.syncReviewSignals(tab)
 
 	ui.Column().Key(fmt.Sprintf("review-screen-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
-		ui.DynamicOn(tab.reviewSigs.topBar.Get, func(reviewTopBarState) {
-			a.reviewTopBar(tab, a.reviewLayoutFor(winW, tab))
-		})
-		ui.Box().Key("review-body-host").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+		if !a.chromeHostsReviewTopBar {
+			ui.DynamicOn(tab.reviewSigs.topBar.Get, func(reviewTopBarState) {
+				a.reviewTopBar(tab, a.reviewLayoutFor(winW, tab))
+			})
+		}
+		bodyHost := ui.Box().Key("review-body-host").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+		if a.chromeHostsReviewTopBar {
+			bodyHost.Style(style.BorderWidth(1, 0, 0, 0), style.BorderColor(style.Palette.Border))
+		}
+		bodyHost.Children(func() {
 			if layout.filePaneInline {
 				w := tab.nav.leftPaneWidth
 				if w <= 0 {
 					w = layout.filePaneWidth
 					tab.nav.leftPaneWidth = w
 				}
-				ui.Split(draftSignal(&tab.nav.leftPaneWidth), func() {
+				splitSig := draftSignal(&tab.nav.leftPaneWidth)
+				ui.Watch(splitSig.Get, func(value, previous float32) {
+					if value != previous && value > 0 {
+						a.reviewFilePaneWidth = max(reviewMinFilePaneW, min(value, reviewMaxFilePaneW))
+						a.queueSession()
+					}
+				})
+				ui.Split(splitSig, func() {
 					a.reviewLeftPane(tab, layout)
 				}, func() {
 					a.reviewReaderPane(tab, winW)
-				}).Key(fmt.Sprintf("review-split-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+				}).Reset(reviewWideFilePaneW).Key(fmt.Sprintf("review-split-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
 			} else {
 				a.reviewReaderPane(tab, winW)
 			}
@@ -983,7 +1007,48 @@ func (a *app) reviewScreen(tab *repoTab) {
 	})
 }
 
+func (a *app) reviewChromeToolbar(tab *repoTab, padR, rightPadL, rightW float32, sidebarOpen bool) {
+	tab.reviewSigs.ensure(a, tab)
+	a.syncReviewSignals(tab)
+	winW := ui.Current().Size().Peek().Width
+	maxPathRunes := 48
+	if rightW > 0 && rightW < 620 {
+		maxPathRunes = 24
+	} else if rightW > 0 && rightW < 820 {
+		maxPathRunes = 34
+	}
+	ui.DynamicOn(tab.reviewSigs.topBar.Get, func(reviewTopBarState) {
+		ui.Row().Key("review-chrome-toolbar").Style(
+			style.Width(style.Fill), style.Height(style.Fill),
+			style.Padding(0, padR, 0, rightPadL), style.Gap(6), style.Align(style.Center),
+		).Children(func() {
+			if !sidebarOpen {
+				ui.Box().Style(
+					style.Width(1), style.Height(16), style.Margin(0, 2, 0, 0),
+					style.Background(style.Palette.Border.Alpha(0.75)), style.NoShrink(true),
+				)
+			}
+			a.reviewTopBarContents(tab, a.reviewLayoutFor(winW, tab), maxPathRunes)
+		})
+	})
+}
+
 func (a *app) reviewTopBar(tab *repoTab, layout reviewLayoutPlan) {
+	maxPathRunes := 48
+	if layout.narrow {
+		maxPathRunes = 26
+	}
+	ui.Row().Key("review-top-bar").Style(
+		style.Width(style.Fill), style.Height(38), style.Padding(0, 10), style.Gap(6),
+		style.Align(style.Center), style.NoShrink(true),
+		style.Background(style.Palette.Surface),
+		style.BorderWidth(0, 0, 1, 0), style.BorderColor(style.Palette.Border),
+	).Children(func() {
+		a.reviewTopBarContents(tab, layout, maxPathRunes)
+	})
+}
+
+func (a *app) reviewTopBarContents(tab *repoTab, layout reviewLayoutPlan, maxPathRunes int) {
 	if a.reviewBuildCounters != nil {
 		a.reviewBuildCounters.topBar++
 	}
@@ -997,100 +1062,101 @@ func (a *app) reviewTopBar(tab *repoTab, layout reviewLayoutPlan) {
 	}
 	repoName := a.dockerTabLabel(tab)
 	versionLabel := a.reviewSourceLabel(tab, src)
-	pathLabel := middleTruncatePath(target.path, 48)
-	if layout.narrow {
-		pathLabel = middleTruncatePath(target.path, 26)
-	}
+	pathLabel := middleTruncatePath(target.path, maxPathRunes)
 	snapBadge := reviewSnapshotBadge(target)
 	if snapBadge == versionLabel {
 		snapBadge = ""
 	}
 
-	ui.Row().Key("review-top-bar").Style(
-		style.Width(style.Fill), style.Height(38), style.Padding(0, 10), style.Gap(6),
-		style.Align(style.Center), style.NoShrink(true),
-		style.Background(style.Palette.Surface),
-		style.BorderWidth(0, 0, 1, 0), style.BorderColor(style.Palette.Border),
-	).Children(func() {
-		// Back / Forward navigation buttons.
-		paneIconButton("review-nav-back", tr("后退"), iconChevronLeft).Disabled(!tab.nav.canGoBack()).OnClick(func() {
-			a.reviewGoBack(tab)
+	// Back / Forward navigation buttons.
+	paneIconButton("review-nav-back", tr("后退"), iconChevronLeft).Disabled(!tab.nav.canGoBack()).OnClick(func() {
+		a.reviewGoBack(tab)
+	})
+	paneIconButton("review-nav-forward", tr("前进"), iconChevronRight).Disabled(!tab.nav.canGoForward()).OnClick(func() {
+		a.reviewGoForward(tab)
+	})
+
+	// File pane toggle.
+	fileToggleBtn := paneIconButton("review-toggle-files", tr("文件列表"), iconPanelLeft).Ref(&tab.nav.fileToggleBtn).OnClick(func() {
+		a.reviewToggleFilePane(tab)
+	})
+	fileToggleBtn.Style(style.When(func() bool {
+		d := tab.reviewSigs.drawer.Get()
+		curLayout := a.reviewLayoutFor(layout.winW, tab)
+		return curLayout.filePaneInline || (curLayout.filePaneOverlay && d.fileDrawerOpen)
+	}, style.Background(style.Palette.SurfaceHover)))
+
+	// Breadcrumb: Back-to-Repo pill / Version / FilePath + Snapshot Hash
+	ui.Row().Key("review-breadcrumb").Style(style.Grow(1), style.MinWidth(0), style.Gap(5), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
+		repoBtn := ui.ButtonBase().Key("review-breadcrumb-repo").Label(repoName).Tooltip(tr("返回时间线")+" (Esc)").
+			Style(
+				style.Height(26), style.Padding(0, 9, 0, 7), style.Gap(5), style.Radius(13),
+				style.Align(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer),
+				style.Background(style.LightDark(style.RGBA(15, 23, 42, 0.045), style.RGBA(255, 255, 255, 0.06))),
+				style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.6)),
+				style.Hover(
+					style.Background(style.Palette.SurfaceHover),
+					style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.85)),
+				),
+				style.Pressed(
+					style.Background(style.Palette.SurfacePressed),
+					style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.9)),
+				),
+			).Style(colorMotion()).OnClick(func() {
+			a.exitReviewMode(tab)
 		})
-		paneIconButton("review-nav-forward", tr("前进"), iconChevronRight).Disabled(!tab.nav.canGoForward()).OnClick(func() {
-			a.reviewGoForward(tab)
+		repoBtn.Children(func() {
+			ui.Icon(iconBack).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+			ui.Text(repoName).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
 		})
 
-		// File pane toggle.
-		fileToggleBtn := paneIconButton("review-toggle-files", tr("文件列表"), iconPanelLeft).Ref(&tab.nav.fileToggleBtn).OnClick(func() {
-			a.reviewToggleFilePane(tab)
-		})
-		fileToggleBtn.Style(style.When(func() bool {
-			d := tab.reviewSigs.drawer.Get()
-			curLayout := a.reviewLayoutFor(layout.winW, tab)
-			return curLayout.filePaneInline || (curLayout.filePaneOverlay && d.fileDrawerOpen)
-		}, style.Background(style.Palette.SurfaceHover)))
-
-		// Breadcrumb: Repo / Version / FilePath + Snapshot Hash
-		ui.Row().Key("review-breadcrumb").Style(style.Grow(1), style.MinWidth(0), style.Gap(4), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
-			repoBtn := ui.ButtonBase().Key("review-breadcrumb-repo").Label(repoName).Tooltip(tr("返回时间线")).
+		if versionLabel != "" {
+			ui.Text("/").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted.Alpha(0.5)), style.NoShrink(true))
+			verBtn := ui.ButtonBase().Key("review-breadcrumb-version").Label(versionLabel).Tooltip(tr("查看文件历史")).
 				Style(style.Padding(2, 6), style.Radius(5), style.NoShrink(true), style.Cursor(style.CursorPointer),
 					style.Hover(style.Background(style.Palette.SurfaceHover)),
 					style.Pressed(style.Background(style.Palette.SurfacePressed)),
 				).OnClick(func() {
-				a.exitReviewMode(tab)
+				a.reviewSetLeftPane(tab, reviewLeftHistory)
 			})
-			repoBtn.Children(func() {
-				ui.Text(repoName).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-			})
-
-			if versionLabel != "" {
-				ui.Text("/").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted.Alpha(0.5)), style.NoShrink(true))
-				verBtn := ui.ButtonBase().Key("review-breadcrumb-version").Label(versionLabel).Tooltip(tr("查看文件历史")).
-					Style(style.Padding(2, 6), style.Radius(5), style.NoShrink(true), style.Cursor(style.CursorPointer),
-						style.Hover(style.Background(style.Palette.SurfaceHover)),
-						style.Pressed(style.Background(style.Palette.SurfacePressed)),
-					).OnClick(func() {
-					a.reviewSetLeftPane(tab, reviewLeftHistory)
-				})
-				verBtn.Children(func() {
-					ui.Text(versionLabel).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-				})
-			}
-
-			if target.path != "" {
-				ui.Text("/").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted.Alpha(0.5)), style.NoShrink(true))
-				ui.Text(pathLabel).Key("review-breadcrumb-path").Tooltip(target.path).
-					Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
-			}
-
-			if snapBadge != "" && snapBadge != versionLabel {
-				chip("review-snapshot-hash", snapBadge, chipStyle{
-					Text:       style.Palette.TextMuted,
-					Background: style.Palette.Background,
-					Border:     style.Palette.Border,
-					FontSize:   11.5,
-				})
-			}
-		})
-
-		// Narrow screen commit entry in top bar for writable worktree review.
-		if layout.narrow && src.kind == reviewSourceWorktree && !target.compareActive {
-			ui.Button(tr("提交")).Key("review-narrow-commit").Style(style.NoShrink(true)).OnClick(func() {
-				a.captureDrawerReturnFocus(tab)
-				tab.nav.fileDrawerOpen = true
-				tab.nav.sidebarDrawerOpen = false
-				if cur, ok := tab.nav.currentEntry(); ok && cur.target.leftPane != reviewLeftFiles {
-					next := cur.target
-					next.leftPane = reviewLeftFiles
-					tab.nav.updateReviewInPlace(next, cur.pos, false)
-				}
-				a.updateWindowPage()
+			verBtn.Children(func() {
+				ui.Text(versionLabel).Style(style.FontSize(12.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 			})
 		}
 
-		// Diff / 源码 / Blame segmented switch.
-		a.reviewViewSwitch(tab, target)
+		if target.path != "" {
+			ui.Text("/").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted.Alpha(0.5)), style.NoShrink(true))
+			ui.Text(pathLabel).Key("review-breadcrumb-path").Tooltip(target.path).
+				Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
+		}
+
+		if snapBadge != "" && snapBadge != versionLabel {
+			chip("review-snapshot-hash", snapBadge, chipStyle{
+				Text:       style.Palette.TextMuted,
+				Background: style.Palette.Background,
+				Border:     style.Palette.Border,
+				FontSize:   11.5,
+			})
+		}
 	})
+
+	// Narrow screen commit entry in top bar for writable worktree review.
+	if layout.narrow && src.kind == reviewSourceWorktree && !target.compareActive {
+		ui.Button(tr("提交")).Key("review-narrow-commit").Style(style.NoShrink(true)).OnClick(func() {
+			a.captureDrawerReturnFocus(tab)
+			tab.nav.fileDrawerOpen = true
+			tab.nav.sidebarDrawerOpen = false
+			if cur, ok := tab.nav.currentEntry(); ok && cur.target.leftPane != reviewLeftFiles {
+				next := cur.target
+				next.leftPane = reviewLeftFiles
+				tab.nav.updateReviewInPlace(next, cur.pos, false)
+			}
+			a.updateWindowPage()
+		})
+	}
+
+	// Diff / 源码 / Blame segmented switch.
+	a.reviewViewSwitch(tab, target)
 }
 
 func (a *app) reviewViewSwitch(tab *repoTab, target reviewFileTarget) {

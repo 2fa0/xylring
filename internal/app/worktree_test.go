@@ -34,6 +34,10 @@ func TestUnstageRenameRestoresBothIndexPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	tab := newTab(1, dir)
+	tab.head, err = resolveCommit(context.Background(), dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
 	tab.compareFiles = expandWorktreeRows(files)
 	idx := slices.IndexFunc(tab.compareFiles, func(f fileChange) bool {
 		return f.path == newPath && f.side == sideStaged && f.status == "R"
