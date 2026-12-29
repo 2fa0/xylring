@@ -462,9 +462,12 @@ func (a *app) boardWallNoteBuilt(id string) {
 	}
 	if !card.measureRequested {
 		card.measureRequested = true
-		if !c.WindowHidden().Peek() {
+		if !c.WindowHidden().Peek() && !a.board.measureQueued {
+			a.board.measureQueued = true
 			// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 			c.After(0, func() {
+				a.board.measureQueued = false
+				a.boardWallSyncMeasured(&a.board.wall)
 				if a.board.wallMeasure != nil {
 					a.board.wallMeasure.Set(a.board.wallMeasure.Peek() + 1)
 				}
@@ -502,6 +505,7 @@ func (a *app) boardWallTrackCard(el ui.Element, id string, signature uint64, wid
 			if c := a.viewContext; c != nil {
 				c.After(0, func() {
 					a.board.measureQueued = false
+					a.boardWallSyncMeasured(&a.board.wall)
 					if a.board.wallMeasure != nil {
 						a.board.wallMeasure.Set(a.board.wallMeasure.Peek() + 1)
 					}

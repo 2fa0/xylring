@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"sort"
@@ -131,6 +132,7 @@ type boardState struct {
 	commitValid          map[string]bool
 	checkingLinks        map[string]bool
 	recentUpdated        map[string]time.Time
+	drawerGen            int
 	dataGen              int
 	wall                 boardWallLayout
 	wallScroll           *ui.ScrollState
@@ -443,6 +445,9 @@ func (a *app) applyBoardFile(bf boardFile) {
 		return
 	}
 	t := bf.Tasks[idx]
+	if !hasPrev || !reflect.DeepEqual(prevTask, t) {
+		a.board.drawerGen++
+	}
 	if a.board.editTaskID != t.ID {
 		a.syncBoardDrafts(t)
 		return
@@ -1225,12 +1230,15 @@ func (a *app) boardScreen() {
 					}
 				}
 			}).Children(func() {
-			a.globalAlertBanner(nil)
-			if a.board.loadErr != "" {
+			ui.DynamicOn(func() string { return a.workspaceView.Get().banner }, func(string) { a.globalAlertBanner(nil) })
+			ui.DynamicOn(func() string { return a.board.screen.Get().err }, func(msg string) {
+				if msg == "" {
+					return
+				}
 				// TODO(mygo 1.0): .Background(style.Palette.Danger.Alpha(0.12)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Key("board-error-banner").Style(style.Width(style.Fill), style.Padding(6, 16), style.Gap(8), style.Align(style.Center), style.Background(style.Palette.
 					Danger.Alpha(0.12))).Children(func() {
-					ui.Text(trMessage(a.board.loadErr)).Style(style.FontSize(12.5), style.TextColor(style.Palette.Danger), style.Grow(1), style.MinWidth(0))
+					ui.Text(trMessage(msg)).Style(style.FontSize(12.5), style.TextColor(style.Palette.Danger), style.Grow(1), style.MinWidth(0))
 					ui.Button(tr("恢复备份…")).Key("board-err-restore").Style(style.Padding(2, 8), style.FontSize(12)).OnClick(func() {
 						a.openBoardBackupsModal()
 					})
@@ -1238,7 +1246,7 @@ func (a *app) boardScreen() {
 						a.openBoardStorageModal()
 					})
 				})
-			}
+			})
 			ui.DynamicOn(func() struct {
 				sort   boardSortMode
 				saving bool
@@ -1255,27 +1263,18 @@ func (a *app) boardScreen() {
 				a.boardControlBar()
 			})
 			ui.Box().Key("board-body").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
-				ui.DynamicOn(func() struct {
-					state   boardScreenState
-					width   int
-					measure uint64
-				} {
-					var measure uint64
-					if a.board.wallMeasure != nil {
-						measure = a.board.wallMeasure.Get()
-					}
+				type wallKey struct {
+					state boardScreenState
+					width int
+				}
+				ui.DynamicOn(func() wallKey {
 					st := a.board.screen.Get()
-					w := int(c.Size().Get().Width)
-					return struct {
-						state   boardScreenState
-						width   int
-						measure uint64
-					}{st, w, measure}
-				}, func(_ struct {
-					state   boardScreenState
-					width   int
-					measure uint64
-				}) {
+					st.saving = false
+					st.err = ""
+					_ = c.Size().Get()
+					a.live()
+					return wallKey{st, int(a.boardWallAvailWidth())}
+				}, func(wallKey) {
 					a.boardContextWall()
 				})
 			})
