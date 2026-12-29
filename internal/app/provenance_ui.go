@@ -165,43 +165,86 @@ func (a *app) ringStatusControl(t *repoTab, key string) {
 	short, full := ringStatusShort(t.ring.status)
 	dot := ringStatusColor(t.ring.status, th)
 	enabled := strings.HasPrefix(t.ring.status, "已开启")
+	isWarning := t.ring.status == "版本过旧" || strings.HasPrefix(t.ring.status, "需手动集成")
+	isError := strings.HasPrefix(t.ring.status, "无法读取")
 	hasStamp := t.ring.stamp.p.Agent != "" && t.ring.stamp.expires > time.Now().Unix()
-	if !enabled && t.ring.status != "版本过旧" && !strings.HasPrefix(t.ring.status, "需手动集成") {
-		dot = style.Palette.TextMuted.Alpha(0.5)
+
+	iconCol := wood.Alpha(0.72)
+	statusTextCol := th.TextMuted
+	pillBg := style.Transparent
+	pillPadY, pillPadX := float32(0), float32(0)
+
+	switch {
+	case enabled:
+		iconCol = wood
+		pillBg = th.Success.Alpha(0.11)
+		pillPadY, pillPadX = 2, 6
+		if th.Dark {
+			statusTextCol = th.Success
+		} else {
+			statusTextCol = style.Hex("#15803D")
+		}
+	case isWarning:
+		iconCol = wood
+		pillBg = th.Warning.Alpha(0.13)
+		pillPadY, pillPadX = 2, 6
+		if th.Dark {
+			statusTextCol = th.Warning
+		} else {
+			statusTextCol = style.Hex("#B45309")
+		}
+	case isError:
+		dot = th.Danger
+		statusTextCol = th.Danger
+	case hasStamp:
+		iconCol = wood
+	default:
+		dot = style.Palette.TextMuted.Alpha(0.45)
 	}
+
 	tip := tr("管理本仓库终端提交的年轮记录")
 	if full != "" {
 		tip += "\n" + trMessage(full)
+	} else if isError {
+		tip += "\n" + trMessage(t.ring.status)
 	}
 	if hasStamp {
 		s := t.ring.stamp
 		mins := max(1, int(time.Until(time.Unix(s.expires, 0)).Minutes()))
 		tip += "\n" + fmt.Sprintf(tr("生效印章：%s · 剩余 %d 分钟"), s.p.Description(), mins)
 	}
+
 	row := ui.ButtonBase().Key(key).
 		Tooltip(tip).
-		Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Padding(5, 8), style.Gap(7), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
-	warmGlow := enabled || hasStamp
-	if warmGlow {
-		row.Style(style.Background(wood.Alpha(0.06)))
-	} else {
-		row.Style(style.Background(style.Transparent))
-	}
-	row.Style(
-		style.Hover(style.Background(style.Palette.SurfaceHover)),
-		style.Pressed(style.Background(style.Palette.SurfacePressed)),
-	)
+		Style(
+			style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true),
+			style.Padding(7, 10), style.Gap(7), style.Radius(7),
+			style.Align(style.Center), style.Cursor(style.CursorPointer),
+			style.Background(style.Transparent),
+			style.Hover(style.Background(style.LightDark(style.RGBA(15, 23, 42, 0.045), style.RGBA(255, 255, 255, 0.05)))),
+			style.Pressed(style.Background(style.Palette.SurfacePressed)),
+		).Style(colorMotion())
+
+	hovered := ui.NewSignal(false)
+	row.OnHover(hovered.Set)
 
 	row.Children(func() {
-		// TODO(mygo 1.0): .TextColor(wood) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Icon(iconTreeRings).Style(style.Width(16), style.Height(16), style.TextColor(wood), style.NoShrink(true))
-		ui.Text(tr("年轮")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
-		// TODO(mygo 1.0): .Background(dot) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.NoShrink(true))
-		ui.Text(trMessage(short)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-		ui.Icon(iconRingSettings).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.Icon(iconTreeRings).Style(style.Width(16), style.Height(16), style.TextColor(iconCol), style.NoShrink(true))
+		ui.Text(tr("年轮")).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
+		ui.Box().Style(style.Grow(1), style.MinWidth(2))
+		ui.Row().Style(
+			style.Gap(4), style.Padding(pillPadY, pillPadX), style.Radius(10),
+			style.Background(pillBg), style.Align(style.Center), style.MinWidth(0),
+		).Children(func() {
+			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.NoShrink(true))
+			ui.Text(trMessage(short)).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(statusTextCol), style.SingleLine(true), style.MinWidth(0))
+		})
+		ui.Icon(iconRingSettings).Style(
+			style.Width(13), style.Height(13), style.NoShrink(true),
+			style.TextColor(style.Palette.TextMuted.Alpha(0.65)),
+			style.When(hovered.Get, style.TextColor(style.Palette.Text)),
+		)
 	})
-	// TODO(mygo 1.0): this handler changes t.ring.open, t.ring.err, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	row.OnClick(func() {
 		t.ring.open = true
 		t.ring.err = ""

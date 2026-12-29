@@ -332,9 +332,17 @@ func (a *app) sessionFound() ([]string, string) {
 	return a.found, a.foundFrom
 }
 
-// Coalesce edits, retry failed writes, and flush the newest snapshot on shutdown.
+const (
+	sessionWriteDebounce   = 250 * time.Millisecond
+	sessionRetryMinBackoff = time.Second
+	sessionRetryMaxBackoff = time.Minute
+)
+
+// Coalesce edits, retry failed writes with backoff, and flush the newest snapshot on shutdown.
 func writeSessionQueue(ch <-chan savedSession, results chan error, write func(savedSession) error) {
 	var pending *savedSession
+	retryDelay := sessionRetryMinBackoff
+	retrying := false
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
@@ -364,13 +372,20 @@ func writeSessionQueue(ch <-chan savedSession, results chan error, write func(sa
 				return
 			}
 			pending = &s
-			timer.Reset(250 * time.Millisecond)
-			tick = timer.C
+			if !retrying {
+				timer.Reset(sessionWriteDebounce)
+				tick = timer.C
+			}
 		case <-tick:
 			if save() {
 				pending, tick = nil, nil
+				retrying = false
+				retryDelay = sessionRetryMinBackoff
 			} else {
-				timer.Reset(time.Second)
+				retrying = true
+				timer.Reset(retryDelay)
+				tick = timer.C
+				retryDelay = min(retryDelay*2, sessionRetryMaxBackoff)
 			}
 		}
 	}

@@ -234,6 +234,40 @@ func installRingHook(ctx context.Context, dir string) error {
 	}
 	return installProvenanceHook(ctx, dir, "prepare-commit-msg", ringHookMarker, ringHookScript())
 }
+func writeHookAtomic(path string, data []byte, perm os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".xylring-hook-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func installProvenanceHook(ctx context.Context, dir, name, marker, script string) error {
 	if err := dockerProvenanceWriteBlocked(dir); err != nil {
 		return err
@@ -251,7 +285,7 @@ func installProvenanceHook(ctx context.Context, dir, name, marker, script string
 		if string(b) == script {
 			return nil
 		}
-		return os.WriteFile(path, []byte(script), 0755)
+		return writeHookAtomic(path, []byte(script), 0755)
 	}
 	if _, err := os.Lstat(path + ".xylring-orig"); err == nil {
 		return fmt.Errorf("备份 Hook 已存在，请先检查 %s.xylring-orig", name)
@@ -264,7 +298,7 @@ func installProvenanceHook(ctx context.Context, dir, name, marker, script string
 			return err
 		}
 	}
-	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+	if err := writeHookAtomic(path, []byte(script), 0755); err != nil {
 		if existed {
 			_ = os.Rename(path+".xylring-orig", path)
 		}

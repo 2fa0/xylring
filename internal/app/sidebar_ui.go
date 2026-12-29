@@ -384,7 +384,8 @@ func (a *app) repoList() {
 			a.sidebarRepoSection()
 			if k.onRepoPage {
 				if tab := a.activeTab(); tab != nil && !tab.unavailable {
-					ui.Box().Style(style.Width(style.Fill), style.Padding(0, 8), style.NoShrink(true)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(0, 8), style.NoShrink(true)).Children(func() {
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border.Alpha(0.55)), style.Margin(6, 2, 6, 2), style.NoShrink(true))
 						a.ringStatusControl(tab, "sidebar-ring-settings")
 					})
 				}
@@ -448,7 +449,7 @@ func (a *app) sidebarRepoSection() {
 				padL := float32(9) + float32(level)*c.Theme().Space(4)
 				if record.worktree != nil {
 					parentRepo := record.parentRepo
-					ui.Box().Style(style.Width(style.Fill), style.Padding(1, 0), style.Background(style.Palette.Background)).
+					ui.Box().Style(style.Width(style.Fill), style.Padding(1, 0), style.Background(repoSidebarBackground(c.Theme()))).
 						OnClick(func() { openSidebarRow(record, rowIdx) }).
 						Children(func() {
 							a.sidebarWorktreeRow(p, *record.worktree, padL, p == active, repoContextMenuOptions{
@@ -484,7 +485,7 @@ func (a *app) sidebarRepoSection() {
 				}
 				// TODO(mygo 1.0): .Padding(padL) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-				ui.Box().Style(style.Width(style.Fill), style.Padding(1, 0), style.Background(style.Palette.Background)).
+				ui.Box().Style(style.Width(style.Fill), style.Padding(1, 0), style.Background(repoSidebarBackground(c.Theme()))).
 					OnClick(func() { openSidebarRow(record, rowIdx) }).
 					Children(func() {
 						row := ui.Row().Style(style.Width(style.Fill), style.MinHeight(36), style.Padding(7, 9, 7, padL), style.Gap(6), style.Radius(8), style.Align(style.Center)).Style(colorMotion())

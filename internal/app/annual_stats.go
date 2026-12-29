@@ -39,22 +39,22 @@ const (
 	annualScanWorkers         = 4
 )
 
+var annualCacheMu sync.Mutex
+
 func annualDeltaCachePath() (string, error) {
-	dir, err := userConfigDir()
-	if err != nil || dir == "" {
-		return "", errors.New("no config dir")
-	}
-	return filepath.Join(dir, "xylring", "annual-deltas.bin"), nil
+	return configFile("annual-deltas.bin")
 }
 
-// loadAnnualDeltaCache reads immutable commit hash -> line delta pairs.
-// It contains no paths, authors, or commit messages.
-func loadAnnualDeltaCache() map[[20]byte]lineDelta {
-	out := map[[20]byte]lineDelta{}
-	path, err := annualDeltaCachePath()
-	if err != nil {
-		return out
+func legacyAnnualDeltaCachePath() string {
+	dir, err := userConfigDir()
+	if err != nil || dir == "" {
+		return ""
 	}
+	return filepath.Join(dir, "xylring", "annual-deltas.bin")
+}
+
+func loadAnnualDeltaCacheFrom(path string) map[[20]byte]lineDelta {
+	out := map[[20]byte]lineDelta{}
 	f, err := os.Open(path)
 	if err != nil {
 		return out
@@ -87,7 +87,32 @@ func loadAnnualDeltaCache() map[[20]byte]lineDelta {
 	return out
 }
 
-func saveAnnualDeltaCache(entries map[[20]byte]lineDelta) {
+func loadAnnualDeltaCacheUnlocked() map[[20]byte]lineDelta {
+	path, err := annualDeltaCachePath()
+	if err != nil {
+		return map[[20]byte]lineDelta{}
+	}
+	if _, statErr := os.Stat(path); statErr == nil {
+		return loadAnnualDeltaCacheFrom(path)
+	} else if os.IsNotExist(statErr) {
+		if legacy := legacyAnnualDeltaCachePath(); legacy != "" && legacy != path {
+			if got := loadAnnualDeltaCacheFrom(legacy); len(got) > 0 {
+				return got
+			}
+		}
+	}
+	return map[[20]byte]lineDelta{}
+}
+
+// loadAnnualDeltaCache reads immutable commit hash -> line delta pairs.
+// It contains no paths, authors, or commit messages.
+func loadAnnualDeltaCache() map[[20]byte]lineDelta {
+	annualCacheMu.Lock()
+	defer annualCacheMu.Unlock()
+	return loadAnnualDeltaCacheUnlocked()
+}
+
+func saveAnnualDeltaCacheUnlocked(entries map[[20]byte]lineDelta) {
 	if len(entries) == 0 {
 		return
 	}
@@ -123,6 +148,11 @@ func saveAnnualDeltaCache(entries map[[20]byte]lineDelta) {
 		_ = os.Remove(tmpPath)
 		return
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
 		return
@@ -130,6 +160,34 @@ func saveAnnualDeltaCache(entries map[[20]byte]lineDelta) {
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 	}
+}
+
+func saveAnnualDeltaCache(entries map[[20]byte]lineDelta) {
+	annualCacheMu.Lock()
+	defer annualCacheMu.Unlock()
+	saveAnnualDeltaCacheUnlocked(entries)
+}
+
+// mergeSaveAnnualDeltaCache merges newly computed deltas into the latest on-disk
+// cache under a mutex and skips rewriting when no entry actually changed.
+func mergeSaveAnnualDeltaCache(newDeltas map[[20]byte]lineDelta) {
+	if len(newDeltas) == 0 {
+		return
+	}
+	annualCacheMu.Lock()
+	defer annualCacheMu.Unlock()
+	merged := loadAnnualDeltaCacheUnlocked()
+	changed := false
+	for h, d := range newDeltas {
+		if cur, ok := merged[h]; !ok || cur != d {
+			merged[h] = d
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	saveAnnualDeltaCacheUnlocked(merged)
 }
 
 type annualStats struct {

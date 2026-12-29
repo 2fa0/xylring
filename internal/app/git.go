@@ -534,9 +534,52 @@ var gitFailureLog struct {
 	last map[string]time.Time
 }
 
-const gitFailureLogInterval = time.Minute
+const (
+	gitFailureLogInterval = time.Minute
+	gitFailureLogMaxKeys  = 256
+)
+
+func isExpectedGitProbeFailure(args []string, err error, stderr []byte) bool {
+	if len(args) == 0 || isGitUnavailable(err) || isDockerUnavailable(err) {
+		return false
+	}
+	// Strip leading global flags like --no-optional-locks when identifying the subcommand.
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		i++
+	}
+	if i >= len(args) {
+		return false
+	}
+	op := args[i]
+	rest := args[i+1:]
+	exit := gitCallExitCode(err)
+	errMsg := string(stderr)
+	switch op {
+	case "config":
+		if exit == 1 && strings.TrimSpace(errMsg) == "" {
+			for _, a := range rest {
+				if a == "--get" || a == "--get-regexp" || a == "--get-all" {
+					return true
+				}
+			}
+		}
+	case "rev-parse":
+		if exit == 128 && strings.Contains(errMsg, "no upstream configured for branch") {
+			return true
+		}
+	case "cat-file":
+		if exit == 128 && strings.Contains(errMsg, "exists on disk, but not in the index") {
+			return true
+		}
+	}
+	return false
+}
 
 func logGitFailure(dir string, args []string, err error, stderr []byte) {
+	if isExpectedGitProbeFailure(args, err, stderr) {
+		return
+	}
 	operation := ""
 	if len(args) > 0 {
 		operation = args[0]
@@ -577,8 +620,22 @@ func gitFailureLogAllowed(key string) bool {
 	if at, ok := gitFailureLog.last[key]; ok && now.Sub(at) < gitFailureLogInterval {
 		return false
 	}
-	if len(gitFailureLog.last) > 256 {
-		clear(gitFailureLog.last)
+	if len(gitFailureLog.last) >= gitFailureLogMaxKeys {
+		for k, at := range gitFailureLog.last {
+			if now.Sub(at) >= gitFailureLogInterval {
+				delete(gitFailureLog.last, k)
+			}
+		}
+		if len(gitFailureLog.last) >= gitFailureLogMaxKeys {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, at := range gitFailureLog.last {
+				if oldestKey == "" || at.Before(oldestAt) {
+					oldestKey, oldestAt = k, at
+				}
+			}
+			delete(gitFailureLog.last, oldestKey)
+		}
 	}
 	gitFailureLog.last[key] = now
 	return true

@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	fileName    = "crash.log"
-	sessionName = "session.open"
-	rotateAt    = 1 << 20
+	fileName       = "crash.log"
+	sessionName    = "session.open"
+	rotateAt       = 1 << 20
+	minReopenDelay = time.Second
+	maxReopenDelay = time.Minute
 )
 
 type event struct {
@@ -146,9 +148,30 @@ func (w *logWriter) run() {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	dirty := false
+	reopenDelay := minReopenDelay
+	var nextReopen time.Time
+	resetBackoff := func() {
+		reopenDelay = minReopenDelay
+		nextReopen = time.Time{}
+	}
+	bumpBackoff := func() {
+		nextReopen = time.Now().Add(reopenDelay)
+		reopenDelay = min(reopenDelay*2, maxReopenDelay)
+	}
+	tryRotate := func() {
+		w.rotate()
+		if w.file == nil {
+			bumpBackoff()
+		}
+	}
 	write := func(e event) {
-		if w.file == nil || w.size >= rotateAt || w.expired() {
-			w.rotate()
+		now := time.Now()
+		if w.file == nil {
+			if e.done != nil || nextReopen.IsZero() || !now.Before(nextReopen) {
+				tryRotate()
+			}
+		} else if w.size >= rotateAt || w.expired() {
+			tryRotate()
 		}
 		if w.file == nil {
 			if e.done != nil {
@@ -156,12 +179,25 @@ func (w *logWriter) run() {
 			}
 			return
 		}
-		n, _ := w.file.WriteString(e.text)
-		w.size += int64(n)
+		n, err := w.file.WriteString(e.text)
 		if n > 0 {
+			w.size += int64(n)
 			w.lastWrite = time.Now()
+			dirty = true
 		}
-		dirty = true
+		if err != nil {
+			_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
+			_ = w.file.Close()
+			w.file = nil
+			dirty = false
+			bumpBackoff()
+			if e.done != nil {
+				close(e.done)
+			}
+			return
+		}
+		// Opening the file can succeed even while writes fail (e.g. disk full).
+		resetBackoff()
 		if e.done != nil {
 			_ = w.file.Sync()
 			dirty = false
@@ -177,7 +213,10 @@ func (w *logWriter) run() {
 			write(e)
 		case <-tick.C:
 			if w.file == nil {
-				w.rotate()
+				if !nextReopen.IsZero() && time.Now().Before(nextReopen) {
+					continue
+				}
+				tryRotate()
 			}
 			if dirty && w.file != nil {
 				_ = w.file.Sync()

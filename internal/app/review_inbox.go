@@ -38,6 +38,12 @@ func reviewCursorKey(repo, branch string) string {
 
 func loadReviewCursorsUnlocked(path string) (map[string]reviewCursor, error) {
 	b, err := os.ReadFile(path)
+	// Read through to the old directory under reviewCursorMu. The first
+	// successful update writes all cursors to the canonical directory.
+	if os.IsNotExist(err) && path == defaultReviewInboxPath() {
+		legacy := filepath.Join(filepath.Dir(filepath.Dir(path)), "xylring", "review_inbox.json")
+		b, err = os.ReadFile(legacy)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]reviewCursor{}, nil
@@ -78,13 +84,16 @@ func saveReviewCursorsUnlocked(path string, cursors map[string]reviewCursor) err
 		return err
 	}
 	tmp := tmpFile.Name()
+	defer os.Remove(tmp)
 	if _, err := tmpFile.Write(b); err != nil {
 		_ = tmpFile.Close()
-		_ = os.Remove(tmp)
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
 		return err
 	}
 	if err := tmpFile.Close(); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -112,11 +121,11 @@ func updateReviewCursorFile(path, repo, branch, roundEnd string) error {
 }
 
 func defaultReviewInboxPath() string {
-	cfg, err := os.UserConfigDir()
+	cfg, err := userConfigDir()
 	if err != nil || cfg == "" {
-		return filepath.Join(os.TempDir(), "xylring", "review_inbox.json")
+		cfg = os.TempDir()
 	}
-	return filepath.Join(cfg, "xylring", "review_inbox.json")
+	return filepath.Join(cfg, appConfigName, "review_inbox.json")
 }
 
 // inspectReviewInbox loads new commits between saved base and current HEAD (pinned as RoundEnd).

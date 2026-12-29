@@ -1784,6 +1784,7 @@ func Run(assets Assets) {
 		<-a.recentDone
 	}
 	a.finishBoardWrites()
+	waitDockerNamesSave()
 	log.Print("stopped")
 	crashlog.MarkClean()
 }

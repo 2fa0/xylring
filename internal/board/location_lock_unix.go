@@ -16,3 +16,11 @@ func tryBoardLocationLock(file *os.File) (bool, error) {
 	}
 	return err == nil, err
 }
+
+func boardLockPIDAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := unix.Kill(pid, 0)
+	return !errors.Is(err, unix.ESRCH)
+}

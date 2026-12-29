@@ -1671,3 +1671,29 @@ func TestBoardMoveTaskAtomicallyHandlesArchive(t *testing.T) {
 	}
 	_ = bf
 }
+
+func TestShouldReclaimBoardLockRespectsLivePID(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "board.json.lock")
+
+	if err := os.WriteFile(lockPath, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if shouldReclaimBoardLock(lockPath) {
+		t.Fatal("must not reclaim lock held by live PID")
+	}
+
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !shouldReclaimBoardLock(lockPath) {
+		t.Fatal("expected empty lock file to be reclaimable after grace period")
+	}
+
+	if err := os.WriteFile(lockPath, []byte("99999999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !shouldReclaimBoardLock(lockPath) {
+		t.Fatal("expected dead PID lock file to be reclaimable")
+	}
+}

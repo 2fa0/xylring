@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path"
@@ -220,7 +221,13 @@ var dockerNamesSave struct {
 	dirty   bool
 	path    string
 	done    chan struct{}
+	lastLog time.Time
 }
+
+const (
+	dockerNamesSaveDebounce = 100 * time.Millisecond
+	dockerNamesErrInterval  = time.Minute
+)
 
 func scheduleDockerNamesSave() {
 	path := dockerNamesPath()
@@ -238,17 +245,31 @@ func scheduleDockerNamesSave() {
 	go func() {
 		defer close(done)
 		for {
+			time.Sleep(dockerNamesSaveDebounce)
+			// Consume requests before the snapshot so later edits schedule another pass.
+			dockerNamesSave.Lock()
+			p := dockerNamesSave.path
+			dockerNamesSave.dirty = false
+			dockerNamesSave.Unlock()
 			dockerNames.Lock()
 			m := make(map[string]string, len(dockerNames.byID))
 			for k, v := range dockerNames.byID {
 				m[k] = v
 			}
 			dockerNames.Unlock()
-			dockerNamesSave.Lock()
-			p := dockerNamesSave.path
-			dockerNamesSave.Unlock()
 			if p != "" {
-				_ = writeJSON(p, m)
+				if err := writeJSON(p, m); err != nil {
+					now := time.Now()
+					dockerNamesSave.Lock()
+					shouldLog := dockerNamesSave.lastLog.IsZero() || now.Sub(dockerNamesSave.lastLog) >= dockerNamesErrInterval
+					if shouldLog {
+						dockerNamesSave.lastLog = now
+					}
+					dockerNamesSave.Unlock()
+					if shouldLog {
+						log.Printf("save docker names: %v", err)
+					}
+				}
 			}
 			dockerNamesSave.Lock()
 			if !dockerNamesSave.dirty {
@@ -256,7 +277,6 @@ func scheduleDockerNamesSave() {
 				dockerNamesSave.Unlock()
 				return
 			}
-			dockerNamesSave.dirty = false
 			dockerNamesSave.Unlock()
 		}
 	}()

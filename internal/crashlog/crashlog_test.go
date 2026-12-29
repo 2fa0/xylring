@@ -186,3 +186,28 @@ func TestCrashOutputRecoversAfterRotationFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordRetriesAfterFailedOpen(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "logs", "crash.log")
+	w := &logWriter{path: path, events: make(chan event), stop: make(chan struct{}), done: make(chan struct{})}
+	go w.run()
+	defer func() {
+		close(w.stop)
+		<-w.done
+		_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
+	}()
+	record := func() {
+		done := make(chan struct{})
+		w.events <- event{text: "record", done: done}
+		<-done
+	}
+	record()
+	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	record()
+	if b, err := os.ReadFile(path); err != nil || string(b) != "record" {
+		t.Fatalf("synchronous record lost during backoff: %q, %v", b, err)
+	}
+}

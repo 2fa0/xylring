@@ -805,9 +805,15 @@ func withBoardLock(path string, fn func() error) error {
 	for {
 		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
-			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
-			_ = f.Close()
 			defer os.Remove(lockPath)
+			_, writeErr := fmt.Fprintf(f, "%d\n", os.Getpid())
+			closeErr := f.Close()
+			if writeErr != nil {
+				return writeErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
 			return fn()
 		}
 		// Windows NTFS 会在锁文件刚被 os.Remove 标记为待删除（DELETE_PENDING）时返回 Access is denied，
@@ -816,8 +822,14 @@ func withBoardLock(path string, fn func() error) error {
 			return err
 		}
 		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > 30*time.Second {
-			_ = os.Remove(lockPath)
-			continue
+			if shouldReclaimBoardLock(lockPath) {
+				current, statErr := os.Stat(lockPath)
+				if statErr == nil && os.SameFile(info, current) && current.ModTime().Equal(info.ModTime()) {
+					if removeErr := os.Remove(lockPath); removeErr == nil {
+						continue
+					}
+				}
+			}
 		}
 		if time.Now().After(deadline) {
 			if !os.IsExist(err) {
@@ -827,6 +839,23 @@ func withBoardLock(path string, fn func() error) error {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
+}
+
+func shouldReclaimBoardLock(lockPath string) bool {
+	data, err := os.ReadFile(lockPath)
+	if err != nil {
+		return false
+	}
+	text := strings.TrimSpace(string(data))
+	if text == "" {
+		// Empty lock file (e.g. crashed between O_EXCL and writing PID): safe to reclaim after grace window.
+		return true
+	}
+	pid, err := strconv.Atoi(text)
+	if err != nil || pid <= 0 {
+		return true
+	}
+	return !boardLockPIDAlive(pid)
 }
 
 func writeBytesAtomic(path string, data []byte, tmpPattern string, perm os.FileMode) error {

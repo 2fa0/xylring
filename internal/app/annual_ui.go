@@ -485,16 +485,17 @@ func (a *app) loadAnnual(year int) {
 			},
 			func(allDeltas map[[20]byte]lineDelta) {
 				if len(allDeltas) > 0 {
-					merged := make(map[[20]byte]lineDelta, len(known)+len(allDeltas))
-					for h, d := range known {
-						merged[h] = d
-					}
-					for h, d := range allDeltas {
-						merged[h] = d
-					}
-					saveAnnualDeltaCache(merged)
+					mergeSaveAnnualDeltaCache(allDeltas)
 				}
 				a.post(func() {
+					if len(allDeltas) > 0 {
+						if v.diskCache == nil {
+							v.diskCache = make(map[[20]byte]lineDelta, len(allDeltas))
+						}
+						for h, d := range allDeltas {
+							v.diskCache[h] = d
+						}
+					}
 					if ctx.Err() != nil || a.closed {
 						return
 					}
