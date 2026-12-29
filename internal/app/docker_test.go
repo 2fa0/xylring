@@ -32,10 +32,7 @@ const fakeStatShim = `#!/bin/bash
 if [ "$1" != "-c" ]; then exec /usr/bin/stat "$@"; fi
 shift 2
 [ "$1" = "--" ] && shift
-for p in "$@"; do
-  info=$(/usr/bin/stat -f '%z %m %d %i %p' "$p" 2>/dev/null) || exit 1
-  echo "$info"
-done
+exec /usr/bin/stat -f '%z %m %d %i %p' -- "$@"
 `
 
 const fakeDockerScript = `#!/bin/bash
