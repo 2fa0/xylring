@@ -149,6 +149,149 @@ func (a *app) appCommands() []appCommand {
 			},
 		},
 		{
+			id:       "review-view-diff",
+			label:    "切换 Diff 视角",
+			shortcut: "1",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewSetView(a.activeTab(), reviewViewDiff)
+			},
+		},
+		{
+			id:       "review-view-source",
+			label:    "切换源码视角",
+			shortcut: "2",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewSetView(a.activeTab(), reviewViewSource)
+			},
+		},
+		{
+			id:       "review-view-blame",
+			label:    "切换 Blame 视角",
+			shortcut: "3",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewSetView(a.activeTab(), reviewViewBlame)
+			},
+		},
+		{
+			id:       "review-toggle-history",
+			label:    "切换改动文件与历史",
+			shortcut: "H",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewToggleHistoryPane(a.activeTab())
+			},
+		},
+		{
+			id:       "review-prev-file",
+			label:    "上一个文件",
+			shortcut: "[",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.stepReviewFile(a.activeTab(), -1)
+			},
+		},
+		{
+			id:       "review-next-file",
+			label:    "下一个文件",
+			shortcut: "]",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.stepReviewFile(a.activeTab(), 1)
+			},
+		},
+		{
+			id:       "review-next-item",
+			label:    "下一项 / 下一改动块",
+			shortcut: "J",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.handleReviewJK(a.activeTab(), 1)
+			},
+		},
+		{
+			id:       "review-prev-item",
+			label:    "上一项 / 上一改动块",
+			shortcut: "K",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.handleReviewJK(a.activeTab(), -1)
+			},
+		},
+		{
+			id:       "review-mark-viewed-next",
+			label:    "标为已读并跳至下一未读",
+			shortcut: "V",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewMarkViewedAndNextUnread(a.activeTab())
+			},
+		},
+		{
+			id:       "review-toggle-stage",
+			label:    "暂存或取消暂存当前文件",
+			shortcut: "S",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t) && a.canWriteInReview(t)
+			},
+			run: func(a *app) {
+				a.reviewToggleStageCurrentFile(a.activeTab())
+			},
+		},
+		{
+			id:       "review-toggle-unread-filter",
+			label:    "仅看未读文件",
+			shortcut: "",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && len(t.compareFiles) > 0
+			},
+			run: func(a *app) {
+				a.toggleFileUnreadFilter(a.activeTab())
+			},
+		},
+		{
 			id:       "shortcuts-sheet",
 			label:    "快捷键速查…",
 			shortcut: "",

@@ -207,11 +207,13 @@ func fileSetKey(files []fileChange) string {
 }
 
 type fileRowsCache struct {
-	files     []fileChange
-	filter    string
-	indices   []int
-	rows      []fileListRow
-	rowByFile []int // Row index plus one. Zero means filtered out.
+	files      []fileChange
+	filter     string
+	unreadOnly bool
+	reviewRev  uint64
+	indices    []int
+	rows       []fileListRow
+	rowByFile  []int // Row index plus one. Zero means filtered out.
 }
 
 // File lists are immutable after installation. The backing slice identifies the version.
@@ -221,12 +223,13 @@ func sameFileList(a, b []fileChange) bool {
 
 func (t *repoTab) filteredFileIndices() []int {
 	c := &t.fileRows
-	if sameFileList(c.files, t.compareFiles) && c.filter == t.fileFilter {
+	rev := t.reviewRevision()
+	if sameFileList(c.files, t.compareFiles) && c.filter == t.fileFilter && c.unreadOnly == t.fileUnreadOnly && (!t.fileUnreadOnly || c.reviewRev == rev) {
 		return c.indices
 	}
-	*c = fileRowsCache{files: t.compareFiles, filter: t.fileFilter}
+	*c = fileRowsCache{files: t.compareFiles, filter: t.fileFilter, unreadOnly: t.fileUnreadOnly, reviewRev: rev}
 	filter := strings.ToLower(strings.TrimSpace(t.fileFilter))
-	if filter == "" {
+	if filter == "" && !t.fileUnreadOnly {
 		c.indices = make([]int, len(t.compareFiles))
 		for i := range t.compareFiles {
 			c.indices[i] = i
@@ -234,7 +237,10 @@ func (t *repoTab) filteredFileIndices() []int {
 		return c.indices
 	}
 	for i, f := range t.compareFiles {
-		if strings.Contains(strings.ToLower(f.path), filter) || (f.oldPath != "" && strings.Contains(strings.ToLower(f.oldPath), filter)) {
+		if t.fileUnreadOnly && t.fileViewed(f.rowKey()) {
+			continue
+		}
+		if filter == "" || strings.Contains(strings.ToLower(f.path), filter) || (f.oldPath != "" && strings.Contains(strings.ToLower(f.oldPath), filter)) {
 			c.indices = append(c.indices, i)
 		}
 	}
@@ -248,6 +254,7 @@ func (t *repoTab) resetFileTree() {
 	// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 	t.fileTreeScroll = nil
 	t.fileTreeKey, t.fileTreeFilter = "", ""
+	t.fileTreeUnread, t.fileTreeReviewRev = false, 0
 	t.fileTreeInput, t.fileTreeCount = nil, 0
 	t.fileTreeData = fileTree{}
 }
@@ -257,13 +264,26 @@ func (t *repoTab) prepareFileTree() fileTree {
 		t.fileOutline = newFileOutlineState()
 	}
 	filter := strings.ToLower(strings.TrimSpace(t.fileFilter))
+	rev := t.reviewRevision()
 	var input *fileChange
 	if len(t.compareFiles) > 0 {
 		input = &t.compareFiles[0]
 	}
-	if t.fileTreeInput != input || t.fileTreeCount != len(t.compareFiles) || t.fileTreeFilter != filter {
+	if t.fileTreeInput != input || t.fileTreeCount != len(t.compareFiles) || t.fileTreeFilter != filter || t.fileTreeUnread != t.fileUnreadOnly || (t.fileUnreadOnly && t.fileTreeReviewRev != rev) {
 		key := fileSetKey(t.compareFiles) + "\x00" + filter
+		if t.fileUnreadOnly {
+			indices := t.filteredFileIndices()
+			var b strings.Builder
+			b.WriteString(key)
+			b.WriteString("\x00unread")
+			for _, idx := range indices {
+				b.WriteByte('\x00')
+				b.WriteString(t.compareFiles[idx].rowKey())
+			}
+			key = b.String()
+		}
 		t.fileTreeInput, t.fileTreeCount, t.fileTreeFilter = input, len(t.compareFiles), filter
+		t.fileTreeUnread, t.fileTreeReviewRev = t.fileUnreadOnly, rev
 		if t.fileTreeKey == key {
 			return t.fileTreeData
 		}

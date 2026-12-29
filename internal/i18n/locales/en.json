@@ -1342,5 +1342,22 @@
   "文件状态已变化，已自动刷新": "File state changed; refreshed automatically",
   "切换最近两个文件": "Switch Between Recent Two Files",
   "关闭窗口": "Close Window",
-  "在审查模式打开": "Open in Review Mode"
+  "在审查模式打开": "Open in Review Mode",
+  "文件已在外部修改，当前视图为旧版本": "File was modified externally; showing previous version",
+  "重新加载": "Reload",
+  "仅未读": "Unread",
+  "筛选未读文件": "Filter unread files",
+  "所有文件均已读": "All files reviewed",
+  "显示全部": "Show all",
+  "切换 Diff 视角": "Switch to Diff View",
+  "切换源码视角": "Switch to Source View",
+  "切换 Blame 视角": "Switch to Blame View",
+  "切换改动文件与历史": "Toggle Changed Files and History",
+  "上一个文件": "Previous File",
+  "下一个文件": "Next File",
+  "下一项 / 下一改动块": "Next Item / Next Hunk",
+  "上一项 / 上一改动块": "Previous Item / Previous Hunk",
+  "标为已读并跳至下一未读": "Mark Viewed and Go to Next Unread",
+  "暂存或取消暂存当前文件": "Stage or Unstage Current File",
+  "仅看未读文件": "Show Unread Files Only"
 }

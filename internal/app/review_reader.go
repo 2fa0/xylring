@@ -221,6 +221,7 @@ type reviewReaderState struct {
 	highlightLine        int
 	highlightSide        reviewSide
 	highlightStop        func()
+	readerPaneEl         ui.Element
 }
 
 func (r *reviewReaderState) hasActiveSelection() bool {

@@ -772,6 +772,8 @@ func (a *app) clearDiff(t *repoTab) {
 	t.rightInspectorClickFile = ""
 	t.fileSel = -1
 	t.setFileFilter("")
+	t.fileUnreadSavedKey = ""
+	t.setFileUnreadOnly(false)
 	t.diffFrom, t.diffTo = zeroHash, zeroHash
 }
 
@@ -1340,6 +1342,48 @@ func (t *repoTab) setFileFilter(filter string) {
 	t.invalidateFileList()
 }
 
+func (t *repoTab) setFileUnreadOnly(unreadOnly bool) {
+	if t.fileUnreadOnly == unreadOnly {
+		return
+	}
+	if unreadOnly && t.fileUnreadSavedKey == "" {
+		t.fileUnreadSavedKey = t.currentFileRowKey()
+	}
+	t.fileUnreadOnly = unreadOnly
+	if t.fileUnreadOnlySig != nil {
+		t.fileUnreadOnlySig.Set(unreadOnly)
+	}
+	t.invalidateFileList()
+}
+
+func (a *app) toggleFileUnreadFilter(t *repoTab) {
+	if t == nil {
+		return
+	}
+	if !t.fileUnreadOnly {
+		t.fileUnreadSavedKey = t.currentFileRowKey()
+		t.setFileUnreadOnly(true)
+		a.updateWindowPage()
+		return
+	}
+	saved := t.fileUnreadSavedKey
+	t.fileUnreadSavedKey = ""
+	t.setFileUnreadOnly(false)
+	if saved != "" {
+		if idx, _, ok := t.findCompareFileByKey(saved); ok {
+			if a.isReviewMode(t) {
+				a.openReviewFromInspectFile(t, idx)
+			} else {
+				t.fileSel = idx
+				if t.fileList.selected != nil {
+					t.fileList.selected.Set(saved)
+				}
+			}
+		}
+	}
+	a.updateWindowPage()
+}
+
 func (t *repoTab) invalidateFileList() {
 	if t.fileListRevision != nil {
 		t.fileListRevision.Set(t.fileListRevision.Peek() + 1)
@@ -1407,7 +1451,16 @@ func (a *app) mountFileFlatList(t *repoTab) {
 	rows := t.flatFileRows()
 	files := t.compareFiles
 	if len(rows) == 0 && len(files) > 0 {
-		noMatchingFiles(func() { t.setFileFilter("") })
+		if t.fileUnreadOnly && strings.TrimSpace(t.fileFilter) == "" {
+			allFilesReviewedEmpty(func() { a.toggleFileUnreadFilter(t) })
+		} else {
+			noMatchingFiles(func() {
+				t.setFileFilter("")
+				if t.fileUnreadOnly {
+					a.toggleFileUnreadFilter(t)
+				}
+			})
+		}
 		return
 	}
 	if t.fileListScroll == nil {
@@ -1528,7 +1581,16 @@ func (a *app) fileTreeList(t *repoTab) {
 func (a *app) mountFileTreeList(t *repoTab) {
 	tree := t.prepareFileTree()
 	if len(tree.roots) == 0 && len(t.compareFiles) > 0 {
-		noMatchingFiles(func() { t.setFileFilter("") })
+		if t.fileUnreadOnly && strings.TrimSpace(t.fileFilter) == "" {
+			allFilesReviewedEmpty(func() { a.toggleFileUnreadFilter(t) })
+		} else {
+			noMatchingFiles(func() {
+				t.setFileFilter("")
+				if t.fileUnreadOnly {
+					a.toggleFileUnreadFilter(t)
+				}
+			})
+		}
 		return
 	}
 	if t.fileTreeScroll == nil {
@@ -1926,6 +1988,9 @@ func (t *repoTab) applyFileStamp(key, stamp string) {
 		t.reviewRev = ui.NewSignal(uint64(0))
 	}
 	t.reviewRev.Set(t.reviewRev.Peek() + 1)
+	if t.fileUnreadOnly {
+		t.invalidateFileList()
+	}
 }
 
 // reviewRevision is what the file list follows as files are marked read.
@@ -1960,6 +2025,9 @@ func (t *repoTab) toggleFileReviewed(key string) {
 		t.reviewRev = ui.NewSignal(uint64(0))
 	}
 	t.reviewRev.Set(t.reviewRev.Peek() + 1)
+	if t.fileUnreadOnly {
+		t.invalidateFileList()
+	}
 }
 
 type fileReviewCounts struct {

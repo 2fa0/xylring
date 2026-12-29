@@ -276,12 +276,13 @@ type reviewNavState struct {
 	loadSeq    uint64
 	activeLoad reviewLoadRequest
 
-	leftPaneWidth     float32
-	leftPaneCollapsed bool
-	fileDrawerOpen    bool
-	sidebarDrawerOpen bool
-	drawerReturnFocus ui.Element
-	fileToggleBtn     ui.Element
+	leftPaneWidth      float32
+	leftPaneCollapsed  bool
+	fileDrawerOpen     bool
+	sidebarDrawerOpen  bool
+	drawerReturnFocus  ui.Element
+	historyReturnFocus ui.Element
+	fileToggleBtn      ui.Element
 }
 
 func canonicalWorktreeKey(path string) string {

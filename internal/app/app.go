@@ -212,6 +212,7 @@ type app struct {
 	writeSeq               int
 	closeTabKeyRepeat      bool
 	blockCloseRepoOnRepeat bool
+	stageKeyRepeat         bool
 	windowCloseRequested   int
 }
 
@@ -733,10 +734,18 @@ func (a *app) observeKeyRepeat(ev ui.InputEvent) {
 		} else if !ev.Repeat {
 			a.closeTabKeyRepeat = false
 		}
+		if ev.Key == ui.KeyS && ev.Mods == 0 {
+			a.stageKeyRepeat = ev.Repeat
+		} else if !ev.Repeat {
+			a.stageKeyRepeat = false
+		}
 	case ui.InputKeyUp:
 		if ev.Key == ui.KeyW || ev.Mods&commandModifier() == 0 {
 			a.closeTabKeyRepeat = false
 			a.blockCloseRepoOnRepeat = false
+		}
+		if ev.Key == ui.KeyS {
+			a.stageKeyRepeat = false
 		}
 	}
 }
@@ -853,14 +862,42 @@ func (a *app) handleShortcuts() {
 			a.reviewSwapRecentFile(tab)
 		}
 	})
+	reviewSingleKeyTab := func() *repoTab {
+		tab := a.shortcutRepo()
+		if tab == nil || a.hasBlockingModalOpen() || c.FocusTakesText() || !a.isReviewMode(tab) {
+			return nil
+		}
+		return tab
+	}
+	for key, view := range map[ui.Key]reviewViewKind{ui.Key1: reviewViewDiff, ui.Key2: reviewViewSource, ui.Key3: reviewViewBlame} {
+		k, v := key, view
+		ui.Shortcut(0, k, func() {
+			if tab := reviewSingleKeyTab(); tab != nil {
+				a.reviewSetView(tab, v)
+			}
+		})
+	}
+	ui.Shortcut(0, ui.KeyH, func() {
+		if tab := reviewSingleKeyTab(); tab != nil {
+			a.reviewToggleHistoryPane(tab)
+		}
+	})
+	ui.Shortcut(0, ui.KeyV, func() {
+		if tab := reviewSingleKeyTab(); tab != nil {
+			a.reviewMarkViewedAndNextUnread(tab)
+		}
+	})
+	ui.Shortcut(0, ui.KeyS, func() {
+		if tab := reviewSingleKeyTab(); tab != nil {
+			a.reviewToggleStageCurrentFile(tab)
+		}
+	})
 	for key, step := range map[ui.Key]int{ui.KeyJ: 1, ui.KeyK: -1} {
 		k, st := key, step
 		ui.Shortcut(0, k, func() {
-			tab := a.shortcutRepo()
-			if tab == nil || a.hasBlockingModalOpen() || c.FocusTakesText() || !a.isReviewMode(tab) {
-				return
+			if tab := reviewSingleKeyTab(); tab != nil {
+				a.handleReviewJK(tab, st)
 			}
-			a.stepReviewList(tab, st)
 		})
 	}
 	for key, step := range map[ui.Key]int{ui.KeyBracketLeft: -1, ui.KeyBracketRight: 1} {
@@ -871,7 +908,7 @@ func (a *app) handleShortcuts() {
 				return
 			}
 			if a.isReviewMode(tab) {
-				a.stepReviewList(tab, st)
+				a.stepReviewFile(tab, st)
 				return
 			}
 			if a.hasInspectDiff(tab) {

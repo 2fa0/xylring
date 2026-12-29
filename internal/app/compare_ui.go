@@ -202,6 +202,17 @@ func noMatchingFiles(clearFilter func()) {
 	})
 }
 
+// allFilesReviewedEmpty is shown when the unread-only filter hides all files because every file is reviewed.
+func allFilesReviewedEmpty(showAll func()) {
+	emptyHint("files-all-read", emptyHintProps{
+		Icon:  iconCheck,
+		Title: tr("所有文件均已读"),
+		Action: func() {
+			ui.Button(tr("显示全部")).Key("files-show-all").OnClick(showAll)
+		},
+	})
+}
+
 // filesEmptyHint is the one sentence an empty file list shows: a clean
 // worktree, a commit that changed nothing, or two versions that match.
 func filesEmptyHint(t *repoTab) string {
@@ -533,9 +544,13 @@ func (a *app) fileFilterBar(t *repoTab) {
 	if t.fileFilterText == nil {
 		t.fileFilterText = ui.NewSignal(t.fileFilter)
 	}
+	if t.fileUnreadOnlySig == nil {
+		t.fileUnreadOnlySig = ui.NewSignal(t.fileUnreadOnly)
+	}
 	filter := t.fileFilterText
+	unreadSig := t.fileUnreadOnlySig
 	ui.Row().Key(fmt.Sprintf("file-filter-bar-%d", t.id)).
-		Style(style.Width(style.Fill), style.Padding(2, 8, 6, 8), style.NoShrink(true)).
+		Style(style.Width(style.Fill), style.Padding(2, 8, 6, 8), style.Gap(6), style.Align(style.Center), style.NoShrink(true)).
 		Children(func() {
 			ui.Row().Key(fmt.Sprintf("filter-files-box-%d", t.id)).
 				Style(style.Grow(1), style.MinWidth(60), style.Height(28), style.Padding(0, 8), style.Gap(6),
@@ -550,19 +565,40 @@ func (a *app) fileFilterBar(t *repoTab) {
 				input.OnChange(func() { t.setFileFilter(filter.Peek()) })
 				input.Key(fmt.Sprintf("filter-files-input-%d", t.id)).Label(tr("过滤文件")).Ref(&t.fileFilterInput).
 					Style(style.FontSize(12.5), style.Grow(1), style.MinWidth(0)).FocusRing(false)
-				ui.Show(func() bool { return filter.Get() != "" }, func() {
+				ui.Show(func() bool { return filter.Get() != "" || unreadSig.Get() }, func() {
 					ui.Text(func() string {
 						_ = filter.Get()
+						_ = unreadSig.Get()
 						if t.fileListRevision != nil {
 							_ = t.fileListRevision.Get()
 						}
 						return fmt.Sprintf("%d/%d", len(t.filteredFileIndices()), len(t.compareFiles))
 					}).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-					closeIconButton(fmt.Sprintf("clear-file-filter-%d", t.id), tr("清除过滤")).OnClick(func() {
-						t.setFileFilter("")
-						input.Focus()
+					ui.Show(func() bool { return filter.Get() != "" }, func() {
+						closeIconButton(fmt.Sprintf("clear-file-filter-%d", t.id), tr("清除过滤")).OnClick(func() {
+							t.setFileFilter("")
+							input.Focus()
+						})
 					})
 				})
+			})
+			unreadBtn := ui.ButtonBase().Key(fmt.Sprintf("filter-unread-toggle-%d", t.id)).
+				Label(tr("仅未读")).Tooltip(tr("筛选未读文件")).
+				Style(style.Height(28), style.Padding(0, 8), style.Radius(14), style.NoShrink(true),
+					style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer),
+					style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted),
+					style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.75)),
+					style.When(unreadSig.Get,
+						style.Background(style.Palette.Accent.Alpha(0.16)),
+						style.TextColor(style.Palette.Accent),
+						style.BorderColor(style.Palette.Accent.Alpha(0.45)),
+					),
+					colorMotion(),
+				).OnClick(func() {
+					a.toggleFileUnreadFilter(t)
+				})
+			unreadBtn.Children(func() {
+				ui.Text(tr("仅未读")).Style(style.FontSize(12), style.SingleLine(true))
 			})
 		})
 }

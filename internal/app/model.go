@@ -233,11 +233,16 @@ type repoTab struct {
 	fileFilter           string
 	fileFilterText       *ui.Signal[string]
 	fileFilterInput      ui.Element
+	fileUnreadOnly       bool
+	fileUnreadOnlySig    *ui.Signal[bool]
+	fileUnreadSavedKey   string
 	fileOutline          fileOutlineState
 	fileTreeScroll       *ui.ScrollState
 	fileOutlineSel       int
 	fileTreeKey          string
 	fileTreeFilter       string
+	fileTreeUnread       bool
+	fileTreeReviewRev    uint64
 	fileTreeInput        *fileChange
 	fileTreeCount        int
 	fileTreeData         fileTree

@@ -1279,7 +1279,7 @@ func (a *app) reviewSidebarOverlay(tab *repoTab) {
 }
 
 func (a *app) reviewReaderPane(tab *repoTab, winW float32) {
-	ui.Column().Key(fmt.Sprintf("review-reader-pane-%d", tab.id)).Style(
+	ui.Column().Key(fmt.Sprintf("review-reader-pane-%d", tab.id)).Ref(&tab.reader.readerPaneEl).Style(
 		style.Grow(1), style.MinWidth(0), style.MinHeight(0),
 		style.Background(style.Palette.Background),
 	).Children(func() {
