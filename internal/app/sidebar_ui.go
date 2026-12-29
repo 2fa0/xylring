@@ -194,7 +194,7 @@ func (a *app) recentRepoRow(i int, path string) {
 				if hovered.Get() || focused.Get() || closeFocused.Get() {
 					return 1
 				}
-				return 0.22
+				return 0
 			})).
 			OnFocus(closeFocused.Set).OnClick(func() { a.forget(path) })
 	})
@@ -557,10 +557,10 @@ func (a *app) sidebarRepoSection() {
 							item.Element().OnHover(hovered.Set)
 							closeIconButton("close-repo:"+p, tr("关闭 ")+label).
 								Style(ui.LiveOpacity(func() float32 {
-									if isActive || hovered.Get() || focused.Get() {
+									if hovered.Get() || focused.Get() {
 										return 1
 									}
-									return 0.18
+									return 0
 								})).
 								OnFocus(focused.Set).OnClick(func() { requestClose(p) })
 
@@ -1132,34 +1132,32 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
 		panel.Style(style.MinWidth(196)).Style(style.Padding(5)).Style(style.Gap(1)).Style(style.Radius(10))
 		pal := paletteForTheme(t)
-		highlightBg := style.Hex("#0062CC")
 		dotHoverBg := style.RGBA(15, 23, 42, 0.08)
 		dotEdge := style.RGBA(0, 0, 0, 0.16)
 		if t.Dark {
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			panel.Style(style.Background(pal.menuPanelBg)).
 				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, 0.12))).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)})).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.28)}))
-			highlightBg = style.Hex("#0066CC")
 			dotHoverBg = style.RGBA(255, 255, 255, 0.10)
 			dotEdge = style.RGBA(255, 255, 255, 0.18)
 		} else {
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			panel.Style(style.Background(pal.menuPanelBg)).
 				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(15, 23, 42, 0.12))).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.14)})).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.08)}))
 		}
 
+		// sidebarListTheme 将 AccentText 改为 Text 以适配浅色选中行底色；
+		// 菜单高亮使用主主题的强调色与前景配对，避免蓝底黑字。
+		focusTheme := ui.LightTheme()
+		if t.Dark {
+			focusTheme = ui.DarkTheme()
+		}
 		menuItem := func(label string, action func()) {
 			item := m.Item().Label(label).Style(style.Width(style.Fill), style.Padding(5, 10), style.Radius(6),
 				style.Align(style.Center), style.Cursor(style.CursorPointer),
-				style.Focused(style.Background(highlightBg), style.TextColor(style.Hex("#FFFFFF"))),
+				style.Focused(style.Background(focusTheme.Accent), style.TextColor(focusTheme.AccentText)),
 			).OnClick(action)
 			item.Children(func() { ui.Text(label).Style(style.FontSize(13), style.SingleLine(true)) })
 		}

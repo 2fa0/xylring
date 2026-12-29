@@ -1228,7 +1228,7 @@ func (a *app) chromeBranchButton(tab *repoTab, sidebarOpen, unified bool) {
 		tip += "\n" + branchText
 	}
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-	btn := ui.ButtonBase().Key("topbar-branch").Style(s.Height(28), s.Padding(0, 10), s.Gap(5), s.Radius(14), s.Align(s.Center), s.Cursor(s.CursorPointer), s.MinWidth(0), s.Shrink(1)).Tooltip(tip).Label(label).Style(colorMotion())
+	btn := ui.ButtonBase().Key("topbar-branch").Style(s.Height(28), s.Padding(0, 10), s.Gap(5), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.MinWidth(0), s.Shrink(1)).Tooltip(tip).Label(label).Style(colorMotion())
 	if unified {
 		// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
 		btn.Style(s.MaxWidth(210))
@@ -1510,7 +1510,7 @@ func chromeSyncButton(key, name, tip string, icon *ui.SVG, count int, disabled b
 	if count > 0 && !disabled {
 		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
 		b := ui.ButtonBase().Key(key).Label(tr(name)).Tooltip(tip).
-			Style(s.Height(26), s.Padding(0, 8), s.Gap(4), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer)).Style(colorMotion())
+			Style(s.Height(28), s.Padding(0, 8), s.Gap(4), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer)).Style(colorMotion())
 		b.Style(s.Background(s.Palette.Accent.Alpha(0.12)),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.38)),
 			s.Hover(s.Background(s.Palette.Accent.Alpha(0.18))),
