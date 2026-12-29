@@ -144,6 +144,15 @@ func (l *testMainLoop) WaitAndDrain(t *testing.T) {
 	}
 }
 
+// waitReviewLoadSettled 等到 reader 结束当前加载。完成回调可能晚于一次 drain 才回到
+// 主循环（复用中 prefetch 的场景要多经一次协程唤醒），所以按加载状态循环等待。
+func waitReviewLoadSettled(t *testing.T, tab *repoTab, loop *testMainLoop) {
+	t.Helper()
+	for tab.reader.loading {
+		loop.WaitAndDrain(t)
+	}
+}
+
 // pendingReviewFetch represents one in-flight reader fetch held open by a test.
 type pendingReviewFetch struct {
 	path    string

@@ -439,8 +439,13 @@ func TestReviewAdjacentPrefetchDirectionReuseAndIsolation(t *testing.T) {
 	// Jump to c.go (idx 3) and test in-flight prefetch reuse for d.go (idx 4).
 	a.openReviewFromInspectFile(tab, 3)
 	reqC := fetcher.WaitNext(t)
+	if reqC.target.path != "c.go" {
+		t.Fatalf("expected fetch for c.go, got %s", reqC.target.path)
+	}
 	reqC.Complete("oldC\n", "newC\n")
-	loop.WaitAndDrain(t)
+	// c.go 的取数可能是上一步方向 prefetch 已经发出的那一个，前台复用它，完成回调要
+	// 等 prefetch 协程醒来之后才回到主循环，所以按加载状态等，而不是只 drain 一次。
+	waitReviewLoadSettled(t, tab, loop)
 
 	pfD := fetcher.WaitNext(t)
 	if pfD.target.path != "d.go" {
@@ -453,9 +458,7 @@ func TestReviewAdjacentPrefetchDirectionReuseAndIsolation(t *testing.T) {
 		t.Fatalf("foreground should reuse in-flight prefetch for d.go instead of issuing duplicate fetch (before=%d after=%d)", fetchesBeforeD, fetcher.CallCount())
 	}
 	pfD.Complete("oldD\n", "newD\n")
-	for tab.reader.loading {
-		loop.WaitAndDrain(t)
-	}
+	waitReviewLoadSettled(t, tab, loop)
 	if tab.reader.loading || tab.reader.diff == nil {
 		t.Fatalf("reused in-flight prefetch should populate d.go")
 	}
