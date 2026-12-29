@@ -691,78 +691,33 @@ func (a *app) omniSuggestionsPopover(t *repoTab, anchor ui.Element) {
 type historyScopePillMatch struct{}
 
 func (a *app) historyScopeControls(t *repoTab) {
-	c := ui.Current()
-	th := c.Theme()
+	a.scopeMenu(t)
+}
+
+func (a *app) branchVisibilitySwitch(t *repoTab) {
+	th := ui.Current().Theme()
 	scope := 0
 	if !t.query.hideRemote {
 		scope = 1
 	}
-	trackBg := style.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := paletteForTheme(th).pillActiveBg
-	if th.Dark {
-		trackBg = style.RGBA(255, 255, 255, 0.05)
-	}
-	// TODO(mygo 1.0): ui.SegmentedBase takes a signal in 1.0, not a pointer: keep scope in a *ui.Signal and pass it
 	scopeSig := draftSignal(&scope)
-	seg := ui.SegmentedBase(scopeSig)
-	seg.Group.Key("branch-visibility")
-	// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
-	seg.Group.Style(style.Height(28)).Style(style.NoShrink(true)).Style(style.Align(style.Stretch)).Style(style.Padding(2)).Style(style.Gap(2)).Style(style.Radius(14)).
-		Style(style.Background(trackBg)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.55))).Label(tr("分支显示范围"))
-	seg.Group.Children(func() {
-		labels := [2]string{"本地分支", "全部分支"}
-		for i, name := range labels {
-			active := i == scope
-			lblText := tr(name)
-			// TODO(mygo 1.0): .Segment() takes no index in 1.0: the first call makes segment 0, the next segment 1, so call it in their order (it was i)
-			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-			// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Center is an attribute now: put s.Align(s.Center), s.Justify(s.Center) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-			s := seg.Segment().Label(lblText).Style(style.Padding(0, 9)).Style(style.Radius(12)).Style(style.Align(style.Center), style.Justify(style.Center)).
-				Style(style.Cursor(style.CursorPointer)).Style(colorMotion())
-			if !active {
-				s.Style(style.Background(style.Palette.SurfaceHover.Alpha(0.7)))
-			}
-			s.Children(func() {
-				if active {
-					// TODO(mygo 1.0): .Border(style.Palette.Border.Alpha(0.55)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					pill := ui.Box().Key("branch-visibility-active-pill").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Radius(12), style.Background(pillActiveBg), style.BorderWidth(1), style.BorderColor(style.Palette.
-						Border.Alpha(0.55)), style.ZIndex(0), ui.Animate(&ui.Transition{Animation: uiSpring, Position: true, Size: true, Colors: true, Shadow: true, Match: historyScopePillMatch{}})).IgnoreInput(true)
-
-					if th.Dark {
-						// TODO(mygo 1.0): .InsetShadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color, Inset: true}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-						pill.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: style.RGBA(255, 255, 255, 0.08), Inset: true}))
-					} else {
-						// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-						pill.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(15, 23, 42, 0.10)}))
-					}
-				}
-				fg := style.Palette.TextMuted
-				weight := 500
-				if active {
-					fg = style.Palette.Text
-					weight = 600
-				}
-				ui.Text(lblText).Style(style.FontSize(12), style.FontWeight(style.Weight(weight)), style.TextColor(fg), style.SingleLine(true), style.ZIndex(1))
-			})
-		}
-	})
-	// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-	seg.Group.OnChange(func() {
+	segmentedPillGroup(scopeSig, segmentedPillOpts{
+		Key:        "branch-visibility",
+		AriaLabel:  tr("分支显示范围"),
+		Match:      historyScopePillMatch{},
+		Height:     28,
+		Radius:     8,
+		PadX:       8,
+		FullWidth:  true,
+		ExtraStyle: []style.Attr{style.Margin(0, 0, th.Space(1), 0)},
+	}, []segmentedPillItem{
+		{Label: tr("本地分支")},
+		{Label: tr("全部分支")},
+	}, func() {
 		q := t.query
 		q.ref, q.hideRemote = "", scopeSig.Peek() == 0
 		a.changeScope(t, q)
 	})
-	a.scopeMenu(t)
 }
 
 func (a *app) historySearchControls(t *repoTab, maxWidth float32) {
@@ -856,7 +811,10 @@ func (a *app) historyToolbar(t *repoTab) {
 
 func (a *app) scopeMenu(t *repoTab) {
 	c := ui.Current()
-	label := tr("筛选分支")
+	label := tr("本地分支")
+	if !t.query.hideRemote {
+		label = tr("全部分支")
+	}
 	if t.query.ref == "HEAD" {
 		label = tr("当前分支")
 	} else if t.query.ref != "" {
@@ -874,8 +832,6 @@ func (a *app) scopeMenu(t *repoTab) {
 	fgCol := style.Palette.Text
 	chevronCol := style.Palette.TextMuted
 	fontWeight := 500
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	switch {
 	case activeRef:
 		bg = style.Palette.Accent.Alpha(0.11)
@@ -889,24 +845,15 @@ func (a *app) scopeMenu(t *repoTab) {
 			style.Pressed(style.Background(style.Palette.SurfacePressed)),
 		)
 	}
-	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-	// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Justify is an attribute now: put s.Justify(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
-	sel.Trigger.Style(style.Height(28)).Style(style.Padding(0, 10)).Style(style.Gap(5)).Style(style.Radius(14)).
-		Style(style.Background(bg)).Style(style.BorderWidth(1), style.BorderColor(borderCol)).Style(style.Justify(style.SpaceBetween)).Style(style.Align(style.Center)).
-		Style(style.MinWidth(88)).Style(style.MaxWidth(156)).Style(style.NoShrink(true)).Label(tr("筛选分支")).Style(colorMotion())
+	sel.Trigger.Style(
+		style.Height(28), style.Padding(0, 10), style.Gap(5), style.Radius(8),
+		style.Background(bg), style.BorderWidth(1), style.BorderColor(borderCol),
+		style.Justify(style.SpaceBetween), style.Align(style.Center),
+		style.MinWidth(92), style.MaxWidth(164), style.NoShrink(true),
+		colorMotion(),
+	).Label(tr("筛选分支")).Tooltip(tr("筛选分支"))
 	sel.Trigger.Children(func() {
 		ui.Text(label).Style(style.FontSize(12), style.FontWeight(style.Weight(fontWeight)), style.TextColor(fgCol), style.SingleLine(true), style.MinWidth(0))
-		// TODO(mygo 1.0): .Size(th.Space(2.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(th.Space(2.5)), style.Height(th.Space(2.5)), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 			var path ui.Path
 			path.MoveTo(r.X+r.W*0.1, r.Y+r.H*0.3).LineTo(r.X+r.W*0.5, r.Y+r.H*0.7).LineTo(r.X+r.W*0.9, r.Y+r.H*0.3)
@@ -915,17 +862,13 @@ func (a *app) scopeMenu(t *repoTab) {
 	})
 	maxH := th.Space(70)
 	sel.Popup(func(panel ui.Element) {
-		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Margin is an attribute now: put s.Margin(…) in the element's Style, given a signal or a function of the state
-		panel.Style(style.Margin(th.Space(1), 0, 0, 0)).Style(style.Padding(th.Space(1.5))).Style(style.Radius(th.Radius+4)).Style(style.Background(style.Palette.Background)).Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Style(style.MinWidth(220))
-		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-		panel.Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -2, Color: style.RGBA(0, 0, 0, 0.22)}))
-		// TODO(mygo 1.0): ui.SearchField takes a signal in 1.0, not a pointer: keep t.branchFilter in a *ui.Signal and pass it
-		// TODO(mygo 1.0): .Margin(th.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		panel.Style(
+			style.Margin(th.Space(1), 0, 0, 0), style.Padding(th.Space(1.5)),
+			style.Radius(th.Radius+4), style.Background(style.Palette.Background),
+			style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.MinWidth(232),
+			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -2, Color: style.RGBA(0, 0, 0, 0.22)}),
+		)
+		a.branchVisibilitySwitch(t)
 		ui.SearchField(draftSignal(&t.branchFilter)).Placeholder(tr("搜索分支…")).Key(fmt.Sprintf("branch-filter-%d", t.id)).Style(style.Margin(0, 0, th.Space(1), 0))
 		filter := strings.ToLower(strings.TrimSpace(t.branchFilter))
 		// TODO(mygo 1.0): .MaxHeight(maxH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

@@ -449,7 +449,7 @@ func TestChromeUnifiedToolbarAndBranchMenu(t *testing.T) {
 	if branchBtn.X < defaultSidebarWidth {
 		t.Fatalf("顶栏分支按钮越过侧边栏：x=%.0f", branchBtn.X)
 	}
-	scopeBtn, ok := tt.Find("本地分支")
+	scopeBtn, ok := tt.Find("筛选分支")
 	if !ok || scopeBtn.Y+scopeBtn.H > chromeMinHeight+2 {
 		t.Fatalf("范围控件未并入顶栏：ok=%v box=%+v", ok, scopeBtn)
 	}

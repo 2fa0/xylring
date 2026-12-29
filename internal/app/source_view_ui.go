@@ -19,61 +19,22 @@ func (a *app) chromeWorkspaceModeSwitch(tab *repoTab) {
 	if tab == nil || tab.unavailable {
 		return
 	}
-	c := ui.Current()
-	th := c.Theme()
 	mode := 0
 	if tab.sourceMode {
 		mode = 1
 	}
-	trackBg := s.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := paletteForTheme(th).pillActiveBg
-	if th.Dark {
-		trackBg = s.RGBA(255, 255, 255, 0.05)
-	}
 	modeSig := draftSignal(&mode)
-	seg := ui.SegmentedBase(modeSig)
-	seg.Group.Key("workspace-mode-switch")
-	seg.Group.Style(
-		s.Height(28), s.NoShrink(true), s.Align(s.Stretch), s.Padding(2), s.Gap(2), s.Radius(14),
-		s.Background(trackBg), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.55)),
-	).Label(tr("视图切换"))
-	seg.Group.Children(func() {
-		labels := [2]string{"历史", "源码"}
-		for i, name := range labels {
-			active := i == mode
-			lblText := tr(name)
-			segItem := seg.Segment().Label(lblText).Style(
-				s.Padding(0, 10), s.Radius(12), s.Align(s.Center), s.Justify(s.Center),
-				s.Cursor(s.CursorPointer), colorMotion(),
-			)
-			if !active {
-				segItem.Style(s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.7))))
-			}
-			segItem.Children(func() {
-				if active {
-					pill := ui.Box().Key("workspace-mode-active-pill").Style(
-						s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Radius(12),
-						s.Background(pillActiveBg), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.55)),
-						s.ZIndex(0),
-						ui.Animate(&ui.Transition{Animation: uiSpring, Position: true, Size: true, Colors: true, Shadow: true, Match: workspaceModePillMatch{}}),
-					).IgnoreInput(true)
-					if th.Dark {
-						pill.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: s.RGBA(255, 255, 255, 0.08), Inset: true}))
-					} else {
-						pill.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: s.RGBA(15, 23, 42, 0.10)}))
-					}
-				}
-				fg := s.Palette.TextMuted
-				weight := s.Weight(500)
-				if active {
-					fg = s.Palette.Text
-					weight = s.Weight(600)
-				}
-				ui.Text(lblText).Style(s.FontSize(12), s.FontWeight(weight), s.TextColor(fg), s.SingleLine(true), s.ZIndex(1))
-			})
-		}
-	})
-	seg.Group.OnChange(func() {
+	segmentedPillGroup(modeSig, segmentedPillOpts{
+		Key:       "workspace-mode-switch",
+		AriaLabel: tr("视图切换"),
+		Match:     workspaceModePillMatch{},
+		Height:    28,
+		Radius:    8,
+		PadX:      10,
+	}, []segmentedPillItem{
+		{Label: tr("历史")},
+		{Label: tr("源码")},
+	}, func() {
 		if modeSig.Peek() == 1 {
 			a.enterSourceMode(tab)
 		} else {
@@ -107,7 +68,7 @@ func (a *app) sourceRevSelector(tab *repoTab) {
 	}
 	btn := ui.ButtonBase().Key("source-rev-selector").
 		Style(
-			s.Height(28), s.Padding(0, 10), s.Gap(5), s.Radius(14),
+			s.Height(28), s.Padding(0, 10), s.Gap(5), s.Radius(8),
 			s.Align(s.Center), s.Cursor(s.CursorPointer), s.NoShrink(true),
 			s.Background(bg), s.BorderWidth(1), s.BorderColor(borderCol),
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
@@ -286,6 +247,9 @@ func (a *app) sourceTreeBody(tab *repoTab, sv *sourceViewState) {
 			})
 		} else {
 			row.Tooltip(strings.TrimSuffix(key, "/"))
+			row.OnClick(func() {
+				item.Toggle()
+			})
 		}
 		row.Children(func() {
 			if n.dir {
@@ -370,58 +334,20 @@ func (a *app) sourceTreeFileMenu(m *ui.Menu, t *repoTab, sv *sourceViewState, fi
 }
 
 func (a *app) sourceSubModeSwitch(tab *repoTab, sv *sourceViewState) {
-	c := ui.Current()
-	th := c.Theme()
 	cur := int(sv.subMode)
-	trackBg := s.RGBA(15, 23, 42, 0.045)
-	pillActiveBg := paletteForTheme(th).pillActiveBg
-	if th.Dark {
-		trackBg = s.RGBA(255, 255, 255, 0.05)
-	}
 	modeSig := draftSignal(&cur)
-	seg := ui.SegmentedBase(modeSig)
-	seg.Group.Key(fmt.Sprintf("source-submode-%d", tab.id))
-	seg.Group.Style(
-		s.Height(26), s.NoShrink(true), s.Align(s.Stretch), s.Padding(2), s.Gap(2), s.Radius(13),
-		s.Background(trackBg), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.55)),
-	).Label(tr("文件视图模式"))
-	seg.Group.Children(func() {
-		labels := [3]string{"源码", "行追溯", "变更历史"}
-		for i, name := range labels {
-			active := i == cur
-			lblText := tr(name)
-			segItem := seg.Segment().Label(lblText).Style(
-				s.Padding(0, 9), s.Radius(11), s.Align(s.Center), s.Justify(s.Center),
-				s.Cursor(s.CursorPointer), colorMotion(),
-			)
-			if !active {
-				segItem.Style(s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.7))))
-			}
-			segItem.Children(func() {
-				if active {
-					pill := ui.Box().Key("source-submode-active-pill").Style(
-						s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Radius(11),
-						s.Background(pillActiveBg), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.55)),
-						s.ZIndex(0),
-						ui.Animate(&ui.Transition{Animation: uiSpring, Position: true, Size: true, Colors: true, Shadow: true, Match: sourceSubModePillMatch{}}),
-					).IgnoreInput(true)
-					if th.Dark {
-						pill.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: s.RGBA(255, 255, 255, 0.08), Inset: true}))
-					} else {
-						pill.Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: s.RGBA(15, 23, 42, 0.10)}))
-					}
-				}
-				fg := s.Palette.TextMuted
-				weight := s.Weight(500)
-				if active {
-					fg = s.Palette.Text
-					weight = s.Weight(600)
-				}
-				ui.Text(lblText).Style(s.FontSize(12), s.FontWeight(weight), s.TextColor(fg), s.SingleLine(true), s.ZIndex(1))
-			})
-		}
-	})
-	seg.Group.OnChange(func() {
+	segmentedPillGroup(modeSig, segmentedPillOpts{
+		Key:       fmt.Sprintf("source-submode-%d", tab.id),
+		AriaLabel: tr("文件视图模式"),
+		Match:     sourceSubModePillMatch{},
+		Height:    26,
+		Radius:    7,
+		PadX:      9,
+	}, []segmentedPillItem{
+		{Label: tr("源码")},
+		{Label: tr("行追溯")},
+		{Label: tr("变更历史")},
+	}, func() {
 		a.setSourceSubMode(tab, sourceSubMode(modeSig.Peek()))
 	})
 }

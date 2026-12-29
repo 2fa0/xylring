@@ -356,3 +356,42 @@ func TestSourceViewImageSVGAndWebPPreview(t *testing.T) {
 		t.Fatalf("expected SVG blame to return lines")
 	}
 }
+
+func TestSourceTreeFolderClickToggles(t *testing.T) {
+	a := &app{}
+	tab := newTab(1, t.TempDir())
+	defer tab.cancel()
+
+	sv := tab.ensureSourceView()
+	sv.files = []string{"pkg/core/app.go", "README.md"}
+	sv.filesLoaded = true
+
+	tt := ui.NewTester(func() {
+		a.sourceTreePane(tab, sv)
+	}, 420, 600)
+	defer tt.Close()
+	tt.Frame()
+
+	// Root directory "pkg" starts expanded by prepareTree().
+	if !tt.HasText("app.go") {
+		t.Fatalf("expected pkg to start expanded and show app.go, texts=%v", tt.Texts())
+	}
+
+	// Clicking the folder row collapses it.
+	if err := tt.Click("pkg/core"); err != nil {
+		t.Fatalf("click folder row to collapse: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("app.go") {
+		t.Fatalf("expected clicking folder row to collapse pkg/core, texts=%v", tt.Texts())
+	}
+
+	// Clicking the folder row again expands it.
+	if err := tt.Click("pkg/core"); err != nil {
+		t.Fatalf("click folder row to expand: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("app.go") {
+		t.Fatalf("expected clicking folder row again to expand pkg/core, texts=%v", tt.Texts())
+	}
+}

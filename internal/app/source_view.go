@@ -21,7 +21,7 @@ const (
 	sourceSubHistory
 )
 
-const defaultSourceTreeWidth float32 = 260
+const defaultSourceTreeWidth float32 = 380
 const sourceHistoryPageSize = 100
 
 type sourceViewState struct {
