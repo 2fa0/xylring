@@ -50,10 +50,11 @@ type GitCall struct {
 }
 
 type GitLogStore struct {
-	Mu    sync.Mutex
-	Next  uint64
-	Calls []GitCall // 旧的在前
-	Bytes int
+	Mu       sync.Mutex
+	Next     uint64
+	revision uint64
+	Calls    []GitCall // 旧的在前
+	Bytes    int
 }
 
 var GitLog = &GitLogStore{}
@@ -79,6 +80,7 @@ func (l *GitLogStore) start(dir string, args []string, stream bool) uint64 {
 	l.Mu.Lock()
 	defer l.Mu.Unlock()
 	l.Next++
+	l.revision++
 	call.ID = l.Next
 	l.Calls = append(l.Calls, call)
 	l.recount()
@@ -93,6 +95,7 @@ func (l *GitLogStore) Finish(id uint64, status GitCallStatus, dur time.Duration,
 		if l.Calls[i].ID != id {
 			continue
 		}
+		l.revision++
 		c := &l.Calls[i]
 		c.Status, c.MS, c.Exit = status, dur.Milliseconds(), exit
 		limit := GitLogTextLimit
@@ -138,6 +141,13 @@ func (l *GitLogStore) recount() {
 
 func gitCallSize(c GitCall) int {
 	return len(c.Dir) + len(c.Command) + len(c.Out.Text) + len(c.Err.Text)
+}
+
+// Revision changes whenever the in-memory log is updated.
+func (l *GitLogStore) Revision() uint64 {
+	l.Mu.Lock()
+	defer l.Mu.Unlock()
+	return l.revision
 }
 
 // Entries 返回一份副本，最近的一条在前。dir 为空时返回整个会话的记录。
@@ -223,6 +233,7 @@ func (l *GitLogStore) LastFailure(dir string) (GitCall, bool) {
 func (l *GitLogStore) Clear() {
 	l.Mu.Lock()
 	defer l.Mu.Unlock()
+	l.revision++
 	l.Calls = nil
 	l.Bytes = 0
 }

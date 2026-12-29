@@ -9,6 +9,8 @@ import (
 
 // 命令日志面板按打开时的仓库过滤。
 type gitLogState struct {
+	dir      string
+	revision uint64
 	open     *ui.Signal[bool]
 	entries  *ui.Signal[[]gitCall]
 	selected *ui.Signal[uint64]
@@ -37,6 +39,7 @@ func (a *app) openGitLogTarget(dir string, callID uint64, selectFailure bool) {
 		}
 	}
 	p := gitLogView
+	p.dir, p.revision = dir, gitLog.Revision()
 	entries := gitLog.Entries(dir)
 	var selected uint64
 	if callID != 0 {
@@ -58,6 +61,16 @@ func (a *app) openGitLogTarget(dir string, callID uint64, selectFailure bool) {
 	p.entries.Set(entries)
 	p.selected.Set(selected)
 	p.open.Set(true)
+}
+
+func (p *gitLogState) syncEntries() {
+	if p == nil || !p.open.Peek() {
+		return
+	}
+	if rev := gitLog.Revision(); rev != p.revision {
+		p.revision = rev
+		p.entries.Set(gitLog.Entries(p.dir))
+	}
 }
 
 func (a *app) gitLogModal() {
@@ -105,32 +118,46 @@ func (a *app) gitLogModal() {
 func (a *app) gitLogList() {
 	p := gitLogView
 	list := ui.List(p.entries, func(call gitCall) uint64 { return call.ID }, func(call gitCall, item ui.ListRow) {
-		// Selected rows are painted by the list itself (listTheme); a stripe of our
-		// own would look the same as the choice.
-		row := ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), s.Align(s.Start))
-		color := s.Palette.Text
-		switch call.Status {
-		case gitCallFailed:
-			color = s.Palette.Danger
-		case gitCallCancelled:
-			color = s.Palette.Warning
-		}
-		row.Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
-				ui.Text(call.Command).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(color), s.SingleLine(true), s.MinWidth(0)).Tooltip(call.Command)
-				ui.Show(item.Selected, func() { a.gitLogDetails(call) })
-			})
-			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				ui.Text(gitLogDuration(call)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("耗时"))
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if label := gitLogExit(call); label != "" {
-					ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-					ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("退出码"))
+		id := call.ID
+		liveCall := func() gitCall {
+			for _, entry := range p.entries.Get() {
+				if entry.ID == id {
+					return entry
 				}
-			})
+			}
+			return call
+		}
+		ui.DynamicOn(liveCall, func(current gitCall) {
+			a.gitLogRow(current, item)
 		})
 	}).Select(p.selected).RowLabel(func(call gitCall) string { return call.Command })
 	list.Key("git-log-list").Style(s.Grow(1), s.MinHeight(0), s.Gap(2))
+}
+
+func (a *app) gitLogRow(call gitCall, item ui.ListRow) {
+	// Selected rows are painted by the list itself (listTheme); a stripe of our
+	// own would look the same as the choice.
+	row := ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), s.Align(s.Start))
+	color := s.Palette.Text
+	switch call.Status {
+	case gitCallFailed:
+		color = s.Palette.Danger
+	case gitCallCancelled:
+		color = s.Palette.Warning
+	}
+	row.Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+			ui.Text(call.Command).Style(s.Font(currentMonoFont()), s.FontSize(12), s.TextColor(color), s.SingleLine(true), s.MinWidth(0)).Tooltip(call.Command)
+			ui.Show(item.Selected, func() { a.gitLogDetails(call) })
+		})
+		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Text(gitLogDuration(call)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("耗时"))
+			if label := gitLogExit(call); label != "" {
+				ui.Text("·").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(tr("退出码"))
+			}
+		})
+	})
 }
 
 func gitLogDuration(call gitCall) string {
