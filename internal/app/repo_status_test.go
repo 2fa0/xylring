@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -136,9 +137,10 @@ func TestRepoSidebarShowsBranchAndDirty(t *testing.T) {
 		tabs:      []*repoTab{tab1, tab2},
 		found:     []string{"/tmp/work/alpha", "/tmp/work/beta"},
 		foundFrom: "/tmp/work",
+		// 摘要写成刚查过的：否则界面会按过期摘要去刷新，把不存在的路径标成“仓库不可用”。
 		repoSummaries: map[string]repoSummary{
-			"/tmp/work/alpha": {branch: "main", dirty: false},
-			"/tmp/work/beta":  {branch: "feature-ui", dirty: true},
+			"/tmp/work/alpha": {branch: "main", dirty: false, checked: time.Now()},
+			"/tmp/work/beta":  {branch: "feature-ui", dirty: true, checked: time.Now()},
 		},
 	}
 

@@ -147,7 +147,8 @@ func TestDockerUntrackedStatsBatchAndCache(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "binary.bin"), []byte{'a', 0, 'b'}, 0600)
 	// The fake Docker host runs local stat/readlink adapters for each file.
 	// Verify batching by command count below, independently of host process startup time.
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	// -race 下每个适配器进程都更慢，200 多个文件在慢机器上会顶到 3 分钟，留足余量。
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	files, cache, err := pollWorktreeStatus(ctx, fake.key, nil)
 	if err != nil || len(files) != 202 {
