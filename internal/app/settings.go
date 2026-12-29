@@ -25,6 +25,8 @@ type appPreferences struct {
 	AutoFetch        string `json:"auto_fetch,omitempty"`
 	GitExecutable    string `json:"git_executable,omitempty"`
 	ExternalEditor   string `json:"external_editor,omitempty"`
+	ExternalTerminal string `json:"external_terminal,omitempty"`
+	CLIAgent         string `json:"cli_agent,omitempty"`
 	UIFont           string `json:"ui_font,omitempty"`
 	MonoFont         string `json:"mono_font,omitempty"`
 }
@@ -39,20 +41,21 @@ const (
 
 // TODO(mygo 1.0): ui.Element is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 type settingsState struct {
-	open          bool
-	confirmClose  bool
-	customEditor  bool
-	page          int
-	repo          string
-	gen           int
-	navHandles    [5]ui.Element
-	global, local gitSettingsScope
+	open           bool
+	confirmClose   bool
+	customEditor   bool
+	customCLIAgent bool
+	page           int
+	repo           string
+	gen            int
+	navHandles     [5]ui.Element
+	global, local  gitSettingsScope
 }
 
 var autoFetchOptions = []configOption{{"off", "关闭"}, {"2", "每 2 分钟"}, {"5", "每 5 分钟"}, {"10", "每 10 分钟"}, {"15", "每 15 分钟"}}
 
 func (a *app) preferences() appPreferences {
-	return appPreferences{RestoreDisabled: a.restoreDisabled, FileView: a.fileView, DiffLayout: a.diffLayout, RefsSeparate: !a.refsInline, IgnoreWhitespace: a.diffIgnoreWhitespace, Wrap: a.diffWrap, Connectors: a.diffConnectors, AutoFetch: a.autoFetch, Language: a.language, GitExecutable: a.gitExecutable, ExternalEditor: a.externalEditor, UIFont: a.uiFont, MonoFont: a.monoFont}
+	return appPreferences{RestoreDisabled: a.restoreDisabled, FileView: a.fileView, DiffLayout: a.diffLayout, RefsSeparate: !a.refsInline, IgnoreWhitespace: a.diffIgnoreWhitespace, Wrap: a.diffWrap, Connectors: a.diffConnectors, AutoFetch: a.autoFetch, Language: a.language, GitExecutable: a.gitExecutable, ExternalEditor: a.externalEditor, ExternalTerminal: a.externalTerminal, CLIAgent: a.cliAgent, UIFont: a.uiFont, MonoFont: a.monoFont}
 }
 func (a *app) autoFetchDelay(path string) time.Duration {
 	value := a.autoFetch
@@ -102,17 +105,23 @@ func (a *app) openSettingsPage(page int) {
 		return
 	}
 	a.settingsNavFocus = false
-	a.settings = settingsState{open: true, page: page, gen: a.settings.gen + 1, customEditor: isCustomEditorValue(a.externalEditor)}
+	a.settings = settingsState{open: true, page: page, gen: a.settings.gen + 1, customEditor: isCustomEditorValue(a.externalEditor), customCLIAgent: isCustomCLIAgentValue(a.cliAgent)}
 	a.gitPathDraft = a.gitExecutable
 	if a.settings.customEditor {
 		a.editorPathDraft = a.externalEditor
 	} else {
 		a.editorPathDraft = ""
 	}
+	if a.settings.customCLIAgent {
+		a.cliAgentDraft = a.cliAgent
+	} else {
+		a.cliAgentDraft = ""
+	}
 	if t := a.activeTab(); t != nil && !t.unavailable {
 		a.settings.repo = t.path
 	}
 	a.probeInstalledEditors()
+	a.probeInstalledTerminalsAndCLIs()
 }
 func (a *app) settingsScope(local bool) *gitSettingsScope {
 	if local {
@@ -306,17 +315,29 @@ func (a *app) editorPathDraftDirty() bool {
 	return trimmed != a.externalEditor
 }
 
+func (a *app) cliAgentDraftDirty() bool {
+	if !a.settings.customCLIAgent && !isCustomCLIAgentValue(a.cliAgent) {
+		return false
+	}
+	trimmed := strings.TrimSpace(a.cliAgentDraft)
+	if !isCustomCLIAgentValue(a.cliAgent) {
+		return trimmed != ""
+	}
+	return trimmed != a.cliAgent
+}
+
 func (a *app) settingsHasUnsavedEdits() bool {
-	return gitSettingsDirty(&a.settings.global) || gitSettingsDirty(&a.settings.local) || a.gitPathDraftDirty() || a.editorPathDraftDirty()
+	return gitSettingsDirty(&a.settings.global) || gitSettingsDirty(&a.settings.local) || a.gitPathDraftDirty() || a.editorPathDraftDirty() || a.cliAgentDraftDirty()
 }
 
 func (a *app) settingsSnapshot() settingsView {
 	d := &a.settings
 	return settingsView{
-		open: d.open, confirm: d.confirmClose, editor: d.customEditor, dirty: a.settingsHasUnsavedEdits(),
+		open: d.open, confirm: d.confirmClose, editor: d.customEditor, customCLIAgent: d.customCLIAgent, dirty: a.settingsHasUnsavedEdits(),
 		globalDirty: gitSettingsDirty(&d.global), localDirty: gitSettingsDirty(&d.local),
 		globalEmpty: gitSettingsHasEmptyOverride(&d.global), localEmpty: gitSettingsHasEmptyOverride(&d.local),
 		page: d.page, generation: d.gen, editorProbeGen: a.editorProbe.gen, editorDraft: a.editorPathDraft,
+		terminalProbeGen: a.terminalProbe.gen, cliAgentProbeGen: a.cliAgentProbe.gen, cliAgentDraft: a.cliAgentDraft,
 		prefs: a.preferences(), appearance: a.themeMode,
 		lightTheme: a.lightTheme, darkTheme: a.darkTheme,
 		global: dialogView{busy: d.global.busy, preparing: !d.global.loaded, count: len(d.global.fields), error: d.global.err, detail: d.global.notice},
@@ -339,6 +360,11 @@ func (a *app) closeSettings(discard bool) {
 			if d.customEditor {
 				a.editorPathDraft = a.externalEditor
 			}
+			d.customCLIAgent = isCustomCLIAgentValue(a.cliAgent)
+			a.cliAgentDraft = ""
+			if d.customCLIAgent {
+				a.cliAgentDraft = a.cliAgent
+			}
 		}
 		d.confirmClose, d.open = false, false
 	}
@@ -350,7 +376,7 @@ func (a *app) settingsModal() {
 	if !d.open {
 		return
 	}
-	generalDirty := a.editorPathDraftDirty()
+	generalDirty := a.editorPathDraftDirty() || a.cliAgentDraftDirty()
 	globalDirty := gitSettingsDirty(&d.global) || a.gitPathDraftDirty()
 	localDirty := gitSettingsDirty(&d.local)
 	dirty := generalDirty || globalDirty || localDirty
@@ -478,6 +504,8 @@ func (a *app) generalSettings() {
 	}
 	startupRows = append(startupRows, a.editorSettingsRows()...)
 	settingsSection("settings-startup", "启动与工具", startupRows...)
+	terminalRows := append(a.terminalSettingsRows(), a.cliAgentSettingsRows()...)
+	settingsSection("settings-terminal", "终端", terminalRows...)
 }
 
 func (a *app) diffSettings() {

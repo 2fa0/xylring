@@ -1240,16 +1240,23 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 					a.setBanner("定位失败: "+err.Error(), p)
 				}
 			})
-			menuItem(tr("在终端中打开"), func() {
-				if err := openInTerminal(p); err != nil {
-					a.setBanner("打开终端失败: "+err.Error(), p)
-				}
-			})
 			menuItem(a.openEditorMenuLabel(), func() {
 				if err := a.openInEditor(p); err != nil {
 					a.setBanner("打开失败: "+err.Error(), p)
 				}
 			})
+			menuItem(a.openTerminalMenuLabel(), func() {
+				if err := a.openInTerminal(p); err != nil {
+					a.setBanner("打开终端失败: "+err.Error(), p)
+				}
+			})
+			if strings.TrimSpace(a.cliAgent) != "" {
+				menuItem(a.openCLIAgentMenuLabel(), func() {
+					if err := a.openInCLIAgent(p); err != nil {
+						a.setBanner("打开失败: "+err.Error(), p)
+					}
+				})
+			}
 		}
 
 		copyLabel := tr("复制路径")

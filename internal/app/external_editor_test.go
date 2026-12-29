@@ -165,17 +165,23 @@ func TestExternalEditorSettingsAndPersistence(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(ui.Point{X: 450, Y: 380}, 0, 120)
 	tt.Frame()
+	for i := 0; i < 10; i++ {
+		field, ok := tt.AccessByRole(ui.RoleTextField, "自定义编辑器")
+		if ok && field.Bounds.Y+field.Bounds.H < 650 {
+			break
+		}
+		tt.Scroll(ui.Point{X: 450, Y: 380}, 0, 120)
+		tt.Frame()
+	}
 	field, ok := tt.AccessByRole(ui.RoleTextField, "自定义编辑器")
 	if !ok {
-		t.Fatalf("missing custom editor input: %q", tt.Texts())
+		t.Fatal("missing input")
 	}
 	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Type("/Applications/Nova.app")
 	tt.Frame()
-	if err := tt.Click("应用"); err != nil {
-		t.Fatal(err)
-	}
+	clickInDialogBody(t, tt, 900, 760, "应用")
 	tt.Frame()
 	if a.externalEditor != "/Applications/Nova.app" {
 		t.Fatalf("expected custom editor saved, got %q", a.externalEditor)

@@ -105,6 +105,26 @@ var externalEditorPresets = []editorPreset{
 		bins: []string{"agy"},
 	},
 	{
+		id:      "codex-app",
+		label:   "Codex",
+		macApps: []string{"Codex"},
+		winRelPaths: []string{
+			`Programs\Codex\Codex.exe`,
+			`Codex\Codex.exe`,
+			`Microsoft\WindowsApps\Codex.exe`,
+		},
+	},
+	{
+		id:      "kiro",
+		label:   "Kiro",
+		macApps: []string{"Kiro"},
+		winRelPaths: []string{
+			`Programs\Kiro\Kiro.exe`,
+			`Kiro\Kiro.exe`,
+		},
+		bins: []string{"kiro"},
+	},
+	{
 		id:      "sublime",
 		label:   "Sublime Text",
 		macApps: []string{"Sublime Text"},

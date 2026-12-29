@@ -53,26 +53,31 @@ type app struct {
 	recentProvenance []provenance
 	ringSkipNotice   bool
 
-	settings        settingsState
-	restoreDisabled bool
-	autoFetch       string
-	gitExecutable   string
-	gitPathDraft    string
-	externalEditor  string
-	editorPathDraft string
-	editorProbe     editorProbeState
-	git             gitState
-	gitCheckGen     uint64
-	repoAutoFetch   map[string]string
-	themeMode       string
-	lightTheme      string
-	darkTheme       string
-	language        string
-	uiFont          string
-	monoFont        string
-	win             *mygo.Window
-	menu            *mygo.Menu
-	dispatch        func(func())
+	settings         settingsState
+	restoreDisabled  bool
+	autoFetch        string
+	gitExecutable    string
+	gitPathDraft     string
+	externalEditor   string
+	editorPathDraft  string
+	editorProbe      editorProbeState
+	externalTerminal string
+	terminalProbe    editorProbeState
+	cliAgent         string
+	cliAgentDraft    string
+	cliAgentProbe    editorProbeState
+	git              gitState
+	gitCheckGen      uint64
+	repoAutoFetch    map[string]string
+	themeMode        string
+	lightTheme       string
+	darkTheme        string
+	language         string
+	uiFont           string
+	monoFont         string
+	win              *mygo.Window
+	menu             *mygo.Menu
+	dispatch         func(func())
 
 	tabs                []*repoTab
 	active              int
@@ -354,6 +359,8 @@ func newApp() *app {
 		}
 		a.gitExecutable = strings.TrimSpace(p.GitExecutable)
 		a.externalEditor = strings.TrimSpace(p.ExternalEditor)
+		a.externalTerminal = strings.TrimSpace(p.ExternalTerminal)
+		a.cliAgent = strings.TrimSpace(p.CLIAgent)
 		a.uiFont = normalizeFontName(p.UIFont)
 		a.monoFont = normalizeFontName(p.MonoFont)
 		if a.fileView != 1 {

@@ -21,11 +21,14 @@ type windowDialogs struct {
 }
 
 type settingsView struct {
-	open, confirm, editor, dirty                     bool
+	open, confirm, editor, customCLIAgent, dirty     bool
 	globalDirty, localDirty, globalEmpty, localEmpty bool
 	page, generation                                 int
 	editorProbeGen                                   uint64
 	editorDraft                                      string
+	terminalProbeGen                                 uint64
+	cliAgentProbeGen                                 uint64
+	cliAgentDraft                                    string
 	global, local                                    dialogView
 	prefs                                            appPreferences
 	appearance                                       string
@@ -49,7 +52,7 @@ func (a *app) dialogsSnapshot() windowDialogs {
 		folder:    dialogView{open: a.folderImport.open, busy: a.folderImport.busy, generation: a.folderImport.gen, error: a.folderImport.err},
 		docker:    dialogView{open: a.docker.open, busy: a.docker.busy, generation: a.docker.gen, page: a.docker.selected, error: a.docker.err, count: len(a.docker.suggestions)},
 		recovery:  dialogView{open: a.dockerWrites.recovery.open, busy: a.dockerWrites.recovery.busy, generation: a.dockerWrites.recovery.gen, error: a.dockerWrites.recovery.err},
-		quit:      dialogView{open: a.quitGuard.open, choice: a.quitGuard.idle, detail: a.quitBusy()},
+		quit:      dialogView{open: a.quitGuard.open, choice: a.quitGuard.idle, detail: a.quitBusy() + a.quitGuard.repo},
 		checkout:  dialogView{open: a.showCheckoutGuard, page: int(a.checkoutGuard.kind), count: a.checkoutGuard.dirtyCount, detail: a.checkoutGuard.repo + "\x00" + a.checkoutGuard.branch + "\x00" + shortHash(a.checkoutGuard.commitHash) + "\x00" + a.checkoutGuard.operation},
 		settings:  a.settingsSnapshot(),
 		board: boardDialogView{
