@@ -669,6 +669,9 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 	if !ok || cur.mode != workspaceModeReview {
 		return
 	}
+	if cur.source.kind == reviewSourceRepoTree {
+		a.ensureReviewTree(tab, *cur)
+	}
 	target := cur.target
 	if target.view == reviewViewConflict {
 		tab.reader.cancelLoad()
@@ -1663,6 +1666,8 @@ func (a *app) toggleReviewSourceTree(tab *repoTab) {
 	}
 	if target.path != "" {
 		a.loadReviewTarget(tab)
+	} else if cur, ok := tab.nav.currentEntry(); ok {
+		a.ensureReviewTree(tab, *cur)
 	}
 	a.updateWindowPage()
 }

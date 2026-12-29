@@ -968,52 +968,61 @@ func reviewSnapshotBadge(target reviewFileTarget) string {
 
 func (a *app) reviewScreen(tab *repoTab) {
 	c := ui.Current()
-	winW := c.Size().Peek().Width
-	layout := a.reviewLayoutFor(winW, tab)
 	tab.reviewSigs.ensure(a, tab)
-	a.syncReviewSignals(tab)
+	ui.DynamicOn(func() bool {
+		_ = tab.reviewSigs.drawer.Get()
+		return a.reviewLayoutFor(c.Size().Get().Width, tab).filePaneInline
+	}, func(bool) {
+		winW := c.Size().Peek().Width
+		layout := a.reviewLayoutFor(winW, tab)
 
-	ui.Column().Key(fmt.Sprintf("review-screen-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
-		if !a.chromeHostsReviewTopBar {
-			ui.DynamicOn(tab.reviewSigs.topBar.Get, func(reviewTopBarState) {
-				a.reviewTopBar(tab, a.reviewLayoutFor(winW, tab))
-			})
-		}
-		bodyHost := ui.Box().Key("review-body-host").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
-		if a.chromeHostsReviewTopBar {
-			bodyHost.Style(style.BorderWidth(1, 0, 0, 0), style.BorderColor(style.Palette.Border))
-		}
-		bodyHost.Children(func() {
-			if layout.filePaneInline {
-				w := tab.nav.leftPaneWidth
-				if w <= 0 {
-					w = layout.filePaneWidth
-					tab.nav.leftPaneWidth = w
+		ui.Column().Key(fmt.Sprintf("review-screen-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+			if !a.chromeHostsReviewTopBar {
+				ui.DynamicOn(tab.reviewSigs.topBar.Get, func(reviewTopBarState) {
+					a.reviewTopBar(tab, a.reviewLayoutFor(c.Size().Peek().Width, tab))
+				})
+			}
+			bodyHost := ui.Box().Key("review-body-host").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+			if a.chromeHostsReviewTopBar {
+				bodyHost.Style(style.BorderWidth(1, 0, 0, 0), style.BorderColor(style.Palette.Border))
+			}
+			bodyHost.Children(func() {
+				if layout.filePaneInline {
+					w := tab.nav.leftPaneWidth
+					if w <= 0 {
+						w = layout.filePaneWidth
+						tab.nav.leftPaneWidth = w
+					}
+					splitSig := draftSignal(&tab.nav.leftPaneWidth)
+					ui.Watch(splitSig.Get, func(value, previous float32) {
+						if value != previous && value > 0 {
+							a.reviewFilePaneWidth = max(reviewMinFilePaneW, min(value, reviewMaxFilePaneW))
+							a.queueSession()
+						}
+					})
+					ui.Split(splitSig, func() {
+						a.reviewLeftPane(tab, layout)
+					}, func() {
+						a.reviewReaderPane(tab)
+					}).Reset(reviewWideFilePaneW).Key(fmt.Sprintf("review-split-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+				} else {
+					a.reviewReaderPane(tab)
 				}
-				splitSig := draftSignal(&tab.nav.leftPaneWidth)
-				ui.Watch(splitSig.Get, func(value, previous float32) {
-					if value != previous && value > 0 {
-						a.reviewFilePaneWidth = max(reviewMinFilePaneW, min(value, reviewMaxFilePaneW))
-						a.queueSession()
+
+				type overlays struct{ files, sidebar bool }
+				ui.DynamicOn(func() overlays {
+					_ = tab.reviewSigs.drawer.Get()
+					l := a.reviewLayoutFor(c.Size().Get().Width, tab)
+					return overlays{l.filePaneOverlay, l.sidebarOverlay}
+				}, func(overlays) {
+					curLayout := a.reviewLayoutFor(c.Size().Peek().Width, tab)
+					if curLayout.filePaneOverlay {
+						a.reviewFileDrawerOverlay(tab, curLayout)
+					}
+					if curLayout.sidebarOverlay {
+						a.reviewSidebarOverlay(tab)
 					}
 				})
-				ui.Split(splitSig, func() {
-					a.reviewLeftPane(tab, layout)
-				}, func() {
-					a.reviewReaderPane(tab, winW)
-				}).Reset(reviewWideFilePaneW).Key(fmt.Sprintf("review-split-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
-			} else {
-				a.reviewReaderPane(tab, winW)
-			}
-
-			ui.DynamicOn(tab.reviewSigs.drawer.Get, func(reviewDrawerViewState) {
-				curLayout := a.reviewLayoutFor(winW, tab)
-				if curLayout.filePaneOverlay {
-					a.reviewFileDrawerOverlay(tab, curLayout)
-				}
-				if curLayout.sidebarOverlay {
-					a.reviewSidebarOverlay(tab)
-				}
 			})
 		})
 	})
@@ -1021,7 +1030,6 @@ func (a *app) reviewScreen(tab *repoTab) {
 
 func (a *app) reviewChromeToolbar(tab *repoTab, padR, rightPadL, rightW float32, sidebarOpen bool) {
 	tab.reviewSigs.ensure(a, tab)
-	a.syncReviewSignals(tab)
 	winW := ui.Current().Size().Peek().Width
 	maxPathRunes := 48
 	if rightW > 0 && rightW < 620 {
@@ -1306,7 +1314,7 @@ func (a *app) reviewLeftPane(tab *repoTab, layout reviewLayoutPlan) {
 				return
 			}
 			if hasCur && cur.source.kind == reviewSourceRepoTree {
-				a.sourceTreePane(tab, a.ensureReviewTree(tab, *cur))
+				a.sourceTreePane(tab, tab.ensureSourceView())
 				return
 			}
 			a.inspectFilesPane(tab)
@@ -1371,13 +1379,13 @@ func (a *app) reviewSidebarOverlay(tab *repoTab) {
 	})
 }
 
-func (a *app) reviewReaderPane(tab *repoTab, winW float32) {
+func (a *app) reviewReaderPane(tab *repoTab) {
 	ui.Column().Key(fmt.Sprintf("review-reader-pane-%d", tab.id)).Ref(&tab.reader.readerPaneEl).Style(
 		style.Grow(1), style.MinWidth(0), style.MinHeight(0),
 		style.Background(style.Palette.Background),
 	).Children(func() {
 		ui.DynamicOn(tab.reviewSigs.reader.Get, func(reviewReaderViewState) {
-			a.renderReviewReader(tab, a.reviewLayoutFor(winW, tab))
+			a.renderReviewReader(tab, a.reviewLayoutFor(ui.Current().Size().Peek().Width, tab))
 		})
 	})
 }
