@@ -626,11 +626,12 @@ func (a *app) omniSuggestions(t *repoTab, term string) []omniSuggestItem {
 func (a *app) omniSuggestionsPopover(t *repoTab, anchor ui.Element) {
 	// TODO(mygo 1.0): ui.Popover takes a signal in 1.0, not a pointer: keep t.searchSuggestOpen in a *ui.Signal and pass it
 	ui.Popover(anchor, draftSignal(&t.searchSuggestOpen), func(_ ui.Element) {
-		ui.Dynamic(func() {
-			text := t.searchText
+		ui.DynamicOn(func() string {
 			if t.searchQuery != nil {
-				text = t.searchQuery.Get()
+				return t.searchQuery.Get()
 			}
+			return t.searchText
+		}, func(text string) {
 			items := a.omniSuggestions(t, text)
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if len(items) == 0 {
@@ -744,7 +745,12 @@ func (a *app) historySearchControls(t *repoTab, maxWidth float32) {
 
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if t.query.term != "" {
-			ui.Button(tr("定位到此提交")).Key("search-locate").Style(style.NoShrink(true)).Disabled(t.inspecting == zeroHash).OnClick(func() {
+			ui.Button(tr("定位到此提交")).Key("search-locate").Style(style.NoShrink(true)).Disabled(func() bool {
+				if a.workspaceView != nil {
+					_ = a.workspaceView.Get()
+				}
+				return t.inspecting == zeroHash
+			}).OnClick(func() {
 				a.locateCommitInGraph(t, t.inspecting)
 			})
 			// TODO(mygo 1.0): .Radius(c.Theme().Radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -765,9 +771,12 @@ func (a *app) historySearchControls(t *repoTab, maxWidth float32) {
 		}
 	})
 
-	if t.searchSuggestOpen {
-		a.omniSuggestionsPopover(t, searchBox)
-	}
+	ui.Show(func() bool {
+		if a.workspaceView != nil {
+			_ = a.workspaceView.Get()
+		}
+		return t.searchSuggestOpen
+	}, func() { a.omniSuggestionsPopover(t, searchBox) })
 }
 
 func (a *app) historyToolbar(t *repoTab) {

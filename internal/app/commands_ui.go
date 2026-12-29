@@ -154,12 +154,16 @@ func (a *app) commandPaletteModal() {
 				})
 			})
 			ui.ScrollView().Key("command-palette-list").Style(s.Grow(1), s.MinHeight(0), s.MaxHeight(380), s.Padding(6, 8)).Children(func() {
-				ui.Dynamic(func() {
-					cmds, nav := currentItems(p.query.Get())
-					sel := resolvePaletteSelection(nav, p.selected.Peek())
-					if p.selected.Peek() != sel {
-						p.selected.Set(sel)
+				ui.Watch(func() string {
+					_, nav := currentItems(p.query.Get())
+					return resolvePaletteSelection(nav, p.selected.Get())
+				}, func(next, _ string) {
+					if next != p.selected.Peek() {
+						p.selected.Set(next)
 					}
+				})
+				ui.Dynamic(func() {
+					cmds, _ := currentItems(p.query.Get())
 					p.rowEls = make(map[string]ui.Element, len(cmds))
 					if len(cmds) == 0 {
 						emptyHint("command-palette-empty", emptyHintProps{Title: tr("没有匹配的命令")})

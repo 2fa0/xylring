@@ -105,6 +105,9 @@ func (a *app) openQuickOpen(tab *repoTab) {
 				return
 			}
 			p.files.Set(files)
+			if matches := quickOpenMatchesForTab(tab, files, p.query.Peek(), 80); len(matches) > 0 && p.selected.Peek() == "" {
+				p.selected.Set(matches[0])
+			}
 		})
 	}()
 }
@@ -176,6 +179,14 @@ func (a *app) quickOpenModal() {
 				})
 			})
 			ui.ScrollView().Key("quick-open-list").Style(s.Grow(1), s.MinHeight(0), s.MaxHeight(380), s.Padding(6, 8)).Children(func() {
+				ui.Watch(func() string {
+					_, nav := currentMatches(p.files.Get(), p.query.Get())
+					return resolvePaletteSelection(nav, p.selected.Get())
+				}, func(next, _ string) {
+					if next != p.selected.Peek() {
+						p.selected.Set(next)
+					}
+				})
 				ui.Dynamic(func() {
 					if p.busy.Get() && len(p.files.Get()) == 0 {
 						p.rowEls = nil
@@ -189,11 +200,7 @@ func (a *app) quickOpenModal() {
 					}
 					raw := p.query.Get()
 					_, line := parseFileJumpTarget(raw)
-					matches, nav := currentMatches(p.files.Get(), raw)
-					sel := resolvePaletteSelection(nav, p.selected.Peek())
-					if p.selected.Peek() != sel {
-						p.selected.Set(sel)
-					}
+					matches, _ := currentMatches(p.files.Get(), raw)
 					p.rowEls = make(map[string]ui.Element, len(matches))
 					if len(matches) == 0 {
 						emptyHint("quick-open-empty", emptyHintProps{Title: tr("没有匹配的文件")})
