@@ -473,6 +473,246 @@ func (a *app) reviewGoForward(tab *repoTab) bool {
 	return true
 }
 
+type reviewTopBarState struct {
+	sourceKey       string
+	targetPath      string
+	view            reviewViewKind
+	canBack         bool
+	canForward      bool
+	leftFolded      bool
+	fileDrawerOpen  bool
+	compareActive   bool
+	compareBase     string
+	compareTarget   string
+	historySnapshot [20]byte
+	targetRevKind   string
+	targetRevHash   [20]byte
+	baseRevKind     string
+	sourceRevKind   string
+	narrow          bool
+}
+
+type reviewLeftModeState struct {
+	leftPane   reviewLeftPaneMode
+	sourceKind reviewSourceKind
+}
+
+type reviewHistoryViewState struct {
+	fileKey       string
+	loading       bool
+	errText       string
+	count         int
+	hasMore       bool
+	selectedKey   string
+	statsRevision uint64
+	cmpCount      int
+	cmpFirst      string
+	cmpSecond     string
+}
+
+type reviewReaderViewState struct {
+	targetKey    string
+	view         reviewViewKind
+	loading      bool
+	showLoading  bool
+	contentVer   uint64
+	note         string
+	errText      string
+	imageMode    int
+	imageActual  bool
+	diffLayout   int
+	diffWrap     bool
+	diffIgnoreWS bool
+}
+
+type reviewDrawerViewState struct {
+	fileDrawerOpen    bool
+	sidebarDrawerOpen bool
+	narrow            bool
+}
+
+type reviewSignals struct {
+	topBar   *ui.Signal[reviewTopBarState]
+	leftMode *ui.Signal[reviewLeftModeState]
+	history  *ui.Signal[reviewHistoryViewState]
+	reader   *ui.Signal[reviewReaderViewState]
+	drawer   *ui.Signal[reviewDrawerViewState]
+}
+
+func (a *app) reviewTopBarSnapshot(tab *repoTab) reviewTopBarState {
+	if tab == nil {
+		return reviewTopBarState{}
+	}
+	cur, hasCur := tab.nav.currentEntry()
+	layout := a.reviewLayoutFor(0, tab)
+	st := reviewTopBarState{
+		sourceKey:  tab.nav.currentSourceKey(),
+		canBack:    tab.nav.canGoBack(),
+		canForward: tab.nav.canGoForward(),
+		leftFolded: tab.nav.leftPaneCollapsed,
+		narrow:     layout.narrow,
+	}
+	if hasCur {
+		st.targetPath = cur.target.path
+		st.view = cur.target.view
+		st.compareActive = cur.target.compareActive
+		st.compareBase = cur.target.compareBase.key()
+		st.compareTarget = cur.target.compareTarget.key()
+		st.historySnapshot = cur.target.historySnapshot
+		st.targetRevKind = cur.target.targetRev.kind
+		st.targetRevHash = cur.target.targetRev.hash
+		st.baseRevKind = cur.target.baseRev.kind
+		st.sourceRevKind = resolveReviewSourceVersion(cur.target).kind
+	}
+	return st
+}
+
+func (a *app) reviewLeftModeSnapshot(tab *repoTab) reviewLeftModeState {
+	if tab == nil {
+		return reviewLeftModeState{}
+	}
+	if cur, ok := tab.nav.currentEntry(); ok {
+		return reviewLeftModeState{
+			leftPane:   cur.target.leftPane,
+			sourceKind: cur.source.kind,
+		}
+	}
+	return reviewLeftModeState{}
+}
+
+func (a *app) reviewHistorySnapshot(tab *repoTab) reviewHistoryViewState {
+	if tab == nil {
+		return reviewHistoryViewState{}
+	}
+	st := reviewHistoryViewState{
+		fileKey:       tab.history.fileKey,
+		loading:       tab.history.loading,
+		errText:       tab.history.errText,
+		count:         len(tab.history.items),
+		hasMore:       tab.history.hasMore,
+		selectedKey:   tab.history.selectedKey,
+		statsRevision: tab.history.statsRevision,
+		cmpCount:      len(tab.history.compareOrder),
+	}
+	if len(tab.history.compareOrder) > 0 {
+		st.cmpFirst = tab.history.compareOrder[0]
+	}
+	if len(tab.history.compareOrder) > 1 {
+		st.cmpSecond = tab.history.compareOrder[1]
+	}
+	return st
+}
+
+func (a *app) reviewReaderSnapshot(tab *repoTab) reviewReaderViewState {
+	if tab == nil {
+		return reviewReaderViewState{}
+	}
+	layout := a.reviewLayoutFor(0, tab)
+	return reviewReaderViewState{
+		targetKey:    tab.reader.targetKey,
+		view:         tab.reader.view,
+		loading:      tab.reader.loading,
+		showLoading:  tab.reader.showLoading,
+		contentVer:   tab.reader.contentVer,
+		note:         tab.reader.note,
+		errText:      tab.reader.errText,
+		imageMode:    tab.reader.imageMode,
+		imageActual:  tab.reader.imageActual,
+		diffLayout:   layout.effectiveDiffLayout,
+		diffWrap:     a.diffWrap,
+		diffIgnoreWS: a.diffIgnoreWhitespace,
+	}
+}
+
+func (a *app) reviewDrawerSnapshot(tab *repoTab) reviewDrawerViewState {
+	if tab == nil {
+		return reviewDrawerViewState{}
+	}
+	layout := a.reviewLayoutFor(0, tab)
+	return reviewDrawerViewState{
+		fileDrawerOpen:    tab.nav.fileDrawerOpen,
+		sidebarDrawerOpen: tab.nav.sidebarDrawerOpen,
+		narrow:            layout.narrow,
+	}
+}
+
+func (s *reviewSignals) ensure(a *app, tab *repoTab) {
+	if s.topBar != nil {
+		return
+	}
+	s.topBar = ui.NewSignal(a.reviewTopBarSnapshot(tab))
+	s.leftMode = ui.NewSignal(a.reviewLeftModeSnapshot(tab))
+	s.history = ui.NewSignal(a.reviewHistorySnapshot(tab))
+	s.reader = ui.NewSignal(a.reviewReaderSnapshot(tab))
+	s.drawer = ui.NewSignal(a.reviewDrawerSnapshot(tab))
+}
+
+func (a *app) syncReviewSignals(tab *repoTab) {
+	if tab == nil || tab.reviewSigs.topBar == nil {
+		return
+	}
+	tab.reviewSigs.topBar.Set(a.reviewTopBarSnapshot(tab))
+	tab.reviewSigs.leftMode.Set(a.reviewLeftModeSnapshot(tab))
+	tab.reviewSigs.history.Set(a.reviewHistorySnapshot(tab))
+	tab.reviewSigs.reader.Set(a.reviewReaderSnapshot(tab))
+	tab.reviewSigs.drawer.Set(a.reviewDrawerSnapshot(tab))
+}
+
+func (a *app) captureDrawerReturnFocus(tab *repoTab) {
+	if tab == nil {
+		return
+	}
+	if tab.nav.fileToggleBtn.Focused() {
+		tab.nav.drawerReturnFocus = tab.nav.fileToggleBtn
+		return
+	}
+	tab.nav.drawerReturnFocus = tab.nav.fileToggleBtn
+}
+
+func (a *app) restoreDrawerReturnFocus(tab *repoTab) {
+	if tab == nil {
+		return
+	}
+	var zero ui.Element
+	target := tab.nav.drawerReturnFocus
+	tab.nav.drawerReturnFocus = zero
+	if target != zero {
+		target.Focus()
+		if target.Focused() {
+			return
+		}
+	}
+	if a.fileView == 1 && tab.fileOutline.view != nil {
+		tab.fileOutline.view.Focus()
+		return
+	}
+	if tab.fileList.view != nil {
+		tab.fileList.view.Focus()
+		return
+	}
+	if tab.nav.fileToggleBtn != zero {
+		tab.nav.fileToggleBtn.Focus()
+	}
+}
+
+func (a *app) closeReviewFileDrawer(tab *repoTab) {
+	if tab == nil || !tab.nav.fileDrawerOpen {
+		return
+	}
+	tab.nav.fileDrawerOpen = false
+	a.restoreDrawerReturnFocus(tab)
+	a.updateWindowPage()
+}
+
+func (a *app) closeReviewSidebarDrawer(tab *repoTab) {
+	if tab == nil || !tab.nav.sidebarDrawerOpen {
+		return
+	}
+	tab.nav.sidebarDrawerOpen = false
+	a.restoreDrawerReturnFocus(tab)
+	a.updateWindowPage()
+}
+
 func (a *app) reviewToggleFilePane(tab *repoTab) {
 	defer a.updateWindowPage()
 	if tab == nil {
@@ -481,9 +721,13 @@ func (a *app) reviewToggleFilePane(tab *repoTab) {
 	layout := a.reviewLayoutFor(0, tab)
 	if layout.narrow || (!layout.filePaneInline && !tab.nav.leftPaneCollapsed) {
 		next := !tab.nav.fileDrawerOpen
-		tab.nav.fileDrawerOpen = next
 		if next {
+			a.captureDrawerReturnFocus(tab)
+			tab.nav.fileDrawerOpen = true
 			tab.nav.sidebarDrawerOpen = false
+		} else {
+			tab.nav.fileDrawerOpen = false
+			a.restoreDrawerReturnFocus(tab)
 		}
 		return
 	}
@@ -496,13 +740,17 @@ func (a *app) reviewToggleSidebar(tab *repoTab) {
 		return
 	}
 	next := !tab.nav.sidebarDrawerOpen
-	tab.nav.sidebarDrawerOpen = next
 	if next {
+		a.captureDrawerReturnFocus(tab)
+		tab.nav.sidebarDrawerOpen = true
 		// Mutual exclusion with overlay file drawer.
 		layout := a.reviewLayoutFor(0, tab)
 		if layout.sidebarOverlay {
 			tab.nav.fileDrawerOpen = false
 		}
+	} else {
+		tab.nav.sidebarDrawerOpen = false
+		a.restoreDrawerReturnFocus(tab)
 	}
 }
 
@@ -565,6 +813,9 @@ func (a *app) reviewSetLeftPane(tab *repoTab, mode reviewLeftPaneMode) {
 	}
 	layout := a.reviewLayoutFor(0, tab)
 	if layout.narrow {
+		if !tab.nav.fileDrawerOpen {
+			a.captureDrawerReturnFocus(tab)
+		}
 		tab.nav.fileDrawerOpen = true
 		tab.nav.sidebarDrawerOpen = false
 	} else {
@@ -655,9 +906,13 @@ func (a *app) reviewScreen(tab *repoTab) {
 	c := ui.Current()
 	winW := c.Size().Peek().Width
 	layout := a.reviewLayoutFor(winW, tab)
+	tab.reviewSigs.ensure(a, tab)
+	a.syncReviewSignals(tab)
 
 	ui.Column().Key(fmt.Sprintf("review-screen-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
-		a.reviewTopBar(tab, layout)
+		ui.DynamicOn(tab.reviewSigs.topBar.Get, func(reviewTopBarState) {
+			a.reviewTopBar(tab, a.reviewLayoutFor(winW, tab))
+		})
 		ui.Box().Key("review-body-host").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
 			if layout.filePaneInline {
 				w := tab.nav.leftPaneWidth
@@ -668,23 +923,29 @@ func (a *app) reviewScreen(tab *repoTab) {
 				ui.Split(draftSignal(&tab.nav.leftPaneWidth), func() {
 					a.reviewLeftPane(tab, layout)
 				}, func() {
-					a.reviewReaderPane(tab, layout)
+					a.reviewReaderPane(tab, winW)
 				}).Key(fmt.Sprintf("review-split-%d", tab.id)).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
 			} else {
-				a.reviewReaderPane(tab, layout)
+				a.reviewReaderPane(tab, winW)
 			}
 
-			if layout.filePaneOverlay {
-				a.reviewFileDrawerOverlay(tab, layout)
-			}
-			if layout.sidebarOverlay {
-				a.reviewSidebarOverlay(tab)
-			}
+			ui.DynamicOn(tab.reviewSigs.drawer.Get, func(reviewDrawerViewState) {
+				curLayout := a.reviewLayoutFor(winW, tab)
+				if curLayout.filePaneOverlay {
+					a.reviewFileDrawerOverlay(tab, curLayout)
+				}
+				if curLayout.sidebarOverlay {
+					a.reviewSidebarOverlay(tab)
+				}
+			})
 		})
 	})
 }
 
 func (a *app) reviewTopBar(tab *repoTab, layout reviewLayoutPlan) {
+	if a.reviewBuildCounters != nil {
+		a.reviewBuildCounters.topBar++
+	}
 	cur, hasCur := tab.nav.currentEntry()
 	var src reviewSource
 	var target reviewFileTarget
@@ -718,13 +979,14 @@ func (a *app) reviewTopBar(tab *repoTab, layout reviewLayoutPlan) {
 		})
 
 		// File pane toggle.
-		filePaneActive := layout.filePaneInline || layout.filePaneOverlay
-		fileToggleBtn := paneIconButton("review-toggle-files", tr("文件列表"), iconPanelLeft).OnClick(func() {
+		fileToggleBtn := paneIconButton("review-toggle-files", tr("文件列表"), iconPanelLeft).Ref(&tab.nav.fileToggleBtn).OnClick(func() {
 			a.reviewToggleFilePane(tab)
 		})
-		if filePaneActive {
-			fileToggleBtn.Style(style.Background(style.Palette.SurfaceHover))
-		}
+		fileToggleBtn.Style(style.When(func() bool {
+			d := tab.reviewSigs.drawer.Get()
+			curLayout := a.reviewLayoutFor(layout.winW, tab)
+			return curLayout.filePaneInline || (curLayout.filePaneOverlay && d.fileDrawerOpen)
+		}, style.Background(style.Palette.SurfaceHover)))
 
 		// Breadcrumb: Repo / Version / FilePath + Snapshot Hash
 		ui.Row().Key("review-breadcrumb").Style(style.Grow(1), style.MinWidth(0), style.Gap(4), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
@@ -772,6 +1034,7 @@ func (a *app) reviewTopBar(tab *repoTab, layout reviewLayoutPlan) {
 		// Narrow screen commit entry in top bar for writable worktree review.
 		if layout.narrow && src.kind == reviewSourceWorktree && !target.compareActive {
 			ui.Button(tr("提交")).Key("review-narrow-commit").Style(style.NoShrink(true)).OnClick(func() {
+				a.captureDrawerReturnFocus(tab)
 				tab.nav.fileDrawerOpen = true
 				tab.nav.sidebarDrawerOpen = false
 				if cur, ok := tab.nav.currentEntry(); ok && cur.target.leftPane != reviewLeftFiles {
@@ -840,79 +1103,86 @@ func (a *app) reviewViewSwitch(tab *repoTab, target reviewFileTarget) {
 }
 
 func (a *app) reviewLeftPane(tab *repoTab, layout reviewLayoutPlan) {
-	cur, hasCur := tab.nav.currentEntry()
-	mode := reviewLeftFiles
-	if hasCur {
-		mode = cur.target.leftPane
-	}
-	ui.Column().Key(fmt.Sprintf("review-left-pane-%d", tab.id)).Style(
-		style.Grow(1), style.MinWidth(reviewMinFilePaneW), style.MinHeight(0),
-		style.Background(style.Palette.Background),
-		style.BorderWidth(0, 1, 0, 0), style.BorderColor(style.Palette.Border),
-	).Children(func() {
-		// Top mode switch: 改动文件 | 历史
-		ui.Row().Key("review-left-mode").Style(
-			style.Width(style.Fill), style.Padding(6, 8), style.Gap(4),
-			style.Align(style.Center), style.NoShrink(true),
-			style.BorderWidth(0, 0, 1, 0), style.BorderColor(style.Palette.Border),
+	ui.DynamicOn(tab.reviewSigs.leftMode.Get, func(reviewLeftModeState) {
+		if a.reviewBuildCounters != nil {
+			a.reviewBuildCounters.leftPane++
+		}
+		cur, hasCur := tab.nav.currentEntry()
+		mode := reviewLeftFiles
+		if hasCur {
+			mode = cur.target.leftPane
+		}
+		ui.Column().Key(fmt.Sprintf("review-left-pane-%d", tab.id)).Style(
+			style.Grow(1), style.MinWidth(reviewMinFilePaneW), style.MinHeight(0),
+			style.Background(style.Palette.Background),
+			style.BorderWidth(0, 1, 0, 0), style.BorderColor(style.Palette.Border),
 		).Children(func() {
-			filesLabel := tr("改动文件")
-			if hasCur && cur.source.kind == reviewSourceRepoTree {
-				filesLabel = tr("源码")
-			}
-			modes := []struct {
-				m     reviewLeftPaneMode
-				key   string
-				label string
-			}{
-				{reviewLeftFiles, "review-left-files-tab", filesLabel},
-				{reviewLeftHistory, "review-left-history-tab", tr("历史")},
-			}
-			for _, it := range modes {
-				m := it.m
-				active := mode == m
-				btn := ui.ButtonBase().Key(it.key).
-					Role(ui.RoleTab).Checked(active).Label(it.label).
-					Style(
-						style.Grow(1), style.Height(26), style.Radius(6),
-						style.Align(style.Center), style.Justify(style.Center),
-						style.Cursor(style.CursorPointer),
-					)
-				if active {
-					btn.Style(style.Background(style.Palette.SurfaceHover))
-				} else {
-					btn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.5))))
+			// Top mode switch: 改动文件 | 历史
+			ui.Row().Key("review-left-mode").Style(
+				style.Width(style.Fill), style.Padding(6, 8), style.Gap(4),
+				style.Align(style.Center), style.NoShrink(true),
+				style.BorderWidth(0, 0, 1, 0), style.BorderColor(style.Palette.Border),
+			).Children(func() {
+				filesLabel := tr("改动文件")
+				if hasCur && cur.source.kind == reviewSourceRepoTree {
+					filesLabel = tr("源码")
 				}
-				btn.Children(func() {
-					col := style.Palette.TextMuted
+				modes := []struct {
+					m     reviewLeftPaneMode
+					key   string
+					label string
+				}{
+					{reviewLeftFiles, "review-left-files-tab", filesLabel},
+					{reviewLeftHistory, "review-left-history-tab", tr("历史")},
+				}
+				for _, it := range modes {
+					m := it.m
+					active := mode == m
+					btn := ui.ButtonBase().Key(it.key).
+						Role(ui.RoleTab).Checked(active).Label(it.label).
+						Style(
+							style.Grow(1), style.Height(26), style.Radius(6),
+							style.Align(style.Center), style.Justify(style.Center),
+							style.Cursor(style.CursorPointer),
+						)
 					if active {
-						col = style.Palette.Text
+						btn.Style(style.Background(style.Palette.SurfaceHover))
+					} else {
+						btn.Style(style.Hover(style.Background(style.Palette.SurfaceHover.Alpha(0.5))))
 					}
-					lbl := ui.Text(it.label).Style(style.FontSize(12), style.TextColor(col), style.SingleLine(true))
-					if active {
-						lbl.Style(style.FontWeight(600))
-					}
-				})
-				btn.OnClick(func() {
-					a.reviewSetLeftPane(tab, m)
-				})
-			}
-		})
+					btn.Children(func() {
+						col := style.Palette.TextMuted
+						if active {
+							col = style.Palette.Text
+						}
+						lbl := ui.Text(it.label).Style(style.FontSize(12), style.TextColor(col), style.SingleLine(true))
+						if active {
+							lbl.Style(style.FontWeight(600))
+						}
+					})
+					btn.OnClick(func() {
+						a.reviewSetLeftPane(tab, m)
+					})
+				}
+			})
 
-		if mode == reviewLeftHistory {
-			a.reviewHistoryPane(tab)
-			return
-		}
-		if hasCur && cur.source.kind == reviewSourceRepoTree {
-			a.sourceTreePane(tab, a.ensureReviewTree(tab, *cur))
-			return
-		}
-		a.inspectFilesPane(tab)
+			if mode == reviewLeftHistory {
+				a.reviewHistoryPane(tab)
+				return
+			}
+			if hasCur && cur.source.kind == reviewSourceRepoTree {
+				a.sourceTreePane(tab, a.ensureReviewTree(tab, *cur))
+				return
+			}
+			a.inspectFilesPane(tab)
+		})
 	})
 }
 
 func (a *app) reviewHistoryPane(tab *repoTab) {
-	a.renderReviewHistoryPane(tab)
+	ui.DynamicOn(tab.reviewSigs.history.Get, func(reviewHistoryViewState) {
+		a.renderReviewHistoryPane(tab)
+	})
 }
 
 func (a *app) reviewFileDrawerOverlay(tab *repoTab, layout reviewLayoutPlan) {
@@ -921,8 +1191,7 @@ func (a *app) reviewFileDrawerOverlay(tab *repoTab, layout reviewLayoutPlan) {
 		style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0), style.Right(0),
 		style.ZIndex(18), style.Background(style.RGBA(0, 0, 0, 0.20)),
 	).OnClick(func() {
-		tab.nav.fileDrawerOpen = false
-		a.updateWindowPage()
+		a.closeReviewFileDrawer(tab)
 	})
 	drawer := ui.Column().Key(fmt.Sprintf("review-file-drawer-%d", tab.id)).Style(
 		style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0),
@@ -949,8 +1218,7 @@ func (a *app) reviewSidebarOverlay(tab *repoTab) {
 		style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0), style.Right(0),
 		style.ZIndex(20), style.Background(style.RGBA(0, 0, 0, 0.22)),
 	).OnClick(func() {
-		tab.nav.sidebarDrawerOpen = false
-		a.updateWindowPage()
+		a.closeReviewSidebarDrawer(tab)
 	})
 	drawer := ui.Column().Key(fmt.Sprintf("review-sidebar-drawer-%d", tab.id)).Style(
 		style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0),
@@ -968,11 +1236,13 @@ func (a *app) reviewSidebarOverlay(tab *repoTab) {
 	})
 }
 
-func (a *app) reviewReaderPane(tab *repoTab, layout reviewLayoutPlan) {
+func (a *app) reviewReaderPane(tab *repoTab, winW float32) {
 	ui.Column().Key(fmt.Sprintf("review-reader-pane-%d", tab.id)).Style(
 		style.Grow(1), style.MinWidth(0), style.MinHeight(0),
 		style.Background(style.Palette.Background),
 	).Children(func() {
-		a.renderReviewReader(tab, layout)
+		ui.DynamicOn(tab.reviewSigs.reader.Get, func(reviewReaderViewState) {
+			a.renderReviewReader(tab, a.reviewLayoutFor(winW, tab))
+		})
 	})
 }

@@ -48,25 +48,10 @@ type workspaceView struct {
 	historyQuery     historyQuery
 	banner           string
 
-	reviewMode          workspaceMode
-	reviewSourceKey     string
-	reviewTargetKey     string
-	reviewContentRev    uint64
-	reviewCanBack       bool
-	reviewCanForward    bool
-	reviewLeftFolded    bool
-	reviewFileDrawer    bool
-	reviewSideDrawer    bool
-	reviewReaderLoading bool
-	reviewReaderVer     uint64
-	reviewImageMode     int
-	reviewImageActual   bool
-	reviewHistStats     uint64
-	reviewHistLoading   bool
-	reviewHistCount     int
-	reviewHistSel       string
-	reviewHistCmpCount  int
-	reviewHistCmpFirst  string
+	reviewMode       workspaceMode
+	reviewSourceKey  string
+	reviewLeftFolded bool
+	reviewSideDrawer bool
 }
 
 func (a *app) workspaceSnapshot() workspaceView {
@@ -104,32 +89,17 @@ func (a *app) workspaceSnapshot() workspaceView {
 	state.git = a.gitSignature()
 	state.searchSuggest = tab.searchSuggestOpen
 	state.locateErr = tab.locateErr
-	state.review = tab.reviewRevision()
+	if tab.nav.mode != workspaceModeReview {
+		state.review = tab.reviewRevision()
+	}
 	state.comparison, state.diffGen = tab.comparison, tab.compareGen
 	state.detailsLoading = tab.detailsLoading
 	state.note = tab.noteEdit
 
 	state.reviewMode = tab.nav.mode
 	state.reviewSourceKey = tab.nav.currentSourceKey()
-	state.reviewTargetKey = tab.nav.currentTargetKey()
-	state.reviewContentRev = tab.nav.contentRev
-	state.reviewCanBack = tab.nav.canGoBack()
-	state.reviewCanForward = tab.nav.canGoForward()
 	state.reviewLeftFolded = tab.nav.leftPaneCollapsed
-	state.reviewFileDrawer = tab.nav.fileDrawerOpen
 	state.reviewSideDrawer = tab.nav.sidebarDrawerOpen
-	state.reviewReaderLoading = tab.reader.loading
-	state.reviewReaderVer = tab.reader.contentVer
-	state.reviewImageMode = tab.reader.imageMode
-	state.reviewImageActual = tab.reader.imageActual
-	state.reviewHistStats = tab.history.statsRevision
-	state.reviewHistLoading = tab.history.loading
-	state.reviewHistCount = len(tab.history.items)
-	state.reviewHistSel = tab.history.selectedKey
-	state.reviewHistCmpCount = len(tab.history.compareOrder)
-	if len(tab.history.compareOrder) > 0 {
-		state.reviewHistCmpFirst = tab.history.compareOrder[0]
-	}
 	return state
 }
 
@@ -151,8 +121,18 @@ func (a *app) currentWorkspaceKey() workspaceKey {
 	}
 }
 
+type reviewBuildMetrics struct {
+	workspace int
+	topBar    int
+	leftPane  int
+	reader    int
+}
+
 func (a *app) mountWorkspace() {
 	ui.DynamicOn(a.currentWorkspaceKey, func(workspaceKey) {
+		if a.reviewBuildCounters != nil {
+			a.reviewBuildCounters.workspace++
+		}
 		a.enterRegion("workspace", func() { a.graphScreen() })
 	})
 }

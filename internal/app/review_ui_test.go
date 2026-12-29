@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -193,5 +194,183 @@ func TestReviewScreenMountsTopBarAndResponsiveLayout(t *testing.T) {
 	}
 	if _, ok := narrowTester.Find(tr("改动文件")); ok {
 		t.Fatalf("file pane should be hidden by default on 800px")
+	}
+}
+
+func TestReviewBaselineBuildCountsAndFocusObservation(t *testing.T) {
+	fetcher := newDelayedReviewFetcher()
+	loop := newTestMainLoop()
+	counters := &reviewBuildMetrics{}
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewFetchFn = fetcher.Fetch
+	a.reviewBuildCounters = counters
+
+	tab := newTab(1, "/tmp/demo-app")
+	tab.loaded = true
+	tab.worktree = true
+	tab.commits = []commit{{hash: reviewTestHash(1), subject: "init"}}
+	tab.compareFiles = make([]fileChange, 20)
+	for i := range tab.compareFiles {
+		tab.compareFiles[i] = fileChange{
+			path:   filepath.Join("pkg", "file_"+string(rune('a'+i))+".go"),
+			status: "M",
+			side:   sideUnstaged,
+		}
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+	a.openReviewFromInspectFile(tab, 10)
+	req1 := fetcher.WaitNext(t)
+
+	tester := ui.NewTester(func() { a.mountWorkspace() }, 1280, 800)
+	defer retireTester(tester)
+	tester.Frame()
+	if counters.workspace == 0 || counters.topBar == 0 || counters.leftPane == 0 || counters.reader == 0 {
+		t.Fatalf("expected initial build counts > 0, got %+v", *counters)
+	}
+	req1.Complete("old10\n", "new10\n")
+	loop.WaitAndDrain(t)
+	tester.Frame()
+	if tab.fileSel != 10 {
+		t.Fatalf("expected fileSel=10, got %d", tab.fileSel)
+	}
+}
+
+func TestReviewNarrowRedrawScopePreservesFocusAndScroll(t *testing.T) {
+	fetcher := newDelayedReviewFetcher()
+	loop := newTestMainLoop()
+	counters := &reviewBuildMetrics{}
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewFetchFn = fetcher.Fetch
+	a.reviewBuildCounters = counters
+	a.lastWinWidth = 1280
+
+	tab := newTab(1, "/tmp/demo-app")
+	tab.loaded = true
+	tab.worktree = true
+	tab.commits = []commit{{hash: reviewTestHash(1), subject: "init"}}
+	tab.compareFiles = make([]fileChange, 20)
+	for i := range tab.compareFiles {
+		tab.compareFiles[i] = fileChange{
+			path:   filepath.Join("pkg", "file_"+string(rune('a'+i))+".go"),
+			status: "M",
+			side:   sideUnstaged,
+		}
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+	a.openReviewFromInspectFile(tab, 10)
+	reqInit := fetcher.WaitNext(t)
+
+	tester := ui.NewTester(func() { a.mountWorkspace() }, 1280, 600)
+	defer retireTester(tester)
+	tester.Frame()
+	reqInit.Complete("old10\n", "new10\n")
+	loop.WaitAndDrain(t)
+	tester.Frame()
+
+	if tab.fileList.view == nil || tab.fileListScroll == nil {
+		t.Fatalf("expected file list view and scroll state mounted")
+	}
+	tab.fileList.view.Focus()
+	tab.fileListScroll.ScrollTo(0, 120)
+	tester.Frame()
+	scrollBefore := tab.fileListScroll.Y()
+	wsBefore := counters.workspace
+	leftBefore := counters.leftPane
+
+	for i := 0; i < 20; i++ {
+		idx := (10 + i + 1) % 20
+		a.openReviewFromInspectFile(tab, idx)
+		req := fetcher.WaitNext(t)
+		tester.Frame()
+		req.Complete("old\n", "new\n")
+		loop.WaitAndDrain(t)
+		tester.Frame()
+		tab.toggleFileReviewed(tab.compareFiles[idx].rowKey())
+		a.updateWindowPage()
+		tester.Frame()
+	}
+
+	if counters.workspace != wsBefore {
+		t.Fatalf("expected 0 outer workspace rebuilds across 20 file switches + async loads, got %d", counters.workspace-wsBefore)
+	}
+	if counters.leftPane != leftBefore {
+		t.Fatalf("expected 0 leftPane rebuilds across 20 file switches, got %d", counters.leftPane-leftBefore)
+	}
+	if !tab.fileList.view.FocusWithin() {
+		t.Fatalf("expected focus to remain within file list after 20 async switches")
+	}
+	if scrollBefore > 0 && tab.fileListScroll.Y() == 0 {
+		t.Fatalf("expected scroll position preserved (was %v, now 0)", scrollBefore)
+	}
+
+	selBefore := tab.fileSel
+	tester.Key(0, ui.KeyDown)
+	tester.Frame()
+	if tab.fileSel != selBefore+1 {
+		t.Fatalf("expected KeyDown to move fileSel from %d to %d, got %d", selBefore, selBefore+1, tab.fileSel)
+	}
+}
+
+func TestReviewNarrowDrawerDoesNotRebuildWorkspaceAndRestoresFocus(t *testing.T) {
+	fetcher := newDelayedReviewFetcher()
+	loop := newTestMainLoop()
+	counters := &reviewBuildMetrics{}
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewFetchFn = fetcher.Fetch
+	a.reviewBuildCounters = counters
+	a.lastWinWidth = 800
+
+	tab := newTab(1, "/tmp/demo-app")
+	tab.loaded = true
+	tab.worktree = true
+	tab.commits = []commit{{hash: reviewTestHash(1), subject: "init"}}
+	tab.compareFiles = []fileChange{
+		{path: "a.go", status: "M", side: sideUnstaged},
+		{path: "b.go", status: "M", side: sideUnstaged},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+	a.openReviewFromInspectFile(tab, 0)
+	req := fetcher.WaitNext(t)
+
+	tester := ui.NewTester(func() { a.mountWorkspace() }, 800, 700)
+	defer retireTester(tester)
+	tester.Frame()
+	req.Complete("old\n", "new\n")
+	loop.WaitAndDrain(t)
+	tester.Frame()
+
+	wsBefore := counters.workspace
+	var zero ui.Element
+	if tab.nav.fileToggleBtn == zero {
+		t.Fatalf("expected file toggle button ref captured")
+	}
+	tab.nav.fileToggleBtn.Focus()
+	tester.Frame()
+
+	a.reviewToggleFilePane(tab)
+	tester.Frame()
+	if !tab.nav.fileDrawerOpen {
+		t.Fatalf("expected narrow file drawer open")
+	}
+	if counters.workspace != wsBefore {
+		t.Fatalf("opening narrow file drawer must not rebuild workspace (delta=%d)", counters.workspace-wsBefore)
+	}
+
+	a.closeReviewFileDrawer(tab)
+	tester.Frame()
+	if tab.nav.fileDrawerOpen {
+		t.Fatalf("expected narrow file drawer closed")
+	}
+	if counters.workspace != wsBefore {
+		t.Fatalf("closing narrow file drawer must not rebuild workspace (delta=%d)", counters.workspace-wsBefore)
+	}
+	if !tab.nav.fileToggleBtn.Focused() {
+		t.Fatalf("expected focus restored to file toggle button after closing narrow drawer")
 	}
 }

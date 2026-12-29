@@ -129,15 +129,18 @@ type app struct {
 	lastGraphWasDiff bool
 	exitingDiffTabID int
 	settingsNavFocus bool
-	windowDialogs    *ui.Signal[windowDialogs]
-	windowDrawer     *ui.Signal[windowDrawer]
-	workspaceView    *ui.Signal[workspaceView]
-	repoOrderRev     *ui.Signal[uint64]
-	repoColorsRev    *ui.Signal[uint64]
-	repoSummaryRev   *ui.Signal[uint64]
-	syncContext      *ui.Context
-	syncCancel       func()
-	rev              *ui.Signal[uint64]
+	windowDialogs       *ui.Signal[windowDialogs]
+	windowDrawer        *ui.Signal[windowDrawer]
+	workspaceView       *ui.Signal[workspaceView]
+	repoOrderRev        *ui.Signal[uint64]
+	repoColorsRev       *ui.Signal[uint64]
+	repoSummaryRev      *ui.Signal[uint64]
+	syncContext         *ui.Context
+	syncCancel          func()
+	rev                 *ui.Signal[uint64]
+	reviewFetchFn       func(ctx context.Context, repoPath string, target reviewFileTarget, key reviewCacheKey, ignoreWS bool, diffLayout int) *reviewCacheEntry
+	reviewAfterFn       func(d time.Duration, fn func()) (stop func())
+	reviewBuildCounters *reviewBuildMetrics
 	summaryMu        sync.Mutex
 	repoSummaries    map[string]repoSummary
 	summaryRunning   map[string]bool
@@ -707,6 +710,7 @@ func (a *app) updateWindowPage() {
 		a.windowPage.Set(a.currentWindowPage())
 		a.windowDrawer.Set(a.currentWindowDrawer())
 		a.workspaceView.Set(a.workspaceSnapshot())
+		a.syncReviewSignals(a.activeTab())
 		a.windowDialogs.Set(a.dialogsSnapshot())
 		a.syncMenu()
 		if a.pendingToast != "" && a.viewContext != nil {

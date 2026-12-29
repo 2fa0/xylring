@@ -1424,10 +1424,15 @@ func (a *app) mountFileFlatList(t *repoTab) {
 				if t.worktree {
 					a.worktreeStageCheckbox(t, f, "wt-stage-list")
 				}
-				name := ui.Text(filepath.Base(f.path)).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-				if t.fileViewed(rowKey) {
-					name.Style(style.TextColor(style.Palette.TextMuted))
+				if t.reviewRev == nil {
+					t.reviewRev = ui.NewSignal(uint64(0))
 				}
+				viewed := func() bool {
+					_ = t.reviewRev.Get()
+					return t.fileViewed(rowKey)
+				}
+				ui.Text(filepath.Base(f.path)).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
+					style.When(viewed, style.TextColor(style.Palette.TextMuted)))
 				ui.Show(func() bool { return !showActions() }, func() { fileTrailingMeta(f, false) })
 			})
 			ui.Text(dir).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
@@ -1545,9 +1550,14 @@ func (a *app) mountFileTreeList(t *repoTab) {
 			name := ui.Text(n.name).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			if file {
 				f := t.compareFiles[n.file]
-				if t.fileViewed(rowKey) {
-					name.Style(style.TextColor(style.Palette.TextMuted))
+				if t.reviewRev == nil {
+					t.reviewRev = ui.NewSignal(uint64(0))
 				}
+				viewed := func() bool {
+					_ = t.reviewRev.Get()
+					return t.fileViewed(rowKey)
+				}
+				name.Style(style.When(viewed, style.TextColor(style.Palette.TextMuted)))
 				ui.Show(func() bool { return !showActions() }, func() { fileTrailingMeta(f, false) })
 				ui.Show(showActions, func() { a.fileHoverActions(t, rowKey, true) })
 			}

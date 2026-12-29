@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -276,6 +278,8 @@ type reviewNavState struct {
 	leftPaneCollapsed bool
 	fileDrawerOpen    bool
 	sidebarDrawerOpen bool
+	drawerReturnFocus ui.Element
+	fileToggleBtn     ui.Element
 }
 
 func canonicalWorktreeKey(path string) string {

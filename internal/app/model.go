@@ -257,9 +257,10 @@ type repoTab struct {
 	sourceMode           bool
 	source     *sourceViewState
 
-	nav     reviewNavState
-	reader  reviewReaderState
-	history reviewHistoryState
+	nav        reviewNavState
+	reader     reviewReaderState
+	history    reviewHistoryState
+	reviewSigs reviewSignals
 
 	details        *commitDetails
 	detailsOpen    bool
@@ -309,6 +310,7 @@ func newTab(id int, path string) *repoTab {
 		selection:        ui.NewSet[[20]byte](),
 		fileSel:          -1,
 		fileListRevision: ui.NewSignal(uint64(0)),
+		reviewRev:        ui.NewSignal(uint64(0)),
 		fileOutline:      newFileOutlineState(),
 		fileOutlineSel:   -1,
 		authors:          map[string]string{},

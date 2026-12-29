@@ -56,13 +56,11 @@ func (a *app) handleReviewEscape(tab *repoTab) bool {
 	// Layer 2: open overlay drawer.
 	layout := a.reviewLayoutFor(0, tab)
 	if layout.sidebarOverlay && tab.nav.sidebarDrawerOpen {
-		tab.nav.sidebarDrawerOpen = false
-		a.updateWindowPage()
+		a.closeReviewSidebarDrawer(tab)
 		return true
 	}
 	if layout.filePaneOverlay && tab.nav.fileDrawerOpen {
-		tab.nav.fileDrawerOpen = false
-		a.updateWindowPage()
+		a.closeReviewFileDrawer(tab)
 		return true
 	}
 

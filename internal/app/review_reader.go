@@ -121,8 +121,10 @@ func (c *reviewContentCache) invalidateRepo(repoKey string) {
 }
 
 type reviewReaderState struct {
-	loading     bool
-	loadCancel  context.CancelFunc
+	loading      bool
+	showLoading  bool
+	loadingStop  func()
+	loadCancel   context.CancelFunc
 	targetKey   string
 	view        reviewViewKind
 	diff        *editor.DiffState
@@ -330,9 +332,13 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	tab.reader.loadCancel = cancel
 
+	fetch := a.fetchReviewCacheEntry
+	if a.reviewFetchFn != nil {
+		fetch = a.reviewFetchFn
+	}
 	go func() {
 		defer cancel()
-		entry := a.fetchReviewCacheEntry(ctx, repoPath, target, cacheKey, ignoreWS, diffLayout)
+		entry := fetch(ctx, repoPath, target, cacheKey, ignoreWS, diffLayout)
 		a.post(func() {
 			if tab.closed || !tab.nav.matchesLoad(req) || tab.nav.mode != workspaceModeReview {
 				return
@@ -345,6 +351,18 @@ func (a *app) loadReviewTarget(tab *repoTab) {
 			a.updateWindowPage()
 		})
 	}()
+}
+
+func (a *app) scheduleReviewAfter(d time.Duration, fn func()) func() {
+	if a.reviewAfterFn != nil {
+		return a.reviewAfterFn(d, fn)
+	}
+	t := time.AfterFunc(d, func() {
+		a.post(fn)
+	})
+	return func() {
+		t.Stop()
+	}
 }
 
 func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target reviewFileTarget, key reviewCacheKey, ignoreWS bool, diffLayout int) *reviewCacheEntry {
@@ -521,6 +539,9 @@ func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry
 }
 
 func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
+	if a.reviewBuildCounters != nil {
+		a.reviewBuildCounters.reader++
+	}
 	c := ui.Current()
 	th := c.Theme()
 	cur, hasCur := tab.nav.currentEntry()

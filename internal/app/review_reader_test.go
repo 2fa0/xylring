@@ -127,3 +127,92 @@ func TestQuickOpenRecentFirstAndDeletedPathNotSubstituted(t *testing.T) {
 		t.Fatalf("unexpected quick open target: %+v", cur)
 	}
 }
+
+func TestReviewBaselineTargetSwitchAndStaleWriteback(t *testing.T) {
+	clock := newFakeReviewClock()
+	fetcher := newDelayedReviewFetcher()
+	loop := newTestMainLoop()
+
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewAfterFn = clock.After
+	a.reviewFetchFn = fetcher.Fetch
+
+	tab := newTab(1, "/tmp/demo-app")
+	tab.loaded = true
+	tab.worktree = true
+	tab.compareFiles = []fileChange{
+		{path: "a.go", status: "M", side: sideUnstaged},
+		{path: "b.go", status: "M", side: sideUnstaged},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+
+	// A -> B -> A where first A returns last (and fails with error).
+	a.openReviewFromInspectFile(tab, 0)
+	reqA1 := fetcher.WaitNext(t)
+
+	a.openReviewFromInspectFile(tab, 1)
+	reqB := fetcher.WaitNext(t)
+
+	a.openReviewFromInspectFile(tab, 0)
+	reqA2 := fetcher.WaitNext(t)
+
+	// Complete second A first (the active request).
+	reqA2.Complete("oldA\n", "newA\n")
+	loop.WaitAndDrain(t)
+	if tab.reader.loading {
+		t.Fatalf("expected active A2 load to finish")
+	}
+	if tab.reader.errText != "" {
+		t.Fatalf("unexpected error after A2 completion: %q", tab.reader.errText)
+	}
+	if tab.reader.diff == nil {
+		t.Fatalf("expected diff state materialized for A2")
+	}
+	verAfterA2 := tab.reader.contentVer
+
+	// Late B and late A1 (with error) must be ignored.
+	reqB.Complete("oldB\n", "newB\n")
+	loop.WaitAndDrain(t)
+	reqA1.CompleteError("late stale error")
+	loop.WaitAndDrain(t)
+
+	if tab.reader.errText != "" {
+		t.Fatalf("stale A1 error overwrote active reader: %q", tab.reader.errText)
+	}
+	if tab.reader.contentVer != verAfterA2 {
+		t.Fatalf("stale responses mutated contentVer: got %d, want %d", tab.reader.contentVer, verAfterA2)
+	}
+}
+
+func TestReviewBenchmarkRepoFixture(t *testing.T) {
+	dir := buildReviewBenchmarkRepo(t)
+	rawFiles, err := worktreeStatus(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("worktreeStatus failed: %v", err)
+	}
+	files := expandWorktreeRows(rawFiles)
+	var textCount, stagedDual, unstagedDual int
+	var hasImage, hasDeleted, hasLarge bool
+	for _, fc := range files {
+		switch {
+		case fc.path == "assets/logo.png":
+			hasImage = true
+		case fc.path == "obsolete.go" && fc.status == "D":
+			hasDeleted = true
+		case fc.path == "large_data.txt":
+			hasLarge = true
+		case fc.path == "dual.go" && fc.side == sideStaged:
+			stagedDual++
+		case fc.path == "dual.go" && fc.side == sideUnstaged:
+			unstagedDual++
+		case filepath.Ext(fc.path) == ".go":
+			textCount++
+		}
+	}
+	if textCount != 20 || !hasImage || !hasDeleted || !hasLarge || stagedDual != 1 || unstagedDual != 1 {
+		t.Fatalf("fixture mismatch: text=%d img=%v del=%v large=%v dual=(%d,%d)",
+			textCount, hasImage, hasDeleted, hasLarge, stagedDual, unstagedDual)
+	}
+}
