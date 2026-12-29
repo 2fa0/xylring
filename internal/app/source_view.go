@@ -185,7 +185,7 @@ func (t *repoTab) ensureSourceView() *sourceViewState {
 	if t.source == nil {
 		t.source = newSourceViewState()
 	}
-	if t.source.splitSig == nil {
+	if t.source.splitSig == nil || t.source.split < 180 {
 		w := t.source.split
 		if w < 180 {
 			w = defaultSourceTreeWidth
@@ -292,7 +292,7 @@ func (s *sourceViewState) prepareTree() fileTree {
 	}
 	s.outline.tree = s.tree
 	if s.selectedPath != "" {
-		s.outline.selected.Set(slashPath(s.selectedPath))
+		s.outline.selected = ui.NewSignal(slashPath(s.selectedPath))
 	}
 	return s.tree
 }

@@ -119,11 +119,11 @@ func (a *app) sourceScreen(tab *repoTab) {
 	}
 	sv := tab.ensureSourceView()
 	if !sv.filesLoaded && !sv.filesLoading && sv.filesErr == "" {
-		a.loadSourceFiles(tab)
-	}
-	if sv.split < 180 {
-		sv.split = defaultSourceTreeWidth
-		sv.splitSig.Set(defaultSourceTreeWidth)
+		ui.Current().Post(func() {
+			if !tab.closed && tab.source == sv && tab.sourceMode && !sv.filesLoaded && !sv.filesLoading && sv.filesErr == "" {
+				a.loadSourceFiles(tab)
+			}
+		})
 	}
 	ui.Watch(sv.splitSig.Get, func(val, prev float32) {
 		if val != prev {
@@ -184,10 +184,15 @@ func (a *app) sourceTreePane(tab *repoTab, sv *sourceViewState) {
 			})
 		})
 
-		ui.Dynamic(func() {
+		type treeKey struct {
+			gen, count       int
+			rev, filter, err string
+			loading          bool
+		}
+		ui.DynamicOn(func() treeKey {
 			_ = sv.treeSig.Get()
-			a.sourceTreeBody(tab, sv)
-		})
+			return treeKey{sv.filesGen, len(sv.files), sv.rev, sv.filter, sv.filesErr, sv.filesLoading && !sv.filesLoaded}
+		}, func(treeKey) { a.sourceTreeBody(tab, sv) })
 	})
 }
 
@@ -224,16 +229,20 @@ func (a *app) sourceTreeBody(tab *repoTab, sv *sourceViewState) {
 	}
 
 	// 工作区模式下用轻量状态标记标出有未提交改动的文件。
-	var dirtyMap map[string]fileChange
-	if sv.rev == "" && len(tab.worktreeFiles) > 0 {
-		dirtyMap = make(map[string]fileChange, len(tab.worktreeFiles))
-		for _, wf := range tab.worktreeFiles {
-			if _, exists := dirtyMap[wf.path]; !exists {
-				dirtyMap[wf.path] = wf
+	dirty := ui.NewMemoFunc(func() map[string]fileChange {
+		_ = sv.treeSig.Get()
+		var dirtyMap map[string]fileChange
+		if sv.rev == "" && len(tab.worktreeFiles) > 0 {
+			dirtyMap = make(map[string]fileChange, len(tab.worktreeFiles))
+			for _, wf := range tab.worktreeFiles {
+				if _, exists := dirtyMap[wf.path]; !exists {
+					dirtyMap[wf.path] = wf
+				}
 			}
 		}
-	}
 
+		return dirtyMap
+	}, nil)
 	selection := sv.outline.selected
 	outline := ui.Tree(tree.roots, func(key string) string { return key }, tree.children, func(key string, item ui.TreeRow) {
 		n := tree.nodes[key]
@@ -260,10 +269,13 @@ func (a *app) sourceTreeBody(tab *repoTab, sv *sourceViewState) {
 				ui.Icon(iconFileText).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 			}
 			ui.Text(n.name).Style(s.FontSize(13), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-			if isFile && dirtyMap != nil {
-				if wf, ok := dirtyMap[sv.treeFiles[n.file].path]; ok {
-					fileStatusMark(wf)
-				}
+			if isFile && sv.rev == "" {
+				path := sv.treeFiles[n.file].path
+				ui.DynamicOn(func() fileChange { return dirty.Get()[path] }, func(f fileChange) {
+					if f.path != "" {
+						fileStatusMark(f)
+					}
+				})
 			}
 		})
 	}).Expanded(sv.outline.Open).Indent(c.Theme().Space(1.5)).
@@ -629,7 +641,7 @@ func (a *app) sourceHistoryBody(tab *repoTab, sv *sourceViewState) {
 						)
 					}
 					if item.prov != 0 {
-						a.renderProvenancePill(tab, &item, false, 180)
+						a.renderProvenancePill(tab, &item, nil, 180)
 					}
 					ui.Text(item.author).Style(
 						s.FontSize(12), s.TextColor(s.Palette.TextMuted),
