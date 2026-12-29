@@ -73,8 +73,7 @@ func TestAutoRefreshKeepsReadingContext(t *testing.T) {
 	defer tab.cancel()
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.openCommitDiff(tab, len(tab.commits)-1)
-	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	selectTimelineFileForTest(t, a, tab, len(tab.commits)-1, updates)
 	diff, selected := tab.diff, tab.inspecting
 	if diff == nil || tab.fileSel != 0 {
 		t.Fatal("missing initial diff")

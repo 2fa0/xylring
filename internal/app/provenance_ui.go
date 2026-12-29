@@ -178,28 +178,19 @@ func (a *app) ringStatusControl(t *repoTab, key string) {
 		mins := max(1, int(time.Until(time.Unix(s.expires, 0)).Minutes()))
 		tip += "\n" + fmt.Sprintf(tr("生效印章：%s · 剩余 %d 分钟"), s.p.Description(), mins)
 	}
-	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
 	row := ui.ButtonBase().Key(key).
 		Tooltip(tip).
-		Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Padding(7, 10), style.Gap(8), style.Radius(10), style.Align(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
+		Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Padding(5, 8), style.Gap(7), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Style(colorMotion())
 	warmGlow := enabled || hasStamp
-	borderCol := style.Palette.Border
 	if warmGlow {
-		borderCol = wood.Alpha(0.35)
-		row.Style(style.Background(wood.Alpha(0.08)))
+		row.Style(style.Background(wood.Alpha(0.06)))
+	} else {
+		row.Style(style.Background(style.Transparent))
 	}
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hoverBorder := borderCol
-	if warmGlow {
-		hoverBorder = wood.Alpha(0.55)
-	}
-	row.Style(style.BorderWidth(1), style.BorderColor(borderCol),
-		style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderColor(hoverBorder)),
-		style.Pressed(style.Background(style.Palette.SurfacePressed)))
-	if !warmGlow {
-		row.Style(style.Background(style.LightDark(style.RGBA(255, 255, 255, 0.85), style.RGBA(255, 255, 255, 0.045))))
-	}
+	row.Style(
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+		style.Pressed(style.Background(style.Palette.SurfacePressed)),
+	)
 
 	row.Children(func() {
 		// TODO(mygo 1.0): .TextColor(wood) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -358,8 +349,10 @@ func (a *app) ringModal() {
 			settingsNotice("ring-error", trMessage(t.ring.err), style.Palette.Danger)
 		}
 
+		cardBg := paletteForTheme(th).cardBg
+		cardBorder := style.LightDark(style.RGBA(15, 23, 42, 0.08), style.RGBA(255, 255, 255, 0.08))
 		// Card 1: Terminal commit Hook & active stamp
-		ui.Column().Key("ring-hook-card").Style(style.Width(style.Fill), style.Radius(10), style.Overflow(style.Clip), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+		ui.Column().Key("ring-hook-card").Style(style.Width(style.Fill), style.Radius(10), style.Overflow(style.Clip), style.Background(cardBg), style.BorderWidth(1), style.BorderColor(cardBorder)).Children(func() {
 			ui.Row().Key("ring-hook-row").Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(12), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(6)).Children(func() {
 					ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
@@ -433,7 +426,7 @@ func (a *app) ringModal() {
 		if container {
 			return
 		}
-		ui.Column().Key("ring-rules-card").Style(style.Width(style.Fill), style.Radius(10), style.Overflow(style.Clip), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+		ui.Column().Key("ring-rules-card").Style(style.Width(style.Fill), style.Radius(10), style.Overflow(style.Clip), style.Background(cardBg), style.BorderWidth(1), style.BorderColor(cardBorder)).Children(func() {
 			ui.Row().Key("ring-rules-header").Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Text(tr("项目规则")).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
 				ringCopyButton("ring-copy-rules", tr("复制规则片段"), tr("复制到剪贴板，可粘贴到全局或其他规则文件"), provenanceRuleSnippet())

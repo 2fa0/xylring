@@ -53,7 +53,7 @@ So Xylring was stitched together as a lightweight, Go-native desktop companion�
 - 🤖 **Commit attribution** uses `AI-Agent`, `AI-Model` and recognized tool signatures. Commits without attribution appear as unknown.
 - 🌿 **Lingering Worktree Awareness**: Keep track of active and undeleted `git worktree`s when running parallel agent tasks, so temporary workspaces never pile up unnoticed.
 - 🧭 **Multi-Project Orientation Without an IDE**: Stay oriented across parallel repositories and branches with direct Go-native repository access and smooth custom Bezier commit graph rendering.
-- ✂️ **Precise Diff Review & Source View**: Stage or unstage individual hunks and selected lines in the review dialog, discard individual hunks/lines in the working tree only, undo working-tree discards, and confirm before switching branches with unguarded changes. Includes a Source view (`⌘⇧E` / `Ctrl+Shift+E`), full-file line blame tabs, copy old/new paths on renames, and a floating details pane.
+- ✂️ **Timeline & Review Modes**: Timeline mode keeps focus on the commit graph and floating inspector; opening a file or pressing `⌘⇧E` / `Ctrl+Shift+E` switches to Review mode, where a single-file reader unifies Diff, Source, and line Blame with breadcrumb navigation, back/forward history (`⌘[` / `⌘]`), quick toggle (`Ctrl+Tab`), and hunk/line staging and discard. Working-tree discards are undoable, and branch switches guard uncommitted changes.
 - ⚡ **Omni-Search & CLI Helper**: Filter history by commit message, author, changed files, ref names, or commit hash (including `code:`, `author:`, and `path:` prefixes), and jump straight into any repo from the terminal with `xylring .`.
 - 🖼️ **Full-File Source View & Image Diff**: Read full-file snapshots with syntax highlighting and compare images side by side.
 - ⚖️ **Arbitrary Snapshots & Merge-Base Comparison**: Compare any two commits, branches, or tags—two-dot snapshot diffing or three-dot (`...`) fork-point diffing.
@@ -170,8 +170,8 @@ After a rebuild, offline tabs can switch to a running container with the same na
 - [x] CLI `xylring .` terminal integration & macOS/Windows support
 - [x] Local Docker container repositories (browse, stage, commit)
 - [x] Command palette (`⌘K` / `Ctrl+K`), quick file open (`⌘P` / `Ctrl+P` with `path:line`), repository content search (`⌘⇧F` / `Ctrl+Shift+F`), and shortcut cheatsheet
-- [x] Read-only Reflog browsing with recovery branch creation, Source view (`⌘⇧E` / `Ctrl+Shift+E`), and full-file line blame tabs (ignore whitespace, follow renames, jump & return)
-- [x] Review inbox, worktree overview (overlapping file detection & offline isolation), in-app text conflict resolution, and commit squash with backup refs
+- [x] Read-only Reflog browsing with recovery branch creation, Review Mode (unified Diff / Source / Blame single-file reader, `⌘[`/`⌘]` navigation history, `Ctrl+Tab` quick toggle, repository tree `⌘⇧E` / `Ctrl+Shift+E`)
+- [x] Review inbox, worktree overview (overlapping file detection & offline isolation), inline merge conflict resolution in Review Mode (block-by-block/batch actions, special conflict decision cards, and operation progress banner), and commit squash with backup refs
 - [x] Undoable discards, branch-switch guard, cross-repo annual report, and floating details pane
 - [ ] Interactive Rebase UI (Reorder, Drop)
 - [ ] Linux desktop support (X11 / Wayland)

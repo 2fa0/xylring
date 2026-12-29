@@ -39,7 +39,7 @@ func TestLanguageSettingsSwitchWithoutClosing(t *testing.T) {
 			t.Fatal("language preference not updated")
 		}
 		tt.Frame()
-		for _, label := range []string{"Settings", "General", "Interface language", "English", "Done"} {
+		for _, label := range []string{"Settings", "General", "Interface language", "English", "Appearance"} {
 			if !tt.HasText(label) {
 				t.Fatalf("missing English label %s", label)
 			}
@@ -58,7 +58,7 @@ func TestLanguageSettingsSwitchWithoutClosing(t *testing.T) {
 		if a.language != "zh-Hans" {
 			t.Fatal("Chinese choice was not saved")
 		}
-		if !tt.HasText("通用") || !tt.HasText("完成") {
+		if !tt.HasText("通用") || !tt.HasText("外观") {
 			t.Fatal("cannot switch back to Chinese")
 		}
 		retireTester(tt)

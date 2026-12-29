@@ -126,25 +126,27 @@ func TestDiffLayoutAndIgnoreWhitespaceToggle(t *testing.T) {
 	a.reload(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	a.openCommitDiff(tab, 0)
-	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
+	a.openInspectFile(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
 
 	tt := ui.NewTester(a.view, 1100, 720)
 	tt.Frame()
 
-	// Check layout toggle buttons
-	if !tt.HasText("并排") || !tt.HasText("内联") || !tt.HasText("忽略空白") {
-		t.Fatalf("缺少排版或忽略空白按钮: %v", tt.Texts())
+	// Check layout toggle and display options menu trigger
+	if !tt.HasText("并排") || !tt.HasText("内联") || !tt.HasText("显示选项") {
+		t.Fatalf("缺少排版或显示选项按钮: %v", tt.Texts())
 	}
 	rLayout, okLayout := tt.Find("差异排版")
-	rIgnore, okIgnore := tt.Find("忽略空白")
-	if !okLayout || !okIgnore {
-		t.Fatalf("未能找到差异排版或忽略空白控件")
+	rOpts, okOpts := tt.Find("显示选项")
+	if !okLayout || !okOpts {
+		t.Fatalf("未能找到差异排版或显示选项控件")
 	}
-	if rLayout.H != rIgnore.H {
-		t.Fatalf("差异排版高度(%v)与忽略空白高度(%v)不一致", rLayout.H, rIgnore.H)
+	if rLayout.H != rOpts.H {
+		t.Fatalf("差异排版高度(%v)与显示选项高度(%v)不一致", rLayout.H, rOpts.H)
 	}
-	if rLayout.Y != rIgnore.Y {
-		t.Fatalf("差异排版Y坐标(%v)与忽略空白Y坐标(%v)不一致", rLayout.Y, rIgnore.Y)
+	if rLayout.Y != rOpts.Y {
+		t.Fatalf("差异排版Y坐标(%v)与显示选项Y坐标(%v)不一致", rLayout.Y, rOpts.Y)
 	}
 
 	// Toggle layout to Unified (内联)
@@ -165,14 +167,18 @@ func TestDiffLayoutAndIgnoreWhitespaceToggle(t *testing.T) {
 		t.Fatalf("应切换为 DiffSplit")
 	}
 
-	// Toggle ignore whitespace
-	if err := tt.Click("忽略空白"); err != nil {
+	// Toggle ignore whitespace via Display Options menu
+	if err := tt.Click("显示选项"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("忽略空白"); err != nil {
 		t.Fatal(err)
 	}
 	if !a.diffIgnoreWhitespace {
 		t.Fatal("diffIgnoreWhitespace 应为 true")
 	}
-	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
 	tt.Frame()
 	if !tt.HasText("空白字符改动已忽略") {
 		t.Fatalf("忽略空白后应提示无改动: %v", tt.Texts())
@@ -309,12 +315,16 @@ func TestRightInspectorToDiffReviewFlow(t *testing.T) {
 	if err := tt.Click("M  main.go"); err != nil {
 		t.Fatalf("failed to click file in right inspector: %v", err)
 	}
+	tab.reader.loading = false
+	tab.reader.diff = preparedDiff(a)
+	tab.reader.contentVer++
+	a.updateWindowPage()
 	tt.Frame()
-	if !tab.diffOpen || tab.fileSel != 0 {
-		t.Fatalf("clicking file should open diff review: diffOpen=%v fileSel=%d", tab.diffOpen, tab.fileSel)
+	if tab.nav.mode != workspaceModeReview || tab.fileSel != 0 {
+		t.Fatalf("clicking file should open review mode: mode=%v fileSel=%d", tab.nav.mode, tab.fileSel)
 	}
-	if _, hasGraphCol := tt.AccessByRole(ui.RoleColumnHeader, "图谱"); hasGraphCol || !tt.HasText("关闭详情") || !tt.HasText("并排") {
-		t.Fatalf("review mode should show diff controls and close button without graph table: %v", tt.Texts())
+	if _, hasGraphCol := tt.AccessByRole(ui.RoleColumnHeader, "图谱"); hasGraphCol || !tt.HasText("Diff") || !tt.HasText("源码") || !tt.HasText("并排") {
+		t.Fatalf("review mode should show diff controls without graph table: %v", tt.Texts())
 	}
 	reviewFileRect, ok := tt.Find("main.go")
 	if !ok || reviewFileRect.X >= fileRect.X {
@@ -324,8 +334,8 @@ func TestRightInspectorToDiffReviewFlow(t *testing.T) {
 	// 3. First Esc steps back to browse mode (right inspector stays open, graph returns).
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tab.diffOpen || tab.inspecting == zeroHash || !tt.HasText("图谱") || !tt.HasText("main.go") {
-		t.Fatalf("first Esc should step back to right inspector: diffOpen=%v inspecting=%x", tab.diffOpen, tab.inspecting)
+	if tab.nav.mode != workspaceModeTimeline || tab.inspecting == zeroHash || !tt.HasText("图谱") || !tt.HasText("main.go") {
+		t.Fatalf("first Esc should step back to right inspector: mode=%v inspecting=%x", tab.nav.mode, tab.inspecting)
 	}
 
 	// 4. Second Esc closes the right inspector completely.
@@ -365,32 +375,23 @@ func TestInspectFilesPaneStaysRightAnchoredInDiff(t *testing.T) {
 		t.Fatal("missing file filter in right inspector")
 	}
 
-	// Entering Diff keeps the file tree anchored on the right at the same position and width
-	// once the workspace-main sidebar collapse transition settles.
+	// Entering Review Mode docks the file list on the left of the reader.
 	if err := tt.Click(tab.compareFiles[0].label()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if !tab.diffOpen {
-		t.Fatal("clicking file did not open diff")
+	if tab.nav.mode != workspaceModeReview {
+		t.Fatalf("clicking file did not open review mode: mode=%v", tab.nav.mode)
 	}
 
 	diffFilter, ok := tt.AccessByRole(ui.RoleTextField, "过滤文件")
 	if !ok {
-		t.Fatal("missing file filter in diff mode")
+		t.Fatal("missing file filter in review mode")
 	}
-	closeBtn, ok := tt.AccessByRole(ui.RoleButton, "关闭详情")
-	if !ok {
-		t.Fatal("missing close-diff button in diff mode")
-	}
-	if diffFilter.Bounds.X <= closeBtn.Bounds.X {
-		t.Fatalf("expected file tree to stay on the right of diff: diffX=%v fileTreeX=%v", closeBtn.Bounds.X, diffFilter.Bounds.X)
-	}
-	if dx, dw := diffFilter.Bounds.X-listFilter.Bounds.X, diffFilter.Bounds.W-listFilter.Bounds.W; dx < -2 || dx > 2 || dw < -2 || dw > 2 {
-		t.Fatalf("file tree shifted when entering diff: before=(x=%v w=%v) after=(x=%v w=%v)",
-			listFilter.Bounds.X, listFilter.Bounds.W, diffFilter.Bounds.X, diffFilter.Bounds.W)
+	if diffFilter.Bounds.X >= listFilter.Bounds.X {
+		t.Fatalf("expected file list to dock on the left in review mode: beforeX=%v afterX=%v", listFilter.Bounds.X, diffFilter.Bounds.X)
 	}
 }
 
@@ -404,7 +405,7 @@ func TestDiffBracketShortcutsAndEscapeReturn(t *testing.T) {
 	} {
 		t.Run(view.name, func(t *testing.T) {
 			tab := diffWrapTestTab()
-			tab.diff = preparedDiff(&app{})
+			tab.reader.diff = preparedDiff(&app{})
 			tab.compareFiles = []fileChange{
 				{status: "M", path: "a.go"},
 				{status: "M", path: "b.go"},
@@ -463,8 +464,8 @@ func TestDiffBracketShortcutsAndEscapeReturn(t *testing.T) {
 			// Escape returns to the commit graph.
 			tt.Key(0, ui.KeyEscape)
 			tt.Frame()
-			if tab.diffOpen || tab.fileSel != -1 {
-				t.Fatalf("Esc did not return to commit graph: diffOpen=%v fileSel=%d", tab.diffOpen, tab.fileSel)
+			if tab.nav.mode != workspaceModeTimeline {
+				t.Fatalf("Esc did not return to timeline: mode=%v", tab.nav.mode)
 			}
 		})
 	}
@@ -488,48 +489,48 @@ func TestNarrowDiffAutoCollapsesAndRestoresRepoSidebar(t *testing.T) {
 		t.Fatal("expected repo sidebar visible in graph mode")
 	}
 
-	// Entering Diff on a narrow window auto-collapses the repo sidebar.
+	// Entering Review Mode on a narrow window auto-collapses the repo sidebar.
 	if err := tt.Click(tab.compareFiles[0].label()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tab.diffOpen {
-		t.Fatal("expected diff to open")
+	if tab.nav.mode != workspaceModeReview {
+		t.Fatalf("expected review mode to open, got %v", tab.nav.mode)
 	}
 	if a.repoSidebarVisible(1000, tab) {
-		t.Fatal("expected repo sidebar auto-collapsed in narrow diff mode")
+		t.Fatal("expected repo sidebar auto-collapsed in narrow review mode")
 	}
 
-	// Entering Diff on a wide window also auto-collapses the repo sidebar.
+	// Entering Review Mode on a wide window also auto-collapses the repo sidebar.
 	if a.repoSidebarVisible(1400, tab) {
-		t.Fatal("expected repo sidebar auto-collapsed in wide diff mode")
+		t.Fatal("expected repo sidebar auto-collapsed in wide review mode")
 	}
 
-	// One click on toggle-sidebar (or Cmd+B) expands it immediately.
+	// One click on toggle-sidebar (or Cmd+B) opens the sidebar drawer immediately.
 	a.toggleSidebar()
 	tt.Frame()
-	if !a.repoSidebarVisible(1000, tab) {
-		t.Fatal("expected one-click toggleSidebar to expand sidebar in narrow diff mode")
+	if !tab.nav.sidebarDrawerOpen {
+		t.Fatal("expected one-click toggleSidebar to open sidebar drawer in review mode")
 	}
 
-	// Clicking toggle-sidebar again collapses it without hiding sidebar globally.
+	// Clicking toggle-sidebar again closes the drawer without hiding sidebar globally.
 	a.toggleSidebar()
 	tt.Frame()
-	if a.repoSidebarVisible(1000, tab) {
-		t.Fatal("expected second toggleSidebar to collapse sidebar in narrow diff mode")
+	if tab.nav.sidebarDrawerOpen {
+		t.Fatal("expected second toggleSidebar to close sidebar drawer in review mode")
 	}
 	if a.sidebarHidden {
-		t.Fatal("narrow diff sidebar toggle should not permanently set sidebarHidden")
+		t.Fatal("review mode sidebar toggle should not permanently set sidebarHidden")
 	}
 
-	// Exiting Diff automatically restores the repo sidebar.
+	// Exiting Review Mode automatically restores the repo sidebar.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tab.diffOpen {
-		t.Fatal("expected Esc to exit diff")
+	if tab.nav.mode != workspaceModeTimeline {
+		t.Fatalf("expected Esc to exit review mode, got %v", tab.nav.mode)
 	}
 	if !a.repoSidebarVisible(1000, tab) {
-		t.Fatal("expected repo sidebar restored after exiting narrow diff")
+		t.Fatal("expected repo sidebar restored after exiting review mode")
 	}
 }
 
@@ -558,75 +559,32 @@ func TestCodeReadingViewsKeepSidebarCollapsedAndStepBackWithEscape(t *testing.T)
 		t.Fatal("expected repo sidebar collapsed in diff mode")
 	}
 
-	// 3. Opening Blame (行追溯) from Diff keeps sidebar collapsed and updates back button semantics.
+	// 3. Switching to Blame in Review Mode keeps sidebar collapsed.
 	blameState := newBlameTabState(tab.path, hashHex(tab.head), "a.go", 1)
-	blameTab := &fileDiffTab{
-		id:        1,
-		file:      fileChange{path: "a.go"},
-		blameView: true,
-		blame:     blameState,
-	}
-	tab.fileTabs = []*fileDiffTab{blameTab}
-	tab.contentTab = 1
-	a.updateWindowPage()
+	a.reviewSetView(tab, reviewViewBlame)
+	tab.reader.loading = false
+	tab.reader.blame = blameState
 	tt.Frame()
 	if a.repoSidebarVisible(1280, tab) {
-		t.Fatal("expected repo sidebar to stay collapsed when opening blame from diff")
-	}
-	if a.fileTabBackLabel(tab) != tr("返回 Diff") {
-		t.Fatalf("expected back label 返回 Diff while diff is open, got %q", a.fileTabBackLabel(tab))
+		t.Fatal("expected repo sidebar to stay collapsed in review blame view")
 	}
 
-	// 4. First Esc closes Blame find bar if open, without leaving Blame.
+	// 4. First Esc closes Blame find bar if open, without leaving Review Mode.
 	blameState.findOpen.Set(true)
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if blameState.findOpen.Peek() {
 		t.Fatal("expected Esc to close blame find bar first")
 	}
-	if tab.contentTab != 1 {
-		t.Fatalf("expected Esc to stay on blame tab after closing find bar, got contentTab=%d", tab.contentTab)
+	if tab.nav.mode != workspaceModeReview {
+		t.Fatalf("expected Esc to stay in review mode after closing find bar, got mode=%v", tab.nav.mode)
 	}
 
-	// 5. Next Esc steps back to Diff while preserving the Blame tab and keeping sidebar collapsed.
+	// 5. Next Esc exits Review Mode back to Timeline and restores repo sidebar.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tab.contentTab != 0 || !tab.diffOpen || len(tab.fileTabs) != 1 {
-		t.Fatalf("expected Esc to return to diff and preserve blame tab: contentTab=%d diffOpen=%v tabs=%d", tab.contentTab, tab.diffOpen, len(tab.fileTabs))
-	}
-	if a.repoSidebarVisible(1280, tab) {
-		t.Fatal("expected repo sidebar to remain collapsed after returning to diff")
-	}
-
-	// 6. Toggling sidebar inside Blame pins it temporarily without setting global sidebarHidden.
-	tab.contentTab = 1
-	a.updateWindowPage()
-	a.toggleSidebar()
-	tt.Frame()
-	if !a.repoSidebarVisible(1280, tab) {
-		t.Fatal("expected toggleSidebar inside blame to expand sidebar")
-	}
-	if a.sidebarHidden {
-		t.Fatal("toggling sidebar inside blame should not mutate global sidebarHidden")
-	}
-	// Returning to Diff preserves the pinned sidebar during the same reading session.
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if !a.repoSidebarVisible(1280, tab) {
-		t.Fatal("expected pinned sidebar to stay visible when stepping back from blame to diff")
-	}
-
-	// 7. Exiting Diff back to Graph restores sidebar and resets temporary pin.
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if tab.diffOpen || !a.repoSidebarVisible(1280, tab) {
-		t.Fatalf("expected Esc to exit diff and restore sidebar: diffOpen=%v visible=%v", tab.diffOpen, a.repoSidebarVisible(1280, tab))
-	}
-	if tab.diffSidebarPinned {
-		t.Fatal("expected diffSidebarPinned to reset after exiting code reading mode")
-	}
-	if a.fileTabBackLabel(tab) != tr("返回提交历史") {
-		t.Fatalf("expected back label 返回提交历史 when diff is closed, got %q", a.fileTabBackLabel(tab))
+	if tab.nav.mode != workspaceModeTimeline || !a.repoSidebarVisible(1280, tab) {
+		t.Fatalf("expected Esc to return to timeline and restore sidebar: mode=%v visible=%v", tab.nav.mode, a.repoSidebarVisible(1280, tab))
 	}
 }
 
@@ -639,14 +597,21 @@ func TestDiffFindInView(t *testing.T) {
 	}
 	tab.graph.add(&tab.commits[0])
 	tab.inspecting = hashN(1)
-	tab.diffOpen = true
 	tab.compareFiles = []fileChange{
 		{status: "M", path: "cmd/main.go"},
 	}
 	tab.fileSel = 0
-	tab.diff = &editor.DiffState{
-		Old: editor.NewBuffer("hello world\nline two\n"),
-		New: editor.NewBuffer("hello xylring\nline two modified\n"),
+	tab.nav.pushReview(
+		reviewSource{kind: reviewSourceCommit, to: tab.inspecting},
+		reviewFileTarget{path: "cmd/main.go", view: reviewViewDiff},
+		reviewReadingPos{},
+		nil,
+	)
+	tab.reader.view = reviewViewDiff
+	tab.reader.diff = &editor.DiffState{
+		Old:           editor.NewBuffer("hello world\nline two\n"),
+		New:           editor.NewBuffer("hello xylring\nline two modified\n"),
+		RenderFindBar: renderFindBar,
 	}
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
 
@@ -675,8 +640,8 @@ func TestDiffFindInView(t *testing.T) {
 	tt.Type("xylring")
 	tt.Advance(findQueryDelay)
 	tt.Frame()
-	if tab.diff.Cursor() != len("hello xylring") || !tt.HasText("1 of 1") {
-		t.Fatalf("查找未选中匹配: cursor=%d, texts=%v", tab.diff.Cursor(), tt.Texts())
+	if tab.reader.diff.Cursor() != len("hello xylring") || !tt.HasText("1 of 1") {
+		t.Fatalf("查找未选中匹配: cursor=%d, texts=%v", tab.reader.diff.Cursor(), tt.Texts())
 	}
 	if path := os.Getenv("XYLRING_FIND_PNG"); path != "" {
 		f, err := os.Create(path)
@@ -701,58 +666,46 @@ func TestDiffFindInView(t *testing.T) {
 	tt.Frame()
 	assertFindBarVisible(t, tt)
 
-	// 4. Test file tab find button
-	fileTab := &fileDiffTab{
-		id: 1,
-		diff: &editor.DiffState{
-			Old: editor.NewBuffer("tab old\n"),
-			New: editor.NewBuffer("tab new\n"),
-		},
+	// 4. Test Review Mode Diff, simpleDiff, and Source Cmd+F find bar.
+	_ = remount
+	tab.reader.diff = &editor.DiffState{
+		Old: editor.NewBuffer("tab old\n"),
+		New: editor.NewBuffer("tab new\n"),
 	}
-	tab.fileTabs = []*fileDiffTab{fileTab}
-	tab.contentTab = 1
-	remount()
-
-	if !tt.HasText("在 Diff 中查找") {
-		t.Fatalf("文件标签页缺少在 Diff 中查找按钮: %v", tt.Texts())
-	}
-	if err := tt.Click("在 Diff 中查找"); err != nil {
-		t.Fatalf("点击标签页在 Diff 中查找失败: %v", err)
-	}
+	a.prepareDiffState(tab.reader.diff)
+	tab.reader.contentVer++
+	a.updateWindowPage()
+	tt.Frame()
+	tt.Key(commandModifier(), ui.KeyF)
 	tt.Frame()
 	assertFindBarVisible(t, tt)
 
 	// Large-file fallback uses the same bar in its independent editors.
-	fileTab.diff = nil
-	fileTab.simple = &simpleDiff{
-		old: editor.State{Buffer: editor.NewBuffer("old\n"), ReadOnly: true},
-		new: editor.State{Buffer: editor.NewBuffer("new\n"), ReadOnly: true},
+	tab.reader.diff = nil
+	tab.reader.simpleDiff = &simpleDiff{
+		old: editor.State{Buffer: editor.NewBuffer("old\n"), ReadOnly: true, RenderFindBar: renderFindBar},
+		new: editor.State{Buffer: editor.NewBuffer("new\n"), ReadOnly: true, RenderFindBar: renderFindBar},
 	}
-	remount()
-	if err := tt.Click("在 Diff 中查找"); err != nil {
-		t.Fatal(err)
-	}
+	tab.reader.contentVer++
+	a.updateWindowPage()
+	tt.Frame()
+	tt.Key(commandModifier(), ui.KeyF)
 	tt.Frame()
 	assertFindBarVisible(t, tt)
 
-	// 5. Test full file tab find button
-	fullTab := &fileDiffTab{
-		id:       2,
-		fullFile: true,
-		fullContent: editor.State{
-			Buffer: editor.NewBuffer("full file content\n"),
-		},
+	// 5. Test Review Mode Source find bar.
+	tab.nav.updateReviewInPlace(reviewFileTarget{path: "cmd/main.go", view: reviewViewSource}, reviewReadingPos{}, true)
+	tab.reader.view = reviewViewSource
+	tab.reader.simpleDiff = nil
+	tab.reader.sourceState = editor.State{
+		Buffer:        editor.NewBuffer("full file content\n"),
+		ReadOnly:      true,
+		RenderFindBar: renderFindBar,
 	}
-	tab.fileTabs = append(tab.fileTabs, fullTab)
-	tab.contentTab = 2
-	remount()
-
-	if !tt.HasText("在文件中查找") {
-		t.Fatalf("全量文件标签页缺少在文件中查找按钮: %v", tt.Texts())
-	}
-	if err := tt.Click("在文件中查找"); err != nil {
-		t.Fatalf("点击在文件中查找失败: %v", err)
-	}
+	tab.reader.contentVer++
+	a.updateWindowPage()
+	tt.Frame()
+	tt.Key(commandModifier(), ui.KeyF)
 	tt.Frame()
 	assertFindBarVisible(t, tt)
 

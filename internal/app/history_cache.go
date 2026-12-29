@@ -93,13 +93,8 @@ func (m *memoryAccounting) addImageDiff(diff *imageDiff) int64 {
 }
 
 func (m *memoryAccounting) addTabDiffsAndFiles(t *repoTab) (diffBytes, imageBytes int64) {
-	for _, tab := range t.fileTabs {
-		diffBytes += m.addBuffer(tab.fullContent.Buffer)
-	}
-	diffs := []*editor.DiffState{t.diff, savedDiff(t.historyBack), savedDiff(t.fileBack), savedDiff(t.restoreDiff)}
-	for _, tab := range t.fileTabs {
-		diffs = append(diffs, tab.diff)
-	}
+	diffBytes += m.addBuffer(t.reader.sourceState.Buffer)
+	diffs := []*editor.DiffState{t.diff, t.reader.diff, savedDiff(t.historyBack), savedDiff(t.fileBack), savedDiff(t.restoreDiff)}
 	for _, d := range diffs {
 		if d == nil || m.seenDiffs[d] {
 			continue
@@ -108,14 +103,12 @@ func (m *memoryAccounting) addTabDiffsAndFiles(t *repoTab) (diffBytes, imageByte
 		diffBytes += m.addBuffer(d.Old) + m.addBuffer(d.New)
 	}
 	imageBytes += m.addImageDiff(t.imageDiff)
+	imageBytes += m.addImage(t.reader.singleImage)
+	imageBytes += m.addImageDiff(t.reader.imageDiff)
 	for _, saved := range []*historyLocation{t.historyBack, t.fileBack, t.restoreDiff, t.restore} {
 		if saved != nil {
 			imageBytes += m.addImageDiff(saved.imageDiff)
 		}
-	}
-	for _, tab := range t.fileTabs {
-		imageBytes += m.addImage(tab.fullImage)
-		imageBytes += m.addImageDiff(tab.imageDiff)
 	}
 	sources := []*fileDiffSource{t.diffSource}
 	for _, saved := range []*historyLocation{t.historyBack, t.fileBack, t.restoreDiff} {
@@ -123,8 +116,8 @@ func (m *memoryAccounting) addTabDiffsAndFiles(t *repoTab) (diffBytes, imageByte
 			sources = append(sources, saved.source)
 		}
 	}
-	for _, tab := range t.fileTabs {
-		sources = append(sources, tab.source)
+	if t.reader.cache != nil {
+		diffBytes += t.reader.cache.totalBytes
 	}
 	for _, source := range sources {
 		if source == nil || m.seenSources[source] {
@@ -226,7 +219,6 @@ func (a *app) memoryReport() memoryUsageReport {
 		rep.Images += imgBytes
 	}
 	rep.SearchAndOther = a.searchAndOtherBytes()
-	rep.SnapshotInFlight, rep.SnapshotPeak = snapshotMemoryStats()
 	return rep
 }
 
@@ -247,14 +239,13 @@ func (a *app) visibleImages() map[*imageInfo]bool {
 			visible[d.new] = true
 		}
 	}
-	if active.contentTab == 0 {
-		addDiff(active.imageDiff)
-	} else if active.contentTab > 0 && active.contentTab <= len(active.fileTabs) {
-		ft := active.fileTabs[active.contentTab-1]
-		if ft.fullImage != nil {
-			visible[ft.fullImage] = true
+	if a.isReviewMode(active) {
+		if active.reader.singleImage != nil {
+			visible[active.reader.singleImage] = true
 		}
-		addDiff(ft.imageDiff)
+		addDiff(active.reader.imageDiff)
+	} else {
+		addDiff(active.imageDiff)
 	}
 	return visible
 }
@@ -276,20 +267,15 @@ func (a *app) trimHiddenImagePixels(visible map[*imageInfo]bool) int64 {
 	for _, t := range a.tabs {
 		if t != active {
 			releaseDiff(t.imageDiff)
+			releaseDiff(t.reader.imageDiff)
+			if t.reader.singleImage != nil && !visible[t.reader.singleImage] {
+				freed += t.reader.singleImage.releasePixels()
+			}
 		}
 		for _, saved := range []*historyLocation{t.historyBack, t.fileBack, t.restoreDiff, t.restore} {
 			if saved != nil {
 				releaseDiff(saved.imageDiff)
 			}
-		}
-		for _, ft := range t.fileTabs {
-			if a.fileTabVisible(t, ft) {
-				continue
-			}
-			if ft.fullImage != nil && !visible[ft.fullImage] {
-				freed += ft.fullImage.releasePixels()
-			}
-			releaseDiff(ft.imageDiff)
 		}
 	}
 	return freed
@@ -324,18 +310,13 @@ func (a *app) trimInactiveHistory() {
 		}
 	}
 
-	// 3. Reclaim already-backed or hidden diff/file contents before spilling new snapshots.
+	// 3. Reclaim inactive reader caches when over the diff/file memory budget.
 	active := a.activeTab()
 	if rep.DiffAndFiles > trialDiffAndFilesBudget {
 		for _, t := range a.tabs {
-			for _, ft := range t.fileTabs {
-				if !a.fileTabVisible(t, ft) && !ft.evicted && ft.backing != "" {
-					ft.releaseContent()
-				}
+			if t != active && t.reader.cache != nil {
+				t.reader.cache.invalidateRepo(t.nav.repoKey)
 			}
-		}
-		if active != nil {
-			a.spillFileTabs(active)
 		}
 		for _, t := range a.tabs {
 			if t == active {
@@ -372,7 +353,9 @@ func (a *app) trimInactiveHistory() {
 			if t.loaded {
 				t.evictHistory()
 			}
-			a.spillFileTabs(t)
+			if t.reader.cache != nil {
+				t.reader.cache.invalidateRepo(t.nav.repoKey)
+			}
 			kept -= unique
 		}
 	}

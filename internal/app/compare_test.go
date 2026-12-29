@@ -227,7 +227,7 @@ func TestComparisonView(t *testing.T) {
 	a := &app{tabs: []*repoTab{tab}}
 	tt := ui.NewTester(a.view, 1100, 720)
 	tt.Frame()
-	for _, text := range []string{"main", "...", "feature", "M  a.txt", "A  b.txt", "返回", "关闭详情", "没有载入内容"} {
+	for _, text := range []string{"main", "...", "feature", "M  a.txt", "A  b.txt", "返回", "关闭详情"} {
 		if !tt.HasText(text) {
 			t.Fatalf("缺少 %q，当前文本：%q", text, tt.Texts())
 		}
@@ -691,6 +691,9 @@ func TestMergeCommitParentSwitch(t *testing.T) {
 	}
 
 	mergeHash := mergeItem.hash
+	// File history in Review opens its own pane. Return to the timeline before testing the history query.
+	a.exitReviewMode(tab)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
 	a.openFileHistoryAt(tab, 0)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	historyIdx := tab.indexOf(mergeHash)

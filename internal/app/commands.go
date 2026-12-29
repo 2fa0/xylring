@@ -53,7 +53,6 @@ func (a *app) appCommands() []appCommand {
 	canToggleSidebar := func(a *app) bool {
 		return a.activeTab() != nil || len(a.found) > 1
 	}
-	canCloseTab := func(a *app) bool { return a.shortcutRepo() != nil }
 
 	return []appCommand{
 		{
@@ -84,8 +83,8 @@ func (a *app) appCommands() []appCommand {
 			enabled:  hasRepo,
 			run: func(a *app) {
 				if t := a.activeTab(); t != nil {
-					if t.contentTab > 0 {
-						t.contentTab = 0
+					if a.isReviewMode(t) {
+						a.exitReviewMode(t)
 					}
 					if a.hasInspectDiff(t) {
 						a.exitInspectDiff(t)
@@ -116,7 +115,197 @@ func (a *app) appCommands() []appCommand {
 			group:    "导航",
 			enabled:  func(a *app) bool { return hasRepo(a) && (gitReady(a) || isDockerRepoPath(a.activeTab().path)) },
 			run: func(a *app) {
-				a.toggleSourceMode(a.activeTab())
+				a.toggleReviewSourceTree(a.activeTab())
+			},
+		},
+		{
+			id:       "review-nav-back",
+			label:    "后退",
+			shortcut: "CmdOrCtrl+[",
+			group:    "导航",
+			enabled:  func(a *app) bool { return hasRepo(a) && a.activeTab().nav.canGoBack() },
+			run: func(a *app) {
+				a.reviewGoBack(a.activeTab())
+			},
+		},
+		{
+			id:       "review-nav-forward",
+			label:    "前进",
+			shortcut: "CmdOrCtrl+]",
+			group:    "导航",
+			enabled:  func(a *app) bool { return hasRepo(a) && a.activeTab().nav.canGoForward() },
+			run: func(a *app) {
+				a.reviewGoForward(a.activeTab())
+			},
+		},
+		{
+			id:       "review-swap-recent",
+			label:    "切换最近两个文件",
+			shortcut: "Ctrl+Tab",
+			group:    "导航",
+			enabled:  func(a *app) bool { return hasRepo(a) && len(a.activeTab().nav.recent) >= 2 },
+			run: func(a *app) {
+				a.reviewSwapRecentFile(a.activeTab())
+			},
+		},
+		{
+			id:       "review-view-conflict",
+			label:    "切换解决视角",
+			shortcut: "0",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				if t == nil || !a.isReviewMode(t) {
+					return false
+				}
+				cur, ok := t.nav.currentEntry()
+				return ok && cur.target.allowsView(reviewViewConflict)
+			},
+			run: func(a *app) {
+				a.reviewSetView(a.activeTab(), reviewViewConflict)
+			},
+		},
+		{
+			id:       "review-view-diff",
+			label:    "切换 Diff 视角",
+			shortcut: "1",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewSetView(a.activeTab(), reviewViewDiff)
+			},
+		},
+		{
+			id:       "review-view-source",
+			label:    "切换源码视角",
+			shortcut: "2",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewSetView(a.activeTab(), reviewViewSource)
+			},
+		},
+		{
+			id:       "review-view-blame",
+			label:    "切换 Blame 视角",
+			shortcut: "3",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewSetView(a.activeTab(), reviewViewBlame)
+			},
+		},
+		{
+			id:       "review-toggle-history",
+			label:    "切换改动文件与历史",
+			shortcut: "H",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewToggleHistoryPane(a.activeTab())
+			},
+		},
+		{
+			id:       "review-prev-file",
+			label:    "上一个文件",
+			shortcut: "[",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.stepReviewFile(a.activeTab(), -1)
+			},
+		},
+		{
+			id:       "review-next-file",
+			label:    "下一个文件",
+			shortcut: "]",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.stepReviewFile(a.activeTab(), 1)
+			},
+		},
+		{
+			id:       "review-next-item",
+			label:    "下一项 / 下一改动块",
+			shortcut: "J",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.handleReviewJK(a.activeTab(), 1)
+			},
+		},
+		{
+			id:       "review-prev-item",
+			label:    "上一项 / 上一改动块",
+			shortcut: "K",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.handleReviewJK(a.activeTab(), -1)
+			},
+		},
+		{
+			id:       "review-mark-viewed-next",
+			label:    "标为已读并跳至下一未读",
+			shortcut: "V",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t)
+			},
+			run: func(a *app) {
+				a.reviewMarkViewedAndNextUnread(a.activeTab())
+			},
+		},
+		{
+			id:       "review-toggle-stage",
+			label:    "暂存或取消暂存当前文件",
+			shortcut: "S",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && a.isReviewMode(t) && a.canWriteInReview(t)
+			},
+			run: func(a *app) {
+				a.reviewToggleStageCurrentFile(a.activeTab())
+			},
+		},
+		{
+			id:       "review-toggle-unread-filter",
+			label:    "仅看未读文件",
+			shortcut: "",
+			group:    "审阅",
+			enabled: func(a *app) bool {
+				t := a.shortcutRepo()
+				return t != nil && len(t.compareFiles) > 0
+			},
+			run: func(a *app) {
+				a.toggleFileUnreadFilter(a.activeTab())
 			},
 		},
 		{
@@ -221,13 +410,13 @@ func (a *app) appCommands() []appCommand {
 			},
 		},
 		{
-			id:       "close-tab",
-			label:    "关闭当前标签页或仓库",
+			id:       "close-window",
+			label:    "关闭窗口",
 			shortcut: "CmdOrCtrl+W",
 			group:    "文件",
-			enabled:  canCloseTab,
+			enabled:  func(*app) bool { return true },
 			run: func(a *app) {
-				a.closeCurrentTab()
+				a.handleReviewCloseWindowShortcut()
 			},
 		},
 		{

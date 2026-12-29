@@ -24,10 +24,7 @@ func sidebarToggleTip(visible bool) string {
 func (a *app) emptyState() {
 	c := ui.Current()
 	t := c.Theme()
-	canvasBg := style.Hex("#F4F3EF")
-	if t.Dark {
-		canvasBg = style.Hex("#111215")
-	}
+	canvasBg := paletteForTheme(t).canvasBg
 	wood := woodColor(t)
 	dotCol := style.RGBA(15, 23, 42, 0.045)
 	if t.Dark {
@@ -147,10 +144,7 @@ func (a *app) recentRepoRow(i int, path string) {
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	hovered, focused := ui.NewSignal(false), ui.NewSignal(false)
 	row.OnHover(hovered.Set).OnFocus(focused.Set)
-	cardBg := style.Hex("#FFFFFF")
-	if t.Dark {
-		cardBg = style.Hex("#1A1D24")
-	}
+	cardBg := paletteForTheme(t).cardBg
 	row.Style(
 		style.Background(cardBg),
 		style.BorderWidth(1), style.BorderColor(style.LightDark(style.RGBA(15, 23, 42, 0.08), style.RGBA(255, 255, 255, 0.08))),
@@ -200,7 +194,7 @@ func (a *app) recentRepoRow(i int, path string) {
 				if hovered.Get() || focused.Get() || closeFocused.Get() {
 					return 1
 				}
-				return 0.22
+				return 0
 			})).
 			OnFocus(closeFocused.Set).OnClick(func() { a.forget(path) })
 	})
@@ -247,40 +241,27 @@ func (a *app) isCodeReadingMode(tab *repoTab) bool {
 	if a.showBoard || a.annual.open || a.showHome || tab == nil {
 		return false
 	}
-	return tab.contentTab > 0 || a.hasInspectDiff(tab)
+	return a.isReviewMode(tab)
 }
 
 func (a *app) toggleSidebar() {
 	defer a.updateWindowPage()
 	tab := a.activeTab()
-	if a.isCodeReadingMode(tab) {
-		if tab.contentTab == 0 && tab.diffMaximized {
-			tab.diffMaximized = false
-			a.sidebarHidden = false
-			tab.diffSidebarPinned = true
-			return
-		}
-		if a.sidebarHidden {
-			a.sidebarHidden = false
-			tab.diffSidebarPinned = true
-		} else {
-			tab.diffSidebarPinned = !tab.diffSidebarPinned
-		}
+	if a.isReviewMode(tab) {
+		a.reviewToggleSidebar(tab)
 		return
 	}
 	a.sidebarHidden = !a.sidebarHidden
 }
 
 func (a *app) repoSidebarVisible(winW float32, tab *repoTab) bool {
-	if !a.showRepoSidebar() {
-		return false
-	}
-	if a.isCodeReadingMode(tab) {
-		if (tab.contentTab == 0 && tab.diffMaximized) || !tab.diffSidebarPinned {
+	if a.isReviewMode(tab) {
+		if len(a.found) == 0 && len(a.tabs) == 0 {
 			return false
 		}
+		return a.reviewLayoutFor(winW, tab).sidebarInline
 	}
-	return true
+	return a.showRepoSidebar()
 }
 
 func (a *app) hasInspectBottom(tab *repoTab) bool {
@@ -288,7 +269,7 @@ func (a *app) hasInspectBottom(tab *repoTab) bool {
 }
 
 func (a *app) hasInspectDiff(tab *repoTab) bool {
-	return a.hasInspectBottom(tab) && (tab.diffOpen || tab.comparison != nil)
+	return false
 }
 
 func (a *app) hasRightInspector(tab *repoTab) bool {
@@ -300,6 +281,9 @@ func (a *app) inspectFilesPaneWidth(tab *repoTab, mainW float32) float32 {
 		return 0
 	}
 	w := tab.inspectSplit
+	if w <= 0 {
+		w = a.inspectorWidth
+	}
 	if w <= 0 {
 		w = defaultInspectorWidth
 	}
@@ -339,10 +323,7 @@ func (a *app) repoItems() []string {
 }
 
 func repoSidebarBackground(t *ui.Theme) style.Color {
-	if t.Dark {
-		return style.Hex("#141519")
-	}
-	return style.Hex("#F7F6F3")
+	return paletteForTheme(t).sidebarBg
 }
 
 type sidebarBodyKey struct {
@@ -576,10 +557,10 @@ func (a *app) sidebarRepoSection() {
 							item.Element().OnHover(hovered.Set)
 							closeIconButton("close-repo:"+p, tr("关闭 ")+label).
 								Style(ui.LiveOpacity(func() float32 {
-									if isActive || hovered.Get() || focused.Get() {
+									if hovered.Get() || focused.Get() {
 										return 1
 									}
-									return 0.18
+									return 0
 								})).
 								OnFocus(focused.Set).OnClick(func() { requestClose(p) })
 
@@ -1084,11 +1065,7 @@ func sidebarListTheme() *ui.Theme {
 	theme := *c.Theme()
 	// 保留 theme.Accent 供 MyGo 绘制拖拽排序时的插入提示线和圆点；
 	// 选中行底色由 ListState.SelectionColor 控制，悬停态由 styleSidebarCardRow 绘制。
-	if theme.Dark {
-		theme.InactiveAccent = style.Hex("#21242D")
-	} else {
-		theme.InactiveAccent = style.Hex("#FFFFFF")
-	}
+	theme.InactiveAccent = paletteForTheme(&theme).activeRowBg
 	theme.SurfaceHover = style.Transparent
 	theme.AccentText = theme.Text
 	theme.Radius = 8
@@ -1111,8 +1088,9 @@ func styleSidebarCardRow(row ui.Element, isActive bool) {
 		))))
 		return
 	}
+	pal := paletteForTheme(ui.Current().Theme())
 	row.Style(
-		style.Background(style.LightDark(style.Hex("#FFFFFF"), style.Hex("#21242D"))),
+		style.Background(pal.activeRowBg),
 		style.BorderColor(style.LightDark(style.RGBA(15, 23, 42, 0.09), style.RGBA(255, 255, 255, 0.10))),
 		style.Shadow(
 			style.BoxShadow{Y: 1, Blur: 3, Color: style.LightDark(style.RGBA(15, 23, 42, 0.06), style.RGBA(0, 0, 0, 0.28))},
@@ -1153,34 +1131,33 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 		// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
 		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
 		panel.Style(style.MinWidth(196)).Style(style.Padding(5)).Style(style.Gap(1)).Style(style.Radius(10))
-		highlightBg := style.Hex("#0062CC")
+		pal := paletteForTheme(t)
 		dotHoverBg := style.RGBA(15, 23, 42, 0.08)
 		dotEdge := style.RGBA(0, 0, 0, 0.16)
 		if t.Dark {
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			panel.Style(style.Background(style.Hex("#25272F"))).
+			panel.Style(style.Background(pal.menuPanelBg)).
 				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, 0.12))).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: 0, Color: style.RGBA(0, 0, 0, 0.45)})).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.28)}))
-			highlightBg = style.Hex("#0066CC")
 			dotHoverBg = style.RGBA(255, 255, 255, 0.10)
 			dotEdge = style.RGBA(255, 255, 255, 0.18)
 		} else {
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(s.BoxShadow{X, Y, Blur, Spread, Color}) in the element's Style, given a signal or a function of the state; an element's shadows, outer and inset, are one s.Shadow(first, more…), in their order
-			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			panel.Style(style.Background(style.Hex("#FFFFFF"))).
+			panel.Style(style.Background(pal.menuPanelBg)).
 				Style(style.BorderWidth(1), style.BorderColor(style.RGBA(15, 23, 42, 0.12))).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: style.RGBA(0, 0, 0, 0.14)})).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.08)}))
 		}
 
+		// sidebarListTheme 将 AccentText 改为 Text 以适配浅色选中行底色；
+		// 菜单高亮使用主主题的强调色与前景配对，避免蓝底黑字。
+		focusTheme := ui.LightTheme()
+		if t.Dark {
+			focusTheme = ui.DarkTheme()
+		}
 		menuItem := func(label string, action func()) {
 			item := m.Item().Label(label).Style(style.Width(style.Fill), style.Padding(5, 10), style.Radius(6),
 				style.Align(style.Center), style.Cursor(style.CursorPointer),
-				style.Focused(style.Background(highlightBg), style.TextColor(style.Hex("#FFFFFF"))),
+				style.Focused(style.Background(focusTheme.Accent), style.TextColor(focusTheme.AccentText)),
 			).OnClick(action)
 			item.Children(func() { ui.Text(label).Style(style.FontSize(13), style.SingleLine(true)) })
 		}
@@ -1261,16 +1238,23 @@ func (a *app) repoContextMenu(target ui.Element, opts repoContextMenuOptions) {
 					a.setBanner("定位失败: "+err.Error(), p)
 				}
 			})
-			menuItem(tr("在终端中打开"), func() {
-				if err := openInTerminal(p); err != nil {
-					a.setBanner("打开终端失败: "+err.Error(), p)
-				}
-			})
 			menuItem(a.openEditorMenuLabel(), func() {
 				if err := a.openInEditor(p); err != nil {
 					a.setBanner("打开失败: "+err.Error(), p)
 				}
 			})
+			menuItem(a.openTerminalMenuLabel(), func() {
+				if err := a.openInTerminal(p); err != nil {
+					a.setBanner("打开终端失败: "+err.Error(), p)
+				}
+			})
+			if strings.TrimSpace(a.cliAgent) != "" {
+				menuItem(a.openCLIAgentMenuLabel(), func() {
+					if err := a.openInCLIAgent(p); err != nil {
+						a.setBanner("打开失败: "+err.Error(), p)
+					}
+				})
+			}
 		}
 
 		copyLabel := tr("复制路径")

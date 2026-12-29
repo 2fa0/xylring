@@ -256,10 +256,11 @@ func annualSourceColor(src prov.Source, colors [4]s.Color) s.Color {
 }
 
 func annualCard(el ui.Element) ui.Element {
+	th := ui.Current().Theme()
 	return el.Style(
-		s.Background(s.Palette.Surface.Alpha(0.55)),
+		s.Background(paletteForTheme(th).cardBg),
 		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border.Alpha(0.55)),
+		s.BorderColor(s.LightDark(s.RGBA(15, 23, 42, 0.08), s.RGBA(255, 255, 255, 0.08))),
 		s.Radius(10),
 	)
 }
@@ -276,27 +277,24 @@ func (a *app) annualButton() {
 	wood := woodColor(th)
 	row := ui.ButtonBase().Key("annual-open").
 		Label(tr("我的编程年轮")).
-		Style(s.Width(s.Fill), s.Padding(9, 12), s.Gap(9), s.Radius(8), s.Justify(s.Start), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Margin(0, 0, 6, 0)).
+		Style(s.Width(s.Fill), s.Padding(7, 10), s.Gap(9), s.Radius(7), s.Justify(s.Start), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Margin(0, 0, 2, 0)).
 		Style(colorMotion()).
 		Style(
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border.Alpha(0.55)),
-			s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.78), s.RGBA(255, 255, 255, 0.04))),
+			s.Background(s.Transparent),
 			s.When(isActive,
-				s.Background(wood.Alpha(0.14)),
-				s.BorderColor(wood.Alpha(0.42)),
-				s.Hover(s.Background(wood.Alpha(0.18))),
-				s.Pressed(s.Background(wood.Alpha(0.22))),
+				s.Background(wood.Alpha(0.12)),
+				s.Hover(s.Background(wood.Alpha(0.16))),
+				s.Pressed(s.Background(wood.Alpha(0.20))),
 			),
 			s.When(isInactive,
-				s.Hover(s.Background(s.Palette.SurfaceHover)),
+				s.Hover(s.Background(s.LightDark(s.RGBA(15, 23, 42, 0.045), s.RGBA(255, 255, 255, 0.05)))),
 				s.Pressed(s.Background(s.Palette.SurfacePressed)),
 			),
 		)
 	row.OnClick(a.openAnnual).Children(func() {
 		ui.Icon(iconTreeRings).Style(s.Width(16), s.Height(16), s.TextColor(wood), s.NoShrink(true))
 		ui.Text(tr("我的编程年轮")).Style(
-			s.FontSize(13.5), s.FontWeight(500), s.TextColor(s.Palette.Text),
+			s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text),
 			s.SingleLine(true), s.MinWidth(0), s.Grow(1),
 			s.When(isActive, s.FontWeight(600), s.TextColor(wood)),
 		)
@@ -562,10 +560,7 @@ func (a *app) annualScreen() {
 		v.screen = ui.NewSignal(a.annualScreenSnapshot())
 	}
 	t := c.Theme()
-	canvasBg := s.Hex("#F4F3EF")
-	if t.Dark {
-		canvasBg = s.Hex("#111215")
-	}
+	canvasBg := paletteForTheme(t).canvasBg
 
 	body := func() {
 		ui.Column().Key("annual-workspace").Style(
@@ -1028,7 +1023,9 @@ func (a *app) annualRows() {
 				a.openRoot(c.path)
 				if tab := a.activeTab(); tab != nil {
 					tab.sourceMode = false
-					tab.contentTab = 0
+					if a.isReviewMode(tab) {
+						a.exitReviewMode(tab)
+					}
 					a.locateCommitInGraph(tab, c.hash)
 					a.updateWindowPage()
 				}

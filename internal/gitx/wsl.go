@@ -385,7 +385,7 @@ func ResolveWindowsWSLEditorArgs(presetID, targetPath string) ([]string, bool) {
 		return nil, false
 	}
 	switch presetID {
-	case "vscode", "cursor":
+	case "vscode", "cursor", "windsurf", "trae", "antigravity":
 		return []string{"--remote", "wsl+" + distro, linuxPath}, true
 	default:
 		return nil, false

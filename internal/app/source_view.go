@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 type sourceSubMode int
@@ -20,7 +21,7 @@ const (
 	sourceSubHistory
 )
 
-const defaultSourceTreeWidth float32 = 260
+const defaultSourceTreeWidth float32 = 380
 const sourceHistoryPageSize = 100
 
 type sourceViewState struct {
@@ -60,6 +61,11 @@ type sourceViewState struct {
 	codeImage       *imageInfo
 	imageFitActual  bool
 	imageShowSource bool
+	codeMarkdown    bool
+	codeMdDoc       string
+	codeMdOpts      *markdown.Options
+	codeMdScroll    *ui.ScrollState
+	mdShowSource    bool
 	pendingLine     int
 
 	blame     *blameTabState
@@ -123,6 +129,9 @@ func (s *sourceViewState) currentLine() int {
 			return s.blame.focusLine.Peek()
 		}
 	case sourceSubCode:
+		if (s.codeImage != nil && !s.imageShowSource) || (s.codeMarkdown && !s.mdShowSource) {
+			return 0
+		}
 		if s.codeState.Buffer != nil {
 			if pos := s.codeState.CursorPos(); pos.Line >= 0 {
 				return pos.Line + 1
@@ -324,7 +333,6 @@ func (a *app) enterSourceMode(t *repoTab) {
 	if t == nil || t.unavailable {
 		return
 	}
-	t.contentTab = 0
 	t.sourceMode = true
 	sv := t.ensureSourceView()
 	if !sv.filesLoaded && !sv.filesLoading {
@@ -348,7 +356,7 @@ func (a *app) toggleSourceMode(t *repoTab) {
 	if t == nil || t.unavailable {
 		return
 	}
-	if t.sourceMode && t.contentTab == 0 {
+	if t.sourceMode {
 		a.leaveSourceMode(t)
 		return
 	}
@@ -391,12 +399,6 @@ func (a *app) setSourceRev(t *repoTab, rev, label string) {
 func (a *app) refreshSourceView(t *repoTab) {
 	if t == nil {
 		return
-	}
-	// Reload worktree blame tabs that may now be stale after branch switch/commit/refresh.
-	for _, ft := range t.fileTabs {
-		if ft != nil && !ft.closed && ft.blameView && ft.blame != nil && ft.blame.target == "" {
-			a.reloadBlameTab(t, ft)
-		}
 	}
 	if t.source == nil {
 		return
@@ -448,12 +450,6 @@ func (a *app) onSourceWorktreeChanged(t *repoTab, prev, next []fileChange) {
 		touched[f.path] = true
 		if f.oldPath != "" {
 			touched[f.oldPath] = true
-		}
-	}
-	// Worktree blame tabs also track working copy state even outside source mode.
-	for _, ft := range t.fileTabs {
-		if ft != nil && !ft.closed && ft.blameView && ft.blame != nil && ft.blame.target == "" && touched[ft.blame.filePath] {
-			a.reloadBlameTab(t, ft)
 		}
 	}
 	if t.source == nil || t.source.rev != "" {
@@ -536,6 +532,9 @@ func (a *app) selectSourceFile(t *repoTab, filePath string, line int) {
 	if t == nil || filePath == "" {
 		return
 	}
+	if a.selectReviewTreeFile(t, filePath, sourceSubCode) {
+		return
+	}
 	sv := t.ensureSourceView()
 	sv.selectedPath = filePath
 	sv.revealPathInTree(filePath)
@@ -545,6 +544,9 @@ func (a *app) selectSourceFile(t *repoTab, filePath string, line int) {
 
 func (a *app) selectSourceFileWithMode(t *repoTab, filePath string, mode sourceSubMode) {
 	if t == nil || filePath == "" {
+		return
+	}
+	if a.selectReviewTreeFile(t, filePath, mode) {
 		return
 	}
 	sv := t.ensureSourceView()
@@ -622,6 +624,10 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 				sv.imageShowSource = true
 				sv.bumpDetail()
 			}
+			if sv.codeMarkdown && !sv.mdShowSource {
+				sv.mdShowSource = true
+				sv.bumpDetail()
+			}
 			target := line - 1
 			sv.codeState.GoTo(editor.Pos{Line: target})
 			sv.codeState.ScrollTo(target)
@@ -637,8 +643,15 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 	sv.codeNote = ""
 	sv.codeState = editor.State{}
 	sv.codeImage = nil
+	sv.codeMarkdown = false
+	sv.codeMdDoc = ""
+	sv.codeMdOpts = nil
 	if !sameFile {
 		sv.imageShowSource = false
+		sv.mdShowSource = false
+		sv.codeMdScroll = ui.NewScrollState()
+	} else if sv.codeMdScroll == nil {
+		sv.codeMdScroll = ui.NewScrollState()
 	}
 	sv.pendingLine = line
 	repo := t.path
@@ -669,6 +682,9 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 		}
 		var imgInfo *imageInfo
 		var state editor.State
+		var isMd bool
+		var mdDoc string
+		var mdAssets map[string][]byte
 		if err == nil && note == "" {
 			switch {
 			case isSVGFile(filePath):
@@ -694,6 +710,21 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 						note = fmt.Sprintf("图片解码失败：%v", err)
 					}
 				}
+			case isMarkdownFile(filePath):
+				isMd = true
+				mdDoc = string(content)
+				buf := editor.NewBuffer(mdDoc)
+				buf.SetLanguage(editor.LanguageFor(filePath))
+				state = editor.State{
+					Buffer:   buf,
+					ReadOnly: true,
+					Label:    filePath + " (" + revLabel + ")",
+				}
+				docRef := reviewVersionRef{kind: "worktree", path: filePath}
+				if rev != "" {
+					docRef = reviewVersionRef{kind: "commit", rev: rev, path: filePath}
+				}
+				mdAssets = readMarkdownAssets(ctx, repo, docRef, content)
 			default:
 				buf := editor.NewBuffer(string(content))
 				buf.SetLanguage(editor.LanguageFor(filePath))
@@ -711,10 +742,22 @@ func (a *app) loadSourceCode(t *repoTab, filePath string, line int, force bool) 
 			sv.codeLoading = false
 			sv.codeState = state
 			sv.codeImage = imgInfo
+			sv.codeMarkdown = isMd
+			sv.codeMdDoc = mdDoc
+			if isMd {
+				sv.codeMdOpts = sourceMarkdownOptions(filePath, mdAssets, func(dest string) bool {
+					return a.openMarkdownLinkInSourceView(t, sv, filePath, dest)
+				})
+			} else {
+				sv.codeMdOpts = nil
+			}
 			sv.codeNote = note
 			if sv.pendingLine > 0 && sv.codeState.Buffer != nil {
 				if sv.codeImage != nil {
 					sv.imageShowSource = true
+				}
+				if sv.codeMarkdown {
+					sv.mdShowSource = true
 				}
 				target := sv.pendingLine - 1
 				sv.pendingLine = 0
@@ -863,79 +906,18 @@ func (a *app) loadSourceHistory(t *repoTab, filePath string, more, force bool) {
 	}()
 }
 
-// openSourceHistoryCommitDiff 打开指定提交里该文件的只读 Diff 标签页。
+// openSourceHistoryCommitDiff 在审查模式中打开指定提交里该文件的改动。
 func (a *app) openSourceHistoryCommitDiff(t *repoTab, c commit) {
 	if t == nil || c.hash == zeroHash {
 		return
 	}
 	sv := t.ensureSourceView()
-	fc := fileChange{status: "M", path: sv.selectedPath}
-	if c.file != nil {
-		fc = *c.file
+	targetPath := sv.selectedPath
+	if c.file != nil && c.file.path != "" {
+		targetPath = c.file.path
 	}
-	var from [20]byte
-	if len(c.parents) > 0 {
-		from = c.parents[0]
-	}
-	to := c.hash
-	for i, tab := range t.fileTabs {
-		if !tab.fullFile && !tab.blameView && !tab.worktree && tab.file == fc && tab.from == from && tab.to == to {
-			t.contentTab = i + 1
-			t.revealFileTab = true
-			a.updateWindowPage()
-			return
-		}
-	}
-	t.nextFileTabID++
-	newTab := &fileDiffTab{
-		id:               t.nextFileTabID,
-		file:             fc,
-		from:             from,
-		to:               to,
-		openedAt:         time.Now(),
-		ignoreWhitespace: a.diffIgnoreWhitespace,
-		note:             "正在读取改动…",
-	}
-	t.fileTabs = append(t.fileTabs, newTab)
-	t.contentTab = len(t.fileTabs)
-	t.revealFileTab = true
-	a.updateWindowPage()
-
-	repo := t.path
-	fromRev, toRev := "", hashHex(to)
-	if from != zeroHash {
-		fromRev = hashHex(from)
-	}
-	ignoreWS := newTab.ignoreWhitespace
-	if ignoreWS && isDockerRepoPath(repo) && !a.gitReady() {
-		ignoreWS = false
-	}
-	newTab.loadGen++
-	gen := newTab.loadGen
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		src, err := readFileDiffSource(ctx, repo, fromRev, toRev, fc, false)
-		var prepared diffPayload
-		if err == nil {
-			prepared, err = src.prepareData(ctx, fc.path, ignoreWS && fc.status != "A" && fc.status != "D")
-		}
-		a.post(func() {
-			if t.closed || newTab.closed || newTab.loadGen != gen {
-				return
-			}
-			newTab.source = src
-			if err != nil {
-				newTab.note = err.Error()
-				newTab.contentVer++
-				a.updateWindowPage()
-				return
-			}
-			newTab.diff, newTab.simple, newTab.imageDiff, newTab.note = prepared.materialize()
-			newTab.contentVer++
-			a.updateWindowPage()
-		})
-	}()
+	t.sourceMode = false
+	a.reviewOpenHistoryCommit(t, c.hash, targetPath, 0)
 }
 
 // jumpSourceHistoryToBlame 将源码视图版本锚点切到指定提交并打开行追溯。
@@ -968,7 +950,6 @@ func (a *app) locateSourceHistoryCommit(t *repoTab, c commit) {
 		return
 	}
 	t.sourceMode = false
-	t.contentTab = 0
 	a.locateCommitInGraph(t, c.hash)
 	a.updateWindowPage()
 }
@@ -982,6 +963,10 @@ func (a *app) handleSourceFind(t *repoTab) {
 	case sv.selectedPath != "" && sv.subMode == sourceSubCode && sv.codeState.Buffer != nil:
 		if sv.codeImage != nil && !sv.imageShowSource {
 			sv.imageShowSource = true
+			sv.bumpDetail()
+		}
+		if sv.codeMarkdown && !sv.mdShowSource {
+			sv.mdShowSource = true
 			sv.bumpDetail()
 		}
 		sv.codeState.Run(editor.Find)

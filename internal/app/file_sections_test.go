@@ -31,12 +31,12 @@ func TestExpandWorktreeRowsSplitsSides(t *testing.T) {
 		side   fileSide
 		status string
 	}{
+		{"conflict.txt", sideConflict, "U"},
 		{"both.txt", sideStaged, "M"},
 		{"staged.txt", sideStaged, "M"},
 		{"both.txt", sideUnstaged, "M"},
 		{"worktree.txt", sideUnstaged, "M"},
 		{"new.txt", sideUnstaged, "A"},
-		{"conflict.txt", sideUnstaged, "U"},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("rows=%d want=%d: %+v", len(rows), len(want), rows)
@@ -48,13 +48,13 @@ func TestExpandWorktreeRowsSplitsSides(t *testing.T) {
 		}
 	}
 	// 一行只属于一侧：另一侧的状态要清掉，否则行上的暂存按钮会两头都认。
-	if rows[0].hasUnstaged() || !rows[0].hasStaged() {
-		t.Fatalf("暂存行还有工作区状态: %+v", rows[0])
+	if rows[1].hasUnstaged() || !rows[1].hasStaged() {
+		t.Fatalf("暂存行还有工作区状态: %+v", rows[1])
 	}
-	if rows[2].hasStaged() || !rows[2].hasUnstaged() {
-		t.Fatalf("工作区行还有索引状态: %+v", rows[2])
+	if rows[3].hasStaged() || !rows[3].hasUnstaged() {
+		t.Fatalf("工作区行还有索引状态: %+v", rows[3])
 	}
-	if rows[0].rowKey() == rows[2].rowKey() {
+	if rows[1].rowKey() == rows[3].rowKey() {
 		t.Fatal("同一文件两侧的行身份必须不同")
 	}
 }
@@ -75,8 +75,9 @@ func TestFileListRowsInsertSectionHeaders(t *testing.T) {
 		got = append(got, files[r.file].side.key()+":"+files[r.file].path)
 	}
 	want := []string{
+		"[conflict]", "conflict:conflict.txt",
 		"[staged]", "staged:both.txt", "staged:staged.txt",
-		"[unstaged]", "unstaged:both.txt", "unstaged:worktree.txt", "unstaged:new.txt", "unstaged:conflict.txt",
+		"[unstaged]", "unstaged:both.txt", "unstaged:worktree.txt", "unstaged:new.txt",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("rows=%q want=%q", got, want)
@@ -88,7 +89,7 @@ func TestFileListRowsInsertSectionHeaders(t *testing.T) {
 	}
 
 	// 筛选只是不出某些行，分组仍按仓库状态保留：标题不跟着筛选消失。
-	filtered := fileListRows(files, []int{1})
+	filtered := fileListRows(files, []int{2})
 	if len(filtered) != 2 || filtered[0].file != -1 || filtered[0].section != sideStaged {
 		t.Fatalf("筛选后标题不该消失: %+v", filtered)
 	}
@@ -610,7 +611,7 @@ func TestUnstageWorksBeforeFirstCommit(t *testing.T) {
 
 	// 单个文件：带路径的那条路。
 	a.unstageWorktreeFile(tab, rows[0])
-	waitUpdates(t, updates, func() bool { return !tab.commitBusy })
+	waitUpdates(t, updates, func() bool { return !tab.commitBusy && !a.repoStageQueueBusy(tab) })
 	if tab.commitErr != "" {
 		t.Fatal(tab.commitErr)
 	}

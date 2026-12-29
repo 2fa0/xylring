@@ -96,7 +96,7 @@ func TestFileRowStageClickDoesNotOpenDiffAndRightClickTargetsExactRowKey(t *test
 					t.Fatalf("clicking stage checkbox unexpectedly toggled diffOpen: %v -> %v", beforeDiffOpen, tab.diffOpen)
 				}
 				// Wait for the stage operation to finish and restore repo state for next subtest.
-				waitUpdates(t, updates, func() bool { return !tab.commitBusy })
+				waitUpdates(t, updates, func() bool { return !tab.commitBusy && !a.repoStageQueueBusy(tab) && !tab.compareLoading })
 				git("reset", "HEAD", "--", "both.txt")
 				os.WriteFile(bothPath, []byte("staged\n"), 0o600)
 				git("add", "both.txt")
@@ -113,20 +113,26 @@ func TestNarrowDiffHeaderKeepsActionButtonsInsideWindow(t *testing.T) {
 	tab.commits = []commit{{hash: hashN(1), author: "Ada", subject: "test", when: 1700000000}}
 	tab.graph.add(&tab.commits[0])
 	tab.inspecting = hashN(1)
-	tab.diffOpen = true
 	tab.compareFiles = []fileChange{{
 		status: "M",
 		path:   "very/deeply/nested/directory/structure/with_an_extremely_long_filename_that_should_truncate_cleanly.go",
 	}}
 	tab.fileSel = 0
-	tab.diff, tab.simpleDiff = prepareDiff([]byte("a\n"), []byte("b\n"), tab.compareFiles[0].path)
+	tab.nav.pushReview(
+		reviewSource{kind: reviewSourceCommit, to: hashN(1)},
+		reviewFileTarget{path: tab.compareFiles[0].path, view: reviewViewDiff},
+		reviewReadingPos{},
+		nil,
+	)
+	tab.reader.view = reviewViewDiff
+	tab.reader.diff, tab.reader.simpleDiff = prepareDiff([]byte("a\n"), []byte("b\n"), tab.compareFiles[0].path)
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
 
 	tt := ui.NewTester(a.view, 860, 560)
 	defer retireTester(tt)
 	tt.Frame()
 
-	for _, label := range []string{"在 Diff 中查找", "放大阅读", "关闭详情"} {
+	for _, label := range []string{"后退", "前进", "Diff", "源码", "行追溯"} {
 		r, ok := tt.Find(label)
 		if !ok {
 			t.Fatalf("missing toolbar button %q", label)
@@ -179,12 +185,12 @@ func TestCommitEligibilityAndShortcutUnified(t *testing.T) {
 	}
 	tab.worktreeFiles = []fileChange{{status: "M", indexStatus: 'M', path: "a.go", side: sideStaged}}
 
-	// Non-worktree contexts (file tab, source mode, inspecting commit, modal open) disable commit shortcut.
-	tab.contentTab = 1
+	// Non-worktree contexts (non-worktree review source, source mode, inspecting commit, modal open) disable commit shortcut.
+	tab.nav.pushReview(reviewSource{kind: reviewSourceCommit, to: hashN(1)}, reviewFileTarget{path: "a.go", view: reviewViewDiff}, reviewReadingPos{}, nil)
 	if a.canCommitWorktree(tab) || commitCmd.enabled(a) {
-		t.Fatal("expected commit-worktree disabled inside file tab")
+		t.Fatal("expected commit-worktree disabled inside non-worktree review")
 	}
-	tab.contentTab = 0
+	tab.nav = newReviewNavState(tab.path)
 	tab.sourceMode = true
 	if a.canCommitWorktree(tab) || commitCmd.enabled(a) {
 		t.Fatal("expected commit-worktree disabled in source mode")
@@ -248,13 +254,14 @@ func TestRepeatedCmdFRefocusesAndSelectsBlameFind(t *testing.T) {
 	tab.branch = "main"
 	b := newBlameTabState("/repo", "", "a.go", 1)
 	b.lines.Set([]blameLine{{line: 1, text: "hello needle world"}})
-	tab.fileTabs = []*fileDiffTab{{
-		id:        1,
-		file:      fileChange{status: "M", path: "a.go"},
-		blameView: true,
-		blame:     b,
-	}}
-	tab.contentTab = 1
+	tab.nav.pushReview(
+		reviewSource{kind: reviewSourceWorktree},
+		reviewFileTarget{path: "a.go", view: reviewViewBlame},
+		reviewReadingPos{line: 1},
+		nil,
+	)
+	tab.reader.view = reviewViewBlame
+	tab.reader.blame = b
 	a := &app{tabs: []*repoTab{tab}, dispatch: func(func()) {}}
 
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -401,30 +408,31 @@ func TestQuickOpenKeyboardFlowAsyncPreserveAndFindEscLayers(t *testing.T) {
 		t.Fatalf("async list update should preserve selected path beta.go, got %q", p.selected.Peek())
 	}
 
-	// Enter opens beta.go in a full file tab.
+	// Enter opens beta.go in Review Mode Source view.
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if p.open.Peek() {
 		t.Fatal("expected quick open to close on Enter")
 	}
-	if tab.contentTab != 1 || len(tab.fileTabs) != 1 || tab.fileTabs[0].file.path != "beta.go" {
-		t.Fatalf("expected beta.go opened in file tab, contentTab=%d tabs=%d", tab.contentTab, len(tab.fileTabs))
+	cur, ok := tab.nav.currentEntry()
+	if !ok || tab.nav.mode != workspaceModeReview || cur.target.path != "beta.go" || cur.target.view != reviewViewSource {
+		t.Fatalf("expected beta.go opened in review source mode, mode=%v cur=%+v", tab.nav.mode, cur)
 	}
-	waitUpdates(t, updates, func() bool { return tab.fileTabs[0].fullContent.Buffer != nil })
+	waitUpdates(t, updates, func() bool { return tab.reader.sourceState.Buffer != nil })
 	tt.Frame()
 
-	// Cmd+F opens file find bar -> first Esc closes find bar -> second Esc returns to primary view.
+	// Cmd+F opens file find bar -> first Esc closes find bar -> second Esc returns to timeline.
 	tt.Key(commandModifier(), ui.KeyF)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tab.contentTab != 1 {
-		t.Fatalf("first Esc should only close find bar, got contentTab=%d", tab.contentTab)
+	if tab.nav.mode != workspaceModeReview {
+		t.Fatalf("first Esc should only close find bar, got mode=%v", tab.nav.mode)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if tab.contentTab != 0 {
-		t.Fatalf("second Esc should return to primary view, got contentTab=%d", tab.contentTab)
+	if tab.nav.mode != workspaceModeTimeline {
+		t.Fatalf("second Esc should return to timeline, got mode=%v", tab.nav.mode)
 	}
 }
 
@@ -475,11 +483,14 @@ func TestWorktreeStageAdvancesSelectionInSectionAndGuardsDoubleClick(t *testing.
 	}
 	// Stage a.txt: selection advances to b.txt in the unstaged section.
 	a.stageWorktreeFile(tab, "a.txt")
-	// While stage is in flight, a second click must be ignored.
-	if a.allowStageButtonClick(tab, tab.compareFiles[1].rowKey()) {
-		t.Fatal("expected in-flight stage guard to block concurrent stage click")
+	// With serialized per-index stage queueing, another file can enqueue while a.txt is in flight,
+	// while exclusive writes (commitBusy) still block stage clicks.
+	if !a.allowStageButtonClick(tab, tab.compareFiles[1].rowKey()) {
+		t.Fatal("expected serialized stage queue to accept click on another file while a.txt is in flight")
 	}
-	waitUpdates(t, updates, func() bool { return !tab.commitBusy && tab.stageInFlightKey == "" && !tab.compareLoading && !tab.diffLoading })
+	waitUpdates(t, updates, func() bool {
+		return !tab.commitBusy && !a.repoStageQueueBusy(tab) && !tab.compareLoading && !tab.diffLoading
+	})
 	if tab.fileSel < 0 || tab.compareFiles[tab.fileSel].path != "b.txt" || tab.compareFiles[tab.fileSel].side != sideUnstaged {
 		t.Fatalf("after staging a.txt expected unstaged b.txt, got sel=%d files=%+v", tab.fileSel, tab.compareFiles)
 	}
@@ -516,7 +527,6 @@ func TestCommitFailurePreservesDraftAndSuccessPreservesOtherReposAndTabs(t *test
 	}
 
 	tab1 := newTab(1, dir)
-	tab1.fileTabs = []*fileDiffTab{{id: 1, file: fileChange{status: "M", path: "work.txt"}}}
 	tab2 := newTab(2, "/other-repo")
 	tab2.commitMsg = "other repo draft"
 	updates := make(chan func(), 64)
@@ -542,7 +552,7 @@ func TestCommitFailurePreservesDraftAndSuccessPreservesOtherReposAndTabs(t *test
 		t.Fatalf("other repo draft was altered: %q", tab2.commitMsg)
 	}
 
-	// Fix hook and retry commit: must succeed, clear draft, preserve file tabs & other repo draft.
+	// Fix hook and retry commit: must succeed, clear draft, preserve other repo draft.
 	if err := os.Remove(hookPath); err != nil {
 		t.Fatal(err)
 	}
@@ -554,9 +564,6 @@ func TestCommitFailurePreservesDraftAndSuccessPreservesOtherReposAndTabs(t *test
 	}
 	if tab1.commitMsg != "" {
 		t.Fatalf("expected draft cleared after commit, got %q", tab1.commitMsg)
-	}
-	if len(tab1.fileTabs) != 1 {
-		t.Fatalf("expected other file tabs preserved after commit, got %d", len(tab1.fileTabs))
 	}
 	if tab2.commitMsg != "other repo draft" {
 		t.Fatalf("expected other repo draft preserved after commit, got %q", tab2.commitMsg)
@@ -596,12 +603,12 @@ func TestRapidFileSwitchingNeverPairsStaleDiffAndMotionInterruptsCleanly(t *test
 	a.stepInspectFile(tab, 1)
 	a.stepInspectFile(tab, 1)
 	lastFile := tab.compareFiles[tab.fileSel].path
-	if !tab.diffLoading || tab.diff != nil {
-		t.Fatalf("while loading %q, must not pair new filename with stale diff: loading=%v diff=%v", lastFile, tab.diffLoading, tab.diff != nil)
+	if !tab.reader.loading || tab.reader.diff != nil {
+		t.Fatalf("while loading %q, must not pair new filename with stale diff: loading=%v diff=%v", lastFile, tab.reader.loading, tab.reader.diff != nil)
 	}
-	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
-	if tab.diff == nil || !strings.Contains(tab.diff.New.String(), strings.TrimSuffix(lastFile, ".txt")) {
-		t.Fatalf("final diff did not match last selected file %q: got %q", lastFile, tab.diff.New.String())
+	waitUpdates(t, updates, func() bool { return !tab.reader.loading })
+	if tab.reader.diff == nil || !strings.Contains(tab.reader.diff.New.String(), strings.TrimSuffix(lastFile, ".txt")) {
+		t.Fatalf("final diff did not match last selected file %q: got %v", lastFile, tab.reader.diff)
 	}
 
 	// Mid-flight sidebar collapse/expand reversal must settle cleanly without panicking.

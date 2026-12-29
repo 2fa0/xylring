@@ -114,6 +114,20 @@ func TestSidebarRepoContextMenu(t *testing.T) {
 	if highlight == normal {
 		t.Fatal("悬停菜单项没有高亮")
 	}
+	// 高亮菜单项的文字色必须与背景保持高对比度，避免蓝底黑字。
+	bgCol := s.RGB(highlight.R, highlight.G, highlight.B)
+	var maxContrast float64
+	for py := int(terminal.Y); py < int(terminal.Y+terminal.H); py++ {
+		for px := int(terminal.X); px < int(terminal.X+terminal.W); px++ {
+			c := before.RGBAAt(px, py)
+			if r := contrastRatio(s.RGB(c.R, c.G, c.B), bgCol); r > maxContrast {
+				maxContrast = r
+			}
+		}
+	}
+	if maxContrast < 4.5 {
+		t.Fatalf("高亮菜单项文字与背景对比度不足：%.2f（背景 %v）", maxContrast, highlight)
+	}
 	tt.MoveTo(copyPath.Center())
 	after := tt.Image()
 	if after.RGBAAt(x, terminalY) != normal || after.RGBAAt(x, copyY) != highlight {

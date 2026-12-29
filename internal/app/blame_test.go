@@ -107,7 +107,7 @@ func TestBlameHelpersTabsSyntaxAndSearch(t *testing.T) {
 
 func TestBlameTabPaneRendersGroupedHunksAndInspector(t *testing.T) {
 	a := &app{dispatch: func(func()) {}}
-	repo := &repoTab{id: 1, path: "/home/alice/projects/demo-app"}
+	repo := newTab(1, "/home/alice/projects/demo-app")
 	p := newBlameTabState(repo.path, "1111111111111111111111111111111111111111", "internal/service.go", 1)
 	lines := []blameLine{
 		{line: 1, hash: "1111111111111111111111111111111111111111", author: "Alice", authorTime: 1704067200, date: "2024-01-01", summary: "feat: initial service", text: "package service"},
@@ -121,16 +121,21 @@ func TestBlameTabPaneRendersGroupedHunksAndInspector(t *testing.T) {
 	p.linesVer++
 	p.lines.Set(lines)
 	p.activeHash.Set(lines[0].hash)
-	tab := &fileDiffTab{id: 7, file: fileChange{path: "internal/service.go"}, blameView: true, blame: p}
-	repo.fileTabs = []*fileDiffTab{tab}
-	repo.contentTab = 1
+	repo.nav.pushReview(
+		reviewSource{kind: reviewSourceCommit, to: hashN(1)},
+		reviewFileTarget{path: "internal/service.go", view: reviewViewBlame},
+		reviewReadingPos{line: 1},
+		nil,
+	)
+	repo.reader.view = reviewViewBlame
+	repo.reader.blame = p
 
-	tt := ui.NewTester(func() { a.blameTabPane(repo, tab) }, 960, 640)
+	tt := ui.NewTester(func() { a.reviewScreen(repo) }, 960, 640)
 	if !tt.HasText("feat: initial service") {
 		t.Fatalf("expected commit summary visible in inspector bar")
 	}
-	if !tt.HasText("完整文件") {
-		t.Fatalf("expected full-file switch button visible in blame toolbar")
+	if !tt.HasText("源码") {
+		t.Fatalf("expected source view switch button visible in review top bar")
 	}
 	if !tt.HasText("11111111") || !tt.HasText("Bob ↳") {
 		t.Fatalf("expected grouped commit headers visible")
@@ -144,9 +149,8 @@ func TestBlameTabPaneRendersGroupedHunksAndInspector(t *testing.T) {
 	if !tt.HasText("此行历史…") {
 		t.Fatalf("expected line history button visible in inspector bar")
 	}
-	if err := tt.Click("查找"); err != nil {
-		t.Fatalf("expected find toggle button clickable: %v", err)
-	}
+	a.openBlameFind(p)
+	tt.Frame()
 	if !p.findOpen.Peek() {
 		t.Fatalf("expected find bar opened")
 	}
@@ -154,7 +158,7 @@ func TestBlameTabPaneRendersGroupedHunksAndInspector(t *testing.T) {
 
 func TestBlameTabVerticalWheelScrollWorks(t *testing.T) {
 	a := &app{dispatch: func(func()) {}}
-	repo := &repoTab{id: 1, path: "/home/alice/projects/demo-app"}
+	repo := newTab(1, "/home/alice/projects/demo-app")
 	p := newBlameTabState(repo.path, "1111111111111111111111111111111111111111", "internal/large.go", 1)
 	lines := make([]blameLine, 120)
 	for i := range lines {
@@ -175,11 +179,16 @@ func TestBlameTabVerticalWheelScrollWorks(t *testing.T) {
 	p.linesVer++
 	p.lines.Set(lines)
 	p.activeHash.Set(lines[0].hash)
-	tab := &fileDiffTab{id: 8, file: fileChange{path: "internal/large.go"}, blameView: true, blame: p}
-	repo.fileTabs = []*fileDiffTab{tab}
-	repo.contentTab = 1
+	repo.nav.pushReview(
+		reviewSource{kind: reviewSourceCommit, to: hashN(1)},
+		reviewFileTarget{path: "internal/large.go", view: reviewViewBlame},
+		reviewReadingPos{line: 1},
+		nil,
+	)
+	repo.reader.view = reviewViewBlame
+	repo.reader.blame = p
 
-	tt := ui.NewTester(func() { a.blameTabPane(repo, tab) }, 960, 420)
+	tt := ui.NewTester(func() { a.reviewScreen(repo) }, 960, 420)
 	if !tt.HasText("1") {
 		t.Fatalf("expected line 1 visible before scroll")
 	}

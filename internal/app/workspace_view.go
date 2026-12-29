@@ -6,14 +6,12 @@ import "github.com/egoist/mygo/ui"
 // Collections and editors keep their own signals for changes within a pane.
 type workspaceView struct {
 	tab               *repoTab
-	contentTab        int
-	fileTabVer        uint64
 	sourceMode        bool
 	sourceRev         string
-	fileTabs          int
 	fileView          int
 	diffLayout        int
 	diffWrap          bool
+	diffConnectors    bool
 	refsInline        bool
 	diffIgnoreSpace   bool
 	sidebarHidden     bool
@@ -50,12 +48,17 @@ type workspaceView struct {
 	hasProvenance    bool
 	historyQuery     historyQuery
 	banner           string
+
+	reviewMode       workspaceMode
+	reviewSourceKey  string
+	reviewLeftFolded bool
+	reviewSideDrawer bool
 }
 
 func (a *app) workspaceSnapshot() workspaceView {
 	state := workspaceView{
 		tab: a.activeTab(), fileView: a.fileView, diffLayout: a.diffLayout,
-		diffWrap: a.diffWrap, refsInline: a.refsInline, diffIgnoreSpace: a.diffIgnoreWhitespace, sidebarHidden: a.sidebarHidden,
+		diffWrap: a.diffWrap, diffConnectors: a.diffConnectors, refsInline: a.refsInline, diffIgnoreSpace: a.diffIgnoreWhitespace, sidebarHidden: a.sidebarHidden,
 		colorFilter: a.repoColorFilter, groupRepos: a.repoGroupByColor, banner: a.banner,
 	}
 	tab := state.tab
@@ -72,10 +75,7 @@ func (a *app) workspaceSnapshot() workspaceView {
 	}
 	state.hasProvenance = tab.hasCommitProvenance()
 	state.historyQuery = tab.query
-	state.contentTab, state.fileTabs = tab.contentTab, len(tab.fileTabs)
-	if tab.contentTab >= 1 && tab.contentTab <= len(tab.fileTabs) && tab.fileTabs[tab.contentTab-1] != nil {
-		state.fileTabVer = tab.fileTabs[tab.contentTab-1].contentVer
-	}
+
 	state.sourceMode = tab.sourceMode
 	if tab.source != nil {
 		state.sourceRev = tab.source.rev
@@ -90,10 +90,17 @@ func (a *app) workspaceSnapshot() workspaceView {
 	state.git = a.gitSignature()
 	state.searchSuggest = tab.searchSuggestOpen
 	state.locateErr = tab.locateErr
-	state.review = tab.reviewRevision()
+	if tab.nav.mode != workspaceModeReview {
+		state.review = tab.reviewRevision()
+	}
 	state.comparison, state.diffGen = tab.comparison, tab.compareGen
 	state.detailsLoading = tab.detailsLoading
 	state.note = tab.noteEdit
+
+	state.reviewMode = tab.nav.mode
+	state.reviewSourceKey = tab.nav.currentSourceKey()
+	state.reviewLeftFolded = tab.nav.leftPaneCollapsed
+	state.reviewSideDrawer = tab.nav.sidebarDrawerOpen
 	return state
 }
 
@@ -115,8 +122,18 @@ func (a *app) currentWorkspaceKey() workspaceKey {
 	}
 }
 
+type reviewBuildMetrics struct {
+	workspace int
+	topBar    int
+	leftPane  int
+	reader    int
+}
+
 func (a *app) mountWorkspace() {
 	ui.DynamicOn(a.currentWorkspaceKey, func(workspaceKey) {
+		if a.reviewBuildCounters != nil {
+			a.reviewBuildCounters.workspace++
+		}
 		a.enterRegion("workspace", func() { a.graphScreen() })
 	})
 }

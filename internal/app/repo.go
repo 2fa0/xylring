@@ -796,10 +796,10 @@ func (a *app) closeTab(i int) {
 	if a.tabs[i].restorePending {
 		a.consumePreservedRepo(a.tabs[i].path)
 	}
+	a.tabs[i].clearAllConflictSessions()
 	a.tabs[i].closed = true
 	a.tabs[i].stopFSWatcher()
 	a.tabs[i].cancel()
-	a.closeAllFileTabs(a.tabs[i])
 	a.tabs = slices.Delete(a.tabs, i, i+1)
 	if a.active > i || a.active >= len(a.tabs) {
 		a.active--
@@ -822,6 +822,17 @@ func (a *app) closeTab(i int) {
 // closeRepoTree 关掉一个仓库和它下面嵌套的仓库。侧栏的父子只是按路径算出来的缩进，
 // 列表里它们仍是平级条目，所以清理父级要自己把子树捞干净，否则子行会原地退回顶层。
 func (a *app) closeRepoTree(path string) {
+	for _, t := range a.tabs {
+		if (t.path == path || repoContains(path, t.path)) && t.hasUnsavedConflictDrafts() {
+			a.quitGuard = closeGuardState{open: true, repo: path}
+			a.updateWindowPage()
+			return
+		}
+	}
+	a.closeRepoTreeConfirmed(path)
+}
+
+func (a *app) closeRepoTreeConfirmed(path string) {
 	var closing []int
 	for i, t := range a.tabs {
 		if t.path == path || repoContains(path, t.path) {

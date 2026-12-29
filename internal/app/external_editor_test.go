@@ -165,17 +165,23 @@ func TestExternalEditorSettingsAndPersistence(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(ui.Point{X: 450, Y: 380}, 0, 120)
 	tt.Frame()
+	for i := 0; i < 10; i++ {
+		field, ok := tt.AccessByRole(ui.RoleTextField, "自定义编辑器")
+		if ok && field.Bounds.Y+field.Bounds.H < 650 {
+			break
+		}
+		tt.Scroll(ui.Point{X: 450, Y: 380}, 0, 120)
+		tt.Frame()
+	}
 	field, ok := tt.AccessByRole(ui.RoleTextField, "自定义编辑器")
 	if !ok {
-		t.Fatalf("missing custom editor input: %q", tt.Texts())
+		t.Fatal("missing input")
 	}
 	tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
 	tt.Frame()
 	tt.Type("/Applications/Nova.app")
 	tt.Frame()
-	if err := tt.Click("应用"); err != nil {
-		t.Fatal(err)
-	}
+	clickInDialogBody(t, tt, 900, 760, "应用")
 	tt.Frame()
 	if a.externalEditor != "/Applications/Nova.app" {
 		t.Fatalf("expected custom editor saved, got %q", a.externalEditor)
@@ -260,5 +266,199 @@ func TestStartAndReapEditorLauncherFailureAndNormalExit(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for launcher failure when grandchild holds stderr")
+	}
+}
+
+func TestExternalEditorDetectionAndWindowsPaths(t *testing.T) {
+	noPath := func(string) (string, error) { return "", errors.New("not found") }
+	winEnv := func(key string) string {
+		switch key {
+		case "LOCALAPPDATA":
+			return `C:\Users\alice\AppData\Local`
+		case "ProgramFiles":
+			return `C:\Program Files`
+		default:
+			return ""
+		}
+	}
+	winStat := func(p string) (os.FileInfo, error) {
+		switch p {
+		case `C:\Users\alice\AppData\Local\Programs\cursor\Cursor.exe`,
+			`C:\Program Files\Sublime Text\sublime_text.exe`,
+			`C:\Program Files\Notepad++\notepad++.exe`,
+			`C:\Users\alice\AppData\Local\JetBrains\Toolbox\scripts\goland.cmd`,
+			`C:\Users\alice\AppData\Local\Programs\WebStorm\bin\webstorm64.exe`:
+			return fakeFileInfo{dir: false}, nil
+		default:
+			return nil, os.ErrNotExist
+		}
+	}
+
+	installed := detectInstalledEditors("windows", `C:\Users\alice`, winEnv, winStat, noPath)
+	wantInstalled := []string{"cursor", "sublime", "notepadpp", "goland", "webstorm"}
+	if !slices.Equal(installed, wantInstalled) {
+		t.Fatalf("windows detectInstalledEditors = %v, want %v", installed, wantInstalled)
+	}
+
+	// Windows preset resolves standard install path without PATH.
+	plan, err := resolveEditorLaunchEnv("windows", `C:\Users\alice`, "cursor", `C:\work\demo-app`, winEnv, winStat, noPath)
+	if err != nil || plan.bin != `C:\Users\alice\AppData\Local\Programs\cursor\Cursor.exe` || !slices.Equal(plan.args, []string{`C:\work\demo-app`}) {
+		t.Fatalf("windows cursor install path: got (%+v, %v)", plan, err)
+	}
+
+	// Windows JetBrains Toolbox .cmd script runs via cmd.exe /d /c call.
+	plan, err = resolveEditorLaunchEnv("windows", `C:\Users\alice`, "goland", `C:\work\demo-app`, winEnv, winStat, noPath)
+	wantCmd := []string{"/d", "/c", "call", `C:\Users\alice\AppData\Local\JetBrains\Toolbox\scripts\goland.cmd`, `C:\work\demo-app`}
+	if err != nil || plan.bin != "cmd.exe" || !plan.isLauncher || !slices.Equal(plan.args, wantCmd) {
+		t.Fatalf("windows goland toolbox cmd: got (%+v, %v)", plan, err)
+	}
+
+	// macOS JetBrains Toolbox, CotEditor & Winc app bundle detection.
+	macStat := func(p string) (os.FileInfo, error) {
+		switch p {
+		case "/Users/alice/Applications/JetBrains Toolbox/GoLand.app",
+			"/Users/alice/Applications/JetBrains Toolbox/RustRover.app",
+			"/Applications/CotEditor.app",
+			"/Applications/winc.app":
+			return fakeFileInfo{dir: true}, nil
+		default:
+			return nil, os.ErrNotExist
+		}
+	}
+	macInstalled := detectInstalledEditors("darwin", "/Users/alice", nil, macStat, noPath)
+	if !slices.Equal(macInstalled, []string{"winc", "coteditor", "goland", "rustrover"}) {
+		t.Fatalf("darwin detectInstalledEditors = %v, want [winc coteditor goland rustrover]", macInstalled)
+	}
+	plan, err = resolveEditorLaunchEnv("darwin", "/Users/alice", "winc", "/work/demo-app", nil, macStat, noPath)
+	if err != nil || plan.bin != "open" || !slices.Equal(plan.args, []string{"-a", "/Applications/winc.app", "/work/demo-app"}) {
+		t.Fatalf("darwin winc preset: got (%+v, %v)", plan, err)
+	}
+	plan, err = resolveEditorLaunchEnv("darwin", "/Users/alice", "coteditor", "/work/demo-app/README.md", nil, macStat, noPath)
+	if err != nil || plan.bin != "open" || !slices.Equal(plan.args, []string{"-a", "/Applications/CotEditor.app", "/work/demo-app/README.md"}) {
+		t.Fatalf("darwin coteditor preset: got (%+v, %v)", plan, err)
+	}
+
+	// Menu options filter to installed editors once probed, while keeping an uninstalled active selection.
+	opts := editorMenuOptions([]string{"cursor", "zed"}, true, "goland")
+	var vals []string
+	for _, o := range opts {
+		vals = append(vals, o.value)
+	}
+	wantVals := []string{"", "cursor", "zed", "goland", customEditorChoice}
+	if !slices.Equal(vals, wantVals) {
+		t.Fatalf("editorMenuOptions = %v, want %v", vals, wantVals)
+	}
+}
+
+func TestCustomEditorArgumentsPlaceholderAndValidation(t *testing.T) {
+	noStat := func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
+	lookPath := func(name string) (string, error) {
+		switch name {
+		case "code":
+			return "/usr/local/bin/code", nil
+		case "ghostty":
+			return "/opt/homebrew/bin/ghostty", nil
+		case "open":
+			return "/usr/bin/open", nil
+		default:
+			return "", errors.New("missing")
+		}
+	}
+
+	// macOS command whose last argument ends with .app must fall through to command splitting.
+	plan, err := resolveEditorLaunchEnv("darwin", "/Users/alice", "open -a /Applications/Zed.app", "/work/demo-app/main.go", nil, noStat, lookPath)
+	if err != nil || plan.bin != "/usr/bin/open" || !slices.Equal(plan.args, []string{"-a", "/Applications/Zed.app", "/work/demo-app/main.go"}) {
+		t.Fatalf("darwin command ending in .app: got (%+v, %v)", plan, err)
+	}
+	if _, err := resolveEditorLaunchEnv("darwin", "/Users/alice", "/Applications/Missing.app", "/work/demo-app/main.go", nil, noStat, lookPath); err == nil || !strings.Contains(err.Error(), "未找到编辑器应用") {
+		t.Fatalf("missing mac app bundle should still report missing app error, got %v", err)
+	}
+
+	// Command with extra flags appends target path.
+	plan, err = resolveEditorLaunchEnv("darwin", "/Users/alice", "code --reuse-window", "/work/demo-app/main.go", nil, noStat, lookPath)
+	if err != nil || plan.bin != "/usr/local/bin/code" || !slices.Equal(plan.args, []string{"--reuse-window", "/work/demo-app/main.go"}) {
+		t.Fatalf("command with flags: got (%+v, %v)", plan, err)
+	}
+
+	// Command with {path} placeholder substitutes in place.
+	plan, err = resolveEditorLaunchEnv("darwin", "/Users/alice", "ghostty -e nvim {path}", "/work/demo-app/main.go", nil, noStat, lookPath)
+	if err != nil || plan.bin != "/opt/homebrew/bin/ghostty" || !slices.Equal(plan.args, []string{"-e", "nvim", "/work/demo-app/main.go"}) {
+		t.Fatalf("command with {path}: got (%+v, %v)", plan, err)
+	}
+
+	// Unquoted Windows path with spaces resolves verbatim without splitting.
+	winStat := func(p string) (os.FileInfo, error) {
+		if p == `C:\Program Files\Demo Editor\editor.exe` {
+			return fakeFileInfo{dir: false}, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	plan, err = resolveEditorLaunchEnv("windows", `C:\Users\alice`, `C:\Program Files\Demo Editor\editor.exe`, `C:\work\repo`, nil, winStat, lookPath)
+	if err != nil || plan.bin != `C:\Program Files\Demo Editor\editor.exe` || !slices.Equal(plan.args, []string{`C:\work\repo`}) {
+		t.Fatalf("unquoted windows path with spaces: got (%+v, %v)", plan, err)
+	}
+
+	// Quoted executable path with extra args.
+	plan, err = resolveEditorLaunchEnv("windows", `C:\Users\alice`, `"C:\Program Files\Demo Editor\editor.exe" --wait`, `C:\work\repo`, nil, winStat, lookPath)
+	if err != nil || plan.bin != `C:\Program Files\Demo Editor\editor.exe` || !slices.Equal(plan.args, []string{"--wait", `C:\work\repo`}) {
+		t.Fatalf("quoted windows path with args: got (%+v, %v)", plan, err)
+	}
+
+	// Unclosed quote returns clear error.
+	if _, err := resolveEditorLaunchEnv("darwin", "/Users/alice", `code "--wait`, "/work/repo", nil, noStat, lookPath); err == nil || !strings.Contains(err.Error(), "引号未闭合") {
+		t.Fatalf("expected unclosed quote error, got %v", err)
+	}
+
+	// Validation hints: bare command shows resolved path; missing command shows error; exact path shows no redundant hint.
+	hint, errMsg := validateCustomEditor("darwin", "/Users/alice", "code --reuse-window", nil, noStat, lookPath)
+	if errMsg != "" || hint != "/usr/local/bin/code" {
+		t.Fatalf("bare command validation: hint=%q err=%q", hint, errMsg)
+	}
+	hint, errMsg = validateCustomEditor("darwin", "/Users/alice", "nonexistent-editor", nil, noStat, lookPath)
+	if hint != "" || !strings.Contains(errMsg, "nonexistent-editor") {
+		t.Fatalf("missing command validation: hint=%q err=%q", hint, errMsg)
+	}
+	hint, errMsg = validateCustomEditor("windows", `C:\Users\alice`, `C:\Program Files\Demo Editor\editor.exe`, nil, winStat, lookPath)
+	if hint != "" || errMsg != "" {
+		t.Fatalf("exact path should not repeat itself: hint=%q err=%q", hint, errMsg)
+	}
+
+	// Display names strip suffixes and ignore flags.
+	if got := editorDisplayName("code --reuse-window"); got != "code" {
+		t.Fatalf("editorDisplayName(flags) = %q", got)
+	}
+	if got := editorDisplayName(`C:\Program Files\Demo Editor\editor.exe`); got != "editor" {
+		t.Fatalf("editorDisplayName(win exe) = %q", got)
+	}
+}
+
+func TestExternalEditorSettingsFilteredDropdownAndWarning(t *testing.T) {
+	a := &app{
+		externalEditor: "goland",
+		editorProbe: editorProbeState{
+			probed:    true,
+			installed: []string{"zed"},
+		},
+		settings: settingsState{open: true, page: settingsPageGeneral},
+	}
+	tt := ui.NewTester(a.view, 900, 760)
+	defer retireTester(tt)
+	tt.Frame()
+
+	// Uninstalled saved preset surfaces warning detail.
+	if !tt.HasText("未在本机找到") {
+		t.Fatalf("expected missing preset warning, got %q", tt.Texts())
+	}
+
+	clickControl(t, tt, "默认编辑器")
+	labels := tt.Menu()
+	// Should contain 系统默认, Zed (installed), GoLand (active selection), 自定义… — not uninstalled presets like Sublime Text.
+	if slices.Contains(labels, "Sublime Text") {
+		t.Fatalf("uninstalled preset should be hidden after probe: %v", labels)
+	}
+	for _, want := range []string{"系统默认", "Zed", "GoLand", "自定义…"} {
+		if !slices.Contains(labels, want) {
+			t.Fatalf("expected %q in filtered editor menu, got %v", want, labels)
+		}
 	}
 }

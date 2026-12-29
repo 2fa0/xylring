@@ -150,7 +150,7 @@ func executeOperation(ctx context.Context, d repoOperation) (string, error) {
 		args = []string{"reset", "--mixed", d.target}
 	case "硬重置":
 		args = []string{"reset", "--hard", d.target}
-	case "继续操作", "中止操作":
+	case "继续操作", "中止操作", "跳过操作":
 		state, e := operationState(ctx, dir)
 		if e != nil {
 			return "", e
@@ -158,9 +158,24 @@ func executeOperation(ctx context.Context, d repoOperation) (string, error) {
 		if state == "" || state != d.state {
 			return "", errors.New("仓库操作状态已变化，请重新打开")
 		}
-		flag := "--continue"
-		if d.action == "中止操作" {
+		var flag string
+		switch d.action {
+		case "继续操作":
+			hasUnmerged, ue := hasUnmergedEntries(ctx, dir)
+			if ue != nil {
+				return "", fmt.Errorf("检查工作区冲突失败：%w", ue)
+			}
+			if hasUnmerged {
+				return "", errWorktreeHasConflicts
+			}
+			flag = "--continue"
+		case "中止操作":
 			flag = "--abort"
+		case "跳过操作":
+			if !operationSupportsSkip(state) {
+				return "", errors.New("当前操作不支持跳过")
+			}
+			flag = "--skip"
 		}
 		args = []string{state, flag}
 	case "保存 Stash":

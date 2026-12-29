@@ -218,7 +218,7 @@ func TestSettingsDialogLayoutAndUnsavedEdits(t *testing.T) {
 		a.settings.global.fields[0].value = "Draft"
 		tt.Frame()
 		saveLobePreview(t, tt, "settings-git-"+strconv.Itoa(width))
-		for _, label := range []string{"应用", "放弃修改并关闭", "完成"} {
+		for _, label := range []string{"应用", "放弃修改并关闭"} {
 			node, ok := tt.AccessByRole(ui.RoleButton, label)
 			if !ok || node.Bounds.X < 0 || node.Bounds.X+node.Bounds.W > float32(width) {
 				t.Fatalf("clipped action %s: %+v", label, node.Bounds)
@@ -610,10 +610,7 @@ func TestSettingsRefsPositionSwitchesCommitColumns(t *testing.T) {
 		t.Fatalf("inline refs mode should keep badges and subject visible: %q", tt.Texts())
 	}
 
-	clickControl(t, tt, "引用位置")
-	if err := tt.ChooseMenuItem("图谱左侧"); err != nil {
-		t.Fatal(err)
-	}
+	clickInDialogBody(t, tt, 1100, 760, "图谱左侧")
 	tt.Frame()
 	if a.refsInline {
 		t.Fatal("choosing 图谱左侧 did not disable refsInline")

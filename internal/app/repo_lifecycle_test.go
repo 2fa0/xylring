@@ -49,9 +49,12 @@ func TestRepositoryDeletionAndReinitialization(t *testing.T) {
 			tab.query.ref = "refs/heads/main"
 			tab.commitMsg, tab.commitAmend = "keep my draft", true
 			tab.inspecting = tab.head
-			file := &fileDiffTab{id: 1}
-			tab.fileTabs = []*fileDiffTab{file}
-			tab.contentTab = 1
+			tab.nav.pushReview(
+				reviewSource{kind: reviewSourceCommit, to: tab.head},
+				reviewFileTarget{path: "a.go", view: reviewViewDiff},
+				reviewReadingPos{},
+				nil,
+			)
 			if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
 				t.Fatal(err)
 			}
@@ -61,8 +64,8 @@ func TestRepositoryDeletionAndReinitialization(t *testing.T) {
 				a.checkActiveRepo()
 			}
 			waitUpdates(t, updates, func() bool { return !tab.loading && !tab.checking })
-			if !tab.unavailable || len(tab.commits) != 0 || tab.inspecting != zeroHash || tab.hasMore || !file.closed || tab.commitAmend || tab.commitMsg != "keep my draft" {
-				t.Fatalf("stale repository state survived: unavailable=%v commits=%d err=%s", tab.unavailable, len(tab.commits), tab.err)
+			if !tab.unavailable || len(tab.commits) != 0 || tab.inspecting != zeroHash || tab.hasMore || tab.nav.mode != workspaceModeTimeline || tab.commitAmend || tab.commitMsg != "keep my draft" {
+				t.Fatalf("stale repository state survived: unavailable=%v commits=%d mode=%v err=%s", tab.unavailable, len(tab.commits), tab.nav.mode, tab.err)
 			}
 			tt := ui.NewTester(a.view, 1000, 700)
 			defer retireTester(tt)

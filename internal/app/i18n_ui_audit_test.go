@@ -60,17 +60,21 @@ func TestEnglishGraphAndDiffHaveNoChineseApplicationText(t *testing.T) {
 	}
 }
 
-func TestEnglishFileTabsAndImageBadgesHaveNoChineseApplicationText(t *testing.T) {
+func TestEnglishReviewTopBarAndImageBadgesHaveNoChineseApplicationText(t *testing.T) {
 	old := englishUI.Load()
 	englishUI.Store(true)
 	t.Cleanup(func() { englishUI.Store(old) })
 	tab := newTab(1, "/tmp/example")
-	tab.fileTabs = []*fileDiffTab{{id: 1, file: fileChange{path: "example.go"}, worktree: true}}
+	tab.nav.ensureInit(tab.path)
+	tab.nav.pushReview(reviewSource{kind: reviewSourceWorktree}, reviewFileTarget{
+		path: "example.go",
+		view: reviewViewDiff,
+	}, reviewReadingPos{}, nil)
 	a := &app{tabs: []*repoTab{tab}}
 	tt := ui.NewTester(func() {
-		a.fileTabBar(tab)
+		a.reviewTopBar(tab, a.reviewLayoutFor(900, tab))
 		a.renderImageCard("image", tr("新增图片"), "新增", s.Palette.Success, nil, false, nil)
-	}, 700, 500)
+	}, 900, 500)
 	defer retireTester(tt)
 	tt.Frame()
 	assertEnglishUITexts(t, tt)

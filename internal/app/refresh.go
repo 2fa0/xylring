@@ -292,6 +292,10 @@ func (a *app) checkActiveRepo() {
 				a.applyWorktree(t, dirty)
 				changed = true
 			}
+			// Events arriving while a refresh was in flight trigger one final coalesced re-check.
+			if t.fsWatchDirty || t.fsWatchGitMeta {
+				a.checkActiveRepo()
+			}
 		})
 	}()
 }
@@ -329,9 +333,19 @@ func (a *app) onMain(fn func()) {
 func (a *app) resetRepoHistory(t *repoTab) {
 	t.stopFSWatcher()
 	t.fsWatchDisabled, t.fsWatchDirty, t.fsWatchGitMeta = false, false, false
+	t.reviewed = nil
+	t.reviewedByCtx = nil
+	t.reviewStampCheckGen++
 	t.evictHistory()
+	t.history.cancelLoad()
+	t.history = reviewHistoryState{gen: t.history.gen + 1}
+	t.reader.cancelLoad()
+	t.reader.clearContent()
+	t.reader.loading = false
+	t.reader.targetKey = ""
+	t.reader.cache = nil
+	t.nav = newReviewNavState(t.path)
 	t.refWatch = nil
-	a.closeAllFileTabs(t)
 	if t.source != nil {
 		t.source.cancel()
 		t.source = nil
@@ -340,7 +354,6 @@ func (a *app) resetRepoHistory(t *repoTab) {
 	t.query = historyQuery{hideRemote: t.query.hideRemote}
 	t.searchText, t.locate, t.branchFilter = "", "", ""
 	t.searchSuggestOpen = false
-	t.clearPendingFileTab()
 	t.branch, t.operation, t.upstream = "", "", ""
 	t.head, t.diffFrom, t.diffTo = zeroHash, zeroHash, zeroHash
 	t.ahead, t.behind, t.hasUpstream = 0, 0, false

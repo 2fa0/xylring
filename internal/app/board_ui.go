@@ -975,20 +975,17 @@ func (a *app) sidebarBoardRow() {
 	isInactive := func() bool { return !isActive() }
 	row := ui.ButtonBase().Key("sidebar-board-nav").
 		Label(tr("看板")).
-		Style(style.Width(style.Fill), style.Padding(9, 12), style.Gap(9), style.Radius(8), style.Justify(style.Start), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Margin(0, 0, 6, 0)).
+		Style(style.Width(style.Fill), style.Padding(7, 10), style.Gap(9), style.Radius(7), style.Justify(style.Start), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Margin(0, 0, 2, 0)).
 		Style(colorMotion()).
 		Style(
-			style.BorderWidth(1),
-			style.BorderColor(style.Palette.Border.Alpha(0.55)),
-			style.Background(style.LightDark(style.RGBA(255, 255, 255, 0.78), style.RGBA(255, 255, 255, 0.04))),
+			style.Background(style.Transparent),
 			style.When(isActive,
-				style.Background(style.Palette.Accent.Alpha(0.14)),
-				style.BorderColor(style.Palette.Accent.Alpha(0.4)),
-				style.Hover(style.Background(style.Palette.Accent.Alpha(0.18))),
-				style.Pressed(style.Background(style.Palette.Accent.Alpha(0.22))),
+				style.Background(style.Palette.Accent.Alpha(0.12)),
+				style.Hover(style.Background(style.Palette.Accent.Alpha(0.16))),
+				style.Pressed(style.Background(style.Palette.Accent.Alpha(0.20))),
 			),
 			style.When(isInactive,
-				style.Hover(style.Background(style.Palette.SurfaceHover)),
+				style.Hover(style.Background(style.LightDark(style.RGBA(15, 23, 42, 0.045), style.RGBA(255, 255, 255, 0.05)))),
 				style.Pressed(style.Background(style.Palette.SurfacePressed)),
 			),
 		)
@@ -1000,7 +997,7 @@ func (a *app) sidebarBoardRow() {
 			style.When(isActive, style.TextColor(style.Palette.Accent)),
 		)
 		ui.Text(tr("看板")).Style(
-			style.FontSize(13.5), style.FontWeight(500), style.TextColor(style.Palette.Text),
+			style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text),
 			style.Grow(1), style.MinWidth(0), style.SingleLine(true),
 			style.When(isActive, style.FontWeight(600), style.TextColor(style.Palette.Accent)),
 		)
@@ -1207,10 +1204,7 @@ func (a *app) boardScreen() {
 		a.board.wallMeasure = ui.NewSignal(uint64(0))
 	}
 	t := c.Theme()
-	canvasBg := style.Hex("#F4F3EF")
-	if t.Dark {
-		canvasBg = style.Hex("#111215")
-	}
+	canvasBg := paletteForTheme(t).canvasBg
 	dotCol := style.RGBA(15, 23, 42, 0.045)
 	if t.Dark {
 		dotCol = style.RGBA(255, 255, 255, 0.032)

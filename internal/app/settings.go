@@ -21,9 +21,12 @@ type appPreferences struct {
 	RefsSeparate     bool   `json:"refs_separate,omitempty"`
 	IgnoreWhitespace bool   `json:"ignore_whitespace,omitempty"`
 	Wrap             bool   `json:"diff_wrap,omitempty"`
+	Connectors       bool   `json:"diff_connectors,omitempty"`
 	AutoFetch        string `json:"auto_fetch,omitempty"`
 	GitExecutable    string `json:"git_executable,omitempty"`
 	ExternalEditor   string `json:"external_editor,omitempty"`
+	ExternalTerminal string `json:"external_terminal,omitempty"`
+	CLIAgent         string `json:"cli_agent,omitempty"`
 	UIFont           string `json:"ui_font,omitempty"`
 	MonoFont         string `json:"mono_font,omitempty"`
 }
@@ -38,20 +41,21 @@ const (
 
 // TODO(mygo 1.0): ui.Element is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 type settingsState struct {
-	open          bool
-	confirmClose  bool
-	customEditor  bool
-	page          int
-	repo          string
-	gen           int
-	navHandles    [5]ui.Element
-	global, local gitSettingsScope
+	open           bool
+	confirmClose   bool
+	customEditor   bool
+	customCLIAgent bool
+	page           int
+	repo           string
+	gen            int
+	navHandles     [5]ui.Element
+	global, local  gitSettingsScope
 }
 
 var autoFetchOptions = []configOption{{"off", "关闭"}, {"2", "每 2 分钟"}, {"5", "每 5 分钟"}, {"10", "每 10 分钟"}, {"15", "每 15 分钟"}}
 
 func (a *app) preferences() appPreferences {
-	return appPreferences{RestoreDisabled: a.restoreDisabled, FileView: a.fileView, DiffLayout: a.diffLayout, RefsSeparate: !a.refsInline, IgnoreWhitespace: a.diffIgnoreWhitespace, Wrap: a.diffWrap, AutoFetch: a.autoFetch, Language: a.language, GitExecutable: a.gitExecutable, ExternalEditor: a.externalEditor, UIFont: a.uiFont, MonoFont: a.monoFont}
+	return appPreferences{RestoreDisabled: a.restoreDisabled, FileView: a.fileView, DiffLayout: a.diffLayout, RefsSeparate: !a.refsInline, IgnoreWhitespace: a.diffIgnoreWhitespace, Wrap: a.diffWrap, Connectors: a.diffConnectors, AutoFetch: a.autoFetch, Language: a.language, GitExecutable: a.gitExecutable, ExternalEditor: a.externalEditor, ExternalTerminal: a.externalTerminal, CLIAgent: a.cliAgent, UIFont: a.uiFont, MonoFont: a.monoFont}
 }
 func (a *app) autoFetchDelay(path string) time.Duration {
 	value := a.autoFetch
@@ -101,16 +105,23 @@ func (a *app) openSettingsPage(page int) {
 		return
 	}
 	a.settingsNavFocus = false
-	a.settings = settingsState{open: true, page: page, gen: a.settings.gen + 1, customEditor: isCustomEditorValue(a.externalEditor)}
+	a.settings = settingsState{open: true, page: page, gen: a.settings.gen + 1, customEditor: isCustomEditorValue(a.externalEditor), customCLIAgent: isCustomCLIAgentValue(a.cliAgent)}
 	a.gitPathDraft = a.gitExecutable
 	if a.settings.customEditor {
 		a.editorPathDraft = a.externalEditor
 	} else {
 		a.editorPathDraft = ""
 	}
+	if a.settings.customCLIAgent {
+		a.cliAgentDraft = a.cliAgent
+	} else {
+		a.cliAgentDraft = ""
+	}
 	if t := a.activeTab(); t != nil && !t.unavailable {
 		a.settings.repo = t.path
 	}
+	a.probeInstalledEditors()
+	a.probeInstalledTerminalsAndCLIs()
 }
 func (a *app) settingsScope(local bool) *gitSettingsScope {
 	if local {
@@ -304,17 +315,31 @@ func (a *app) editorPathDraftDirty() bool {
 	return trimmed != a.externalEditor
 }
 
+func (a *app) cliAgentDraftDirty() bool {
+	if !a.settings.customCLIAgent && !isCustomCLIAgentValue(a.cliAgent) {
+		return false
+	}
+	trimmed := strings.TrimSpace(a.cliAgentDraft)
+	if !isCustomCLIAgentValue(a.cliAgent) {
+		return trimmed != ""
+	}
+	return trimmed != a.cliAgent
+}
+
 func (a *app) settingsHasUnsavedEdits() bool {
-	return gitSettingsDirty(&a.settings.global) || gitSettingsDirty(&a.settings.local) || a.gitPathDraftDirty() || a.editorPathDraftDirty()
+	return gitSettingsDirty(&a.settings.global) || gitSettingsDirty(&a.settings.local) || a.gitPathDraftDirty() || a.editorPathDraftDirty() || a.cliAgentDraftDirty()
 }
 
 func (a *app) settingsSnapshot() settingsView {
 	d := &a.settings
 	return settingsView{
-		open: d.open, confirm: d.confirmClose, editor: d.customEditor, dirty: a.settingsHasUnsavedEdits(),
+		open: d.open, confirm: d.confirmClose, editor: d.customEditor, customCLIAgent: d.customCLIAgent, dirty: a.settingsHasUnsavedEdits(),
 		globalDirty: gitSettingsDirty(&d.global), localDirty: gitSettingsDirty(&d.local),
 		globalEmpty: gitSettingsHasEmptyOverride(&d.global), localEmpty: gitSettingsHasEmptyOverride(&d.local),
-		page: d.page, generation: d.gen, prefs: a.preferences(), appearance: a.themeMode,
+		page: d.page, generation: d.gen, editorProbeGen: a.editorProbe.gen, editorDraft: a.editorPathDraft,
+		terminalProbeGen: a.terminalProbe.gen, cliAgentProbeGen: a.cliAgentProbe.gen, cliAgentDraft: a.cliAgentDraft,
+		prefs: a.preferences(), appearance: a.themeMode,
+		lightTheme: a.lightTheme, darkTheme: a.darkTheme,
 		global: dialogView{busy: d.global.busy, preparing: !d.global.loaded, count: len(d.global.fields), error: d.global.err, detail: d.global.notice},
 		local:  dialogView{busy: d.local.busy, preparing: !d.local.loaded, count: len(d.local.fields), error: d.local.err, detail: d.local.notice},
 	}
@@ -335,6 +360,11 @@ func (a *app) closeSettings(discard bool) {
 			if d.customEditor {
 				a.editorPathDraft = a.externalEditor
 			}
+			d.customCLIAgent = isCustomCLIAgentValue(a.cliAgent)
+			a.cliAgentDraft = ""
+			if d.customCLIAgent {
+				a.cliAgentDraft = a.cliAgent
+			}
 		}
 		d.confirmClose, d.open = false, false
 	}
@@ -346,7 +376,7 @@ func (a *app) settingsModal() {
 	if !d.open {
 		return
 	}
-	generalDirty := a.editorPathDraftDirty()
+	generalDirty := a.editorPathDraftDirty() || a.cliAgentDraftDirty()
 	globalDirty := gitSettingsDirty(&d.global) || a.gitPathDraftDirty()
 	localDirty := gitSettingsDirty(&d.local)
 	dirty := generalDirty || globalDirty || localDirty
@@ -357,6 +387,28 @@ func (a *app) settingsModal() {
 		{page: settingsPageGit, key: "settings-nav-git", label: "Git", icon: iconGitBranch, dirty: globalDirty, handle: &d.navHandles[2]},
 		{page: settingsPageProject, key: "settings-nav-project", label: "当前项目", icon: iconFolderGit, dirty: localDirty, handle: &d.navHandles[3]},
 		{page: settingsPageDataAbout, key: "settings-nav-data", label: "数据与关于", icon: iconKanban, handle: &d.navHandles[4]},
+	}
+	var footer func()
+	if dirty || d.page == settingsPageGit || d.page == settingsPageProject {
+		footer = func() {
+			dirty = a.settingsHasUnsavedEdits()
+			ui.Box().Style(style.Grow(1))
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+			if dirty {
+				// TODO(mygo 1.0): this handler changes discard, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				ui.Button(tr("放弃修改并关闭")).Key("settings-discard").Disabled(busy).OnClick(func() {
+					a.closeSettings(true)
+				})
+			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+			if d.page == settingsPageGit || d.page == settingsPageProject {
+				local := d.page == settingsPageProject
+				s := a.settingsScope(local)
+				ui.PrimaryButton(tr("应用")).Key("settings-apply").Disabled(busy || a.settingsGitWriteBlocked() || !s.loaded || !gitSettingsDirty(s) || gitSettingsHasEmptyOverride(s)).OnClick(func() {
+					a.loadSettingsGit(local, true)
+				})
+			}
+		}
 	}
 	// TODO(mygo 1.0): settingsDialog no longer takes a context: give the key to the element it makes with .Key
 	a.settingsDialog(tr("设置"), settingsModalWidth, settingsModalHeight, busy, &d.page, navItems, func() {
@@ -389,29 +441,7 @@ func (a *app) settingsModal() {
 		case settingsPageDataAbout:
 			a.dataAboutSettings()
 		}
-	}, func() {
-		dirty = a.settingsHasUnsavedEdits()
-		ui.Box().Style(style.Grow(1))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if dirty {
-			// TODO(mygo 1.0): this handler changes discard, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-			ui.Button(tr("放弃修改并关闭")).Key("settings-discard").Disabled(busy).OnClick(func() {
-				a.closeSettings(true)
-			})
-		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if d.page == settingsPageGit || d.page == settingsPageProject {
-			local := d.page == settingsPageProject
-			s := a.settingsScope(local)
-			ui.PrimaryButton(tr("应用")).Key("settings-apply").Disabled(busy || a.settingsGitWriteBlocked() || !s.loaded || !gitSettingsDirty(s) || gitSettingsHasEmptyOverride(s)).OnClick(func() {
-				a.loadSettingsGit(local, true)
-			})
-		}
-		// TODO(mygo 1.0): this handler changes visible, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-		ui.Button(tr("完成")).Key("settings-close").Disabled(busy || dirty).OnClick(func() {
-			a.closeSettings(false)
-		})
-	})
+	}, footer)
 }
 
 func (a *app) generalSettings() {
@@ -421,9 +451,19 @@ func (a *app) generalSettings() {
 				[]configOption{{"", "跟随系统"}, {"zh-Hans", "简体中文"}, {"en", "English"}}, a.setLanguage)
 		},
 		func() {
-			a.settingsChoiceRow("settings-theme", "外观", "", a.themeMode,
+			a.settingsSegmentedRow("settings-theme", "外观", a.themeMode,
 				[]configOption{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}},
 				a.setThemeMode)
+		},
+		func() {
+			settingsThemeSwatchRow("settings-light-theme", "浅色主题", normalizeLightThemeID(a.lightTheme),
+				lightThemePresets,
+				a.setLightTheme)
+		},
+		func() {
+			settingsThemeSwatchRow("settings-dark-theme", "深色主题", normalizeDarkThemeID(a.darkTheme),
+				darkThemePresets,
+				a.setDarkTheme)
 		},
 	}
 	if fontSettingsEnabled() {
@@ -464,6 +504,8 @@ func (a *app) generalSettings() {
 	}
 	startupRows = append(startupRows, a.editorSettingsRows()...)
 	settingsSection("settings-startup", "启动与工具", startupRows...)
+	terminalRows := append(a.terminalSettingsRows(), a.cliAgentSettingsRows()...)
+	settingsSection("settings-terminal", "终端", terminalRows...)
 }
 
 func (a *app) diffSettings() {
@@ -473,18 +515,21 @@ func (a *app) diffSettings() {
 			if a.refsInline {
 				value = "1"
 			}
-			a.settingsChoiceRow("settings-refs-position", "引用位置", "", value,
+			settingsPreviewChoiceRow("settings-refs-position", "引用位置", value,
 				[]configOption{{"1", "描述行内"}, {"0", "图谱左侧"}},
+				drawThumbRefs,
 				func(v string) { a.refsInline = v == "1" })
 		},
 		func() {
-			a.settingsChoiceRow("settings-diff-layout", "默认差异视图", "", strconv.Itoa(a.diffLayout),
+			settingsPreviewChoiceRow("settings-diff-layout", "默认差异视图", strconv.Itoa(a.diffLayout),
 				[]configOption{{"0", "左右对照"}, {"1", "统一视图"}},
+				drawThumbDiffLayout,
 				func(v string) { a.diffLayout, _ = strconv.Atoi(v) })
 		},
 		func() {
-			a.settingsChoiceRow("settings-file-view", "默认文件视图", "", strconv.Itoa(a.fileView),
+			settingsPreviewChoiceRow("settings-file-view", "默认文件视图", strconv.Itoa(a.fileView),
 				[]configOption{{"0", "列表"}, {"1", "目录树"}},
+				drawThumbFileView,
 				func(v string) { a.fileView, _ = strconv.Atoi(v) })
 		},
 	)
@@ -498,6 +543,9 @@ func (a *app) diffSettings() {
 		},
 		func() {
 			settingsSwitchRow("settings-diff-wrap", "差异默认折行", "", &a.diffWrap, false, nil)
+		},
+		func() {
+			settingsSwitchRow("settings-diff-connectors", "并排差异显示连接带", "", &a.diffConnectors, false, nil)
 		},
 	)
 }
@@ -518,10 +566,20 @@ func (a *app) aboutSettings() {
 	settingsSection("settings-about", "关于",
 		func() {
 			settingsRow("settings-about-repo", func() {
-				settingsName("项目主页")
-				// 地址本身就是链接，去掉协议头就短到不用悬停也能读全。
-				ui.Link(strings.TrimPrefix(projectURL, "https://"), projectURL).Key("settings-about-url").
-					Style(style.FontSize(12), style.SingleLine(true), style.MinWidth(0))
+				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(36), style.Height(36), style.Radius(10),
+						style.Background(style.Palette.Accent.Alpha(0.11)),
+						style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.2)),
+						style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+						ui.Icon(iconTreeRings).Style(style.Width(20), style.Height(20), style.TextColor(style.Palette.Accent))
+					})
+					ui.Column().Style(style.Gap(2), style.MinWidth(0)).Children(func() {
+						settingsName("项目主页")
+						// 地址本身就是链接，去掉协议头就短到不用悬停也能读全。
+						ui.Link(strings.TrimPrefix(projectURL, "https://"), projectURL).Key("settings-about-url").
+							Style(style.FontSize(12), style.SingleLine(true), style.MinWidth(0))
+					})
+				})
 			}, func() {
 				paneIconButton("settings-about-star", "在 GitHub 上点 Star", iconStar).OnClick(func() {
 					c.OpenURL(projectURL)
@@ -645,8 +703,8 @@ func (a *app) projectSettings() {
 		return
 	}
 
-	ui.Row().Key("project-path").Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(8), style.Align(style.Center), style.Radius(8), style.Background(style.Palette.
-		Surface), style.BorderWidth(1), style.BorderColor(style.Palette.
+	pal := paletteForTheme(ui.Current().Theme())
+	ui.Row().Key("project-path").Style(style.Width(style.Fill), style.Padding(10, 14), style.Gap(8), style.Align(style.Center), style.Radius(10), style.Background(pal.cardBg), style.BorderWidth(1), style.BorderColor(style.Palette.
 		Border)).Children(func() {
 		ui.Icon(iconFolder).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		ui.Text(homePath(d.repo)).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).Tooltip(d.repo)

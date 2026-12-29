@@ -68,8 +68,7 @@ func TestSearchEntireHistory(t *testing.T) {
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	a.loadMore(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
-	a.openCommitDiff(tab, len(tab.commits)-1)
-	waitUpdates(t, updates, func() bool { return !tab.compareLoading && !tab.diffLoading })
+	selectTimelineFileForTest(t, a, tab, len(tab.commits)-1, updates)
 	originalHash, originalDiff := tab.inspecting, tab.diff
 	tab.searchText = "later 0"
 	a.searchHistory(tab)
@@ -136,6 +135,23 @@ func drainUpdates(updates <-chan func()) {
 		default:
 			return
 		}
+	}
+}
+
+// Set up the timeline Inspector with an existing cached diff. Activating a
+// commit instead would navigate away from the timeline into full-width review.
+func selectTimelineFileForTest(t *testing.T, a *app, tab *repoTab, row int, updates <-chan func()) {
+	t.Helper()
+	a.selectCommit(tab, row)
+	waitUpdates(t, updates, func() bool { return !tab.compareLoading })
+	if len(tab.compareFiles) == 0 {
+		t.Fatalf("expected changed files for row %d: %s", row, tab.compareErr)
+	}
+	tab.fileSel = 0
+	a.loadFileDiff(tab, 0)
+	waitUpdates(t, updates, func() bool { return !tab.diffLoading })
+	if tab.nav.mode != workspaceModeTimeline {
+		t.Fatal("unexpected review activation")
 	}
 }
 
@@ -246,11 +262,24 @@ func TestBranchVisibilityControl(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 	}
-	click("本地分支")
+	clickScope := func(label string) {
+		t.Helper()
+		if err := tt.Click("筛选分支"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		waitUpdates(t, updates, func() bool { return !tab.loading })
+		tt.Frame()
+		tt.Frame()
+	}
+	clickScope("本地分支")
 	if !tab.query.hideRemote || len(tab.commits) != 2 || tt.HasText("remote only") {
 		t.Fatalf("local scope includes remote history: %+v, %q", tab.query, tt.Texts())
 	}
-	click("全部分支")
+	clickScope("全部分支")
 	if tab.query.hideRemote || len(tab.commits) != 3 || !tt.HasText("remote only") {
 		t.Fatalf("all branches did not include remote history: %+v, %q", tab.query, tt.Texts())
 	}
@@ -263,9 +292,13 @@ func TestBranchVisibilityControl(t *testing.T) {
 	if tab.query.ref != "refs/remotes/origin/remote-only" || len(tab.commits) != 1 {
 		t.Fatalf("remote branch filter not applied: %+v", tab.query)
 	}
-	click("本地分支")
+	clickScope("本地分支")
 	if !tab.query.hideRemote || tab.query.ref != "" || len(tab.commits) != 2 || tt.HasText("remote only") {
 		t.Fatalf("local scope retained remote filter: %+v, %q", tab.query, tt.Texts())
+	}
+	click("筛选分支")
+	if err := tt.Focus("本地分支"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyRight)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
@@ -277,7 +310,7 @@ func TestBranchVisibilityControl(t *testing.T) {
 	a.searchHistory(tab)
 	waitUpdates(t, updates, func() bool { return !tab.loading })
 	tt.Frame()
-	click("本地分支")
+	clickScope("本地分支")
 	if len(tab.commits) != 0 || tab.query.term != "only" {
 		t.Fatalf("switching scope lost search: %+v", tab.query)
 	}

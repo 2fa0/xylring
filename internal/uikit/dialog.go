@@ -29,8 +29,13 @@ func OpenEditorDialog(win *mygo.Window) ([]string, error) {
 		Parent: win,
 		Title:  i18n.Tr("选择默认编辑器"),
 	}
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		opts.DefaultPath = "/Applications"
+	case "windows":
+		opts.Filters = []mygo.FileFilter{
+			{Name: i18n.Tr("应用程序"), Extensions: []string{"exe", "cmd", "bat"}},
+		}
 	}
 	return mygo.Dialog.Open(opts)
 }

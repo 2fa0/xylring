@@ -35,11 +35,9 @@ func TestMemoryReportDeduplicatesAcrossReposAndTracksSnapshotPeak(t *testing.T) 
 
 	tabB := newTab(2, "/repo-b")
 	tabB.historyBytes = 5 << 20
-	tabB.fileTabs = []*fileDiffTab{{
-		fullContent: editor.State{Buffer: sharedBuf},
-		source:      sharedSource,
-		fullImage:   sharedImg,
-	}}
+	tabB.diff = &editor.DiffState{Old: sharedBuf, New: sharedBuf}
+	tabB.diffSource = sharedSource
+	tabB.imageDiff = &imageDiff{old: sharedImg, new: sharedImg}
 
 	a := &app{tabs: []*repoTab{tabA, tabB}, active: 0}
 	a.ensureRepoSearch().matches.Set([]repoSearchMatch{{Path: "a.go", Line: 1, Text: "needle"}})
@@ -64,18 +62,6 @@ func TestMemoryReportDeduplicatesAcrossReposAndTracksSnapshotPeak(t *testing.T) 
 	if rep.SearchAndOther == 0 {
 		t.Fatal("expected SearchAndOther > 0")
 	}
-
-	resetSnapshotPeak()
-	payload := bytes.Repeat([]byte("s"), 1<<20)
-	p, err := writeFileTabSnapshot(fileTabSnapshot{New: payload})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(p)
-	inFlight, peak := snapshotMemoryStats()
-	if inFlight != 0 || peak < int64(len(payload)) {
-		t.Fatalf("snapshot stats mismatch: inFlight=%d peak=%d wantPeak>=%d", inFlight, peak, len(payload))
-	}
 }
 
 func TestTieredEvictionOrderPreservesVisibleImagesAndSearch(t *testing.T) {
@@ -92,16 +78,8 @@ func TestTieredEvictionOrderPreservesVisibleImagesAndSearch(t *testing.T) {
 	hidImg.width, hidImg.height = 3000, 3000
 
 	active := newTab(1, "/active")
-	active.contentTab = 0
 	active.imageDiff = &imageDiff{new: visImg}
 	active.historyBack = &historyLocation{imageDiff: &imageDiff{new: hidImg}}
-
-	backed := &fileDiffTab{
-		backing:     "/tmp/dummy-exists",
-		fullContent: editor.State{Buffer: editor.NewBuffer("cached text")},
-		source:      &fileDiffSource{new: bytes.Repeat([]byte("b"), 49<<20)},
-	}
-	active.fileTabs = []*fileDiffTab{backed}
 
 	a := &app{tabs: []*repoTab{active}, active: 0}
 	search := a.ensureRepoSearch()
@@ -131,75 +109,18 @@ func TestTieredEvictionOrderPreservesVisibleImagesAndSearch(t *testing.T) {
 	if hidImg.img == nil {
 		t.Fatal("hidden image failed to re-decode from raw data")
 	}
-	// Already-backed hidden file tab releases content immediately without spilling.
-	if !backed.evicted || backed.source != nil || backed.fullContent.Buffer != nil {
-		t.Fatal("already-backed hidden file tab was not released")
-	}
 
-	// Inactive tab's backed file tab is released and historyBack.source is cleared when DiffAndFiles > 48 MiB.
+	// Inactive tab's historyBack.source is cleared when DiffAndFiles > 48 MiB.
 	inactive := newTab(2, "/inactive")
-	inactiveBacked := &fileDiffTab{
-		backing: "/tmp/inactive-dummy",
-		source:  &fileDiffSource{new: bytes.Repeat([]byte("i"), 49<<20)},
-	}
-	inactive.fileTabs = []*fileDiffTab{inactiveBacked}
+	inactive.diffSource = &fileDiffSource{new: bytes.Repeat([]byte("i"), 49<<20)}
 	inactive.historyBack = &historyLocation{
 		diff:   &editor.DiffState{},
 		source: &fileDiffSource{new: []byte("stale source")},
 	}
 	a.tabs = append(a.tabs, inactive)
 	a.trimInactiveHistory()
-	if !inactiveBacked.evicted || inactiveBacked.source != nil {
-		t.Fatal("inactive already-backed file tab was not released under diff budget")
-	}
 	if inactive.historyBack.diff != nil || inactive.historyBack.source != nil {
 		t.Fatal("inactive historyBack diff/source was not released under diff budget")
-	}
-
-	// Large image alone (Images > 24 MiB, DiffAndFiles <= 48 MiB) must NOT spill active text tabs.
-	bigImg, err := decodeImageInfo(pngBytes, "big.png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bigImg.width, bigImg.height = 3000, 3000
-	textFT := &fileDiffTab{
-		file:        fileChange{path: "keep.txt", status: "M"},
-		fullContent: editor.State{Buffer: editor.NewBuffer("small text")},
-	}
-	imgOnlyActive := newTab(3, "/img-only")
-	imgOnlyActive.contentTab = 0
-	imgOnlyActive.imageDiff = &imageDiff{new: bigImg}
-	imgOnlyActive.fileTabs = []*fileDiffTab{textFT}
-	imgApp := &app{tabs: []*repoTab{imgOnlyActive}, active: 0}
-	imgApp.trimInactiveHistory()
-	if textFT.cachePending || textFT.evicted {
-		t.Fatal("large image wrongly triggered text file tab spill when DiffAndFiles is under budget")
-	}
-}
-
-func TestSnapshotWriteFailurePreservesContent(t *testing.T) {
-	badDir := filepath.Join(t.TempDir(), "does-not-exist", "nested")
-	t.Setenv("TMPDIR", badDir)
-
-	repo := newTab(1, "/repo")
-	origSrc := &fileDiffSource{old: []byte("old\n"), new: []byte("new\n"), note: "kept"}
-	origDiff, _ := prepareDiff(origSrc.old, origSrc.new, "a.txt")
-	ft := &fileDiffTab{
-		file:   fileChange{path: "a.txt", status: "M"},
-		source: origSrc,
-		diff:   origDiff,
-		note:   "kept",
-	}
-	repo.fileTabs = []*fileDiffTab{ft}
-	updates := make(chan func(), 8)
-	a := &app{tabs: []*repoTab{repo}, active: 0, dispatch: func(fn func()) { updates <- fn }}
-	a.spillFileTabs(repo)
-	waitUpdates(t, updates, func() bool { return !ft.cachePending })
-	if ft.evicted || ft.backing != "" || ft.source != origSrc || ft.diff != origDiff {
-		t.Fatalf("snapshot write failure dropped tab content: evicted=%v backing=%q", ft.evicted, ft.backing)
-	}
-	if !strings.Contains(repo.notice, "暂存文件快照失败") {
-		t.Fatalf("expected failure notice, got %q", repo.notice)
 	}
 }
 
@@ -305,7 +226,6 @@ func TestMemoryChurnEvaluation(t *testing.T) {
 	bigText := strings.Repeat("0123456789abcdef\n", 256*1024) // ~4.25 MiB
 
 	for round := 1; round <= 3; round++ {
-		resetSnapshotPeak()
 		var tabs []*repoTab
 		for i := range 4 {
 			tab := newTab(i+1, t.TempDir())
@@ -317,13 +237,8 @@ func TestMemoryChurnEvaluation(t *testing.T) {
 				t.Fatal(err)
 			}
 			buf := editor.NewBuffer(bigText)
-			ft := &fileDiffTab{
-				file:        fileChange{path: "big.txt", status: "M"},
-				fullFile:    true,
-				fullContent: editor.State{Buffer: buf},
-				imageDiff:   &imageDiff{new: img},
-			}
-			tab.fileTabs = []*fileDiffTab{ft}
+			tab.reader.sourceState = editor.State{Buffer: buf}
+			tab.reader.imageDiff = &imageDiff{new: img}
 			tab.imageDiff = &imageDiff{new: img}
 			tabs = append(tabs, tab)
 		}
@@ -331,44 +246,11 @@ func TestMemoryChurnEvaluation(t *testing.T) {
 		a := &app{tabs: tabs, active: len(tabs) - 1, dispatch: func(fn func()) { updates <- fn }}
 		before := a.memoryReport()
 		a.trimInactiveHistory()
-		deadline := time.After(5 * time.Second)
-	drain:
-		for {
-			allDone := true
-			for _, tab := range tabs[:len(tabs)-1] {
-				for _, ft := range tab.fileTabs {
-					if ft.cachePending {
-						allDone = false
-					}
-				}
-			}
-			if allDone {
-				break
-			}
-			select {
-			case fn := <-updates:
-				fn()
-			case <-deadline:
-				break drain
-			}
-		}
 		after := a.memoryReport()
-
-		// Measure reopening one evicted file tab.
-		reopenTab := tabs[0]
-		reopenFT := reopenTab.fileTabs[0]
-		reopenStart := time.Now()
-		if reopenFT.evicted && reopenFT.backing != "" {
-			a.active = 0
-			reopenTab.contentTab = 1
-			a.restoreFileTab(reopenTab, reopenFT)
-			waitUpdates(t, updates, func() bool { return reopenFT.fullContent.Buffer != nil })
-		}
-		reopenDur := time.Since(reopenStart)
 
 		// Close all tabs and force GC to measure retained live heap and RSS.
 		for _, tab := range tabs {
-			a.closeAllFileTabs(tab)
+			tab.reader.clearContent()
 			tab.evictHistory()
 		}
 		a.tabs = nil
@@ -379,12 +261,10 @@ func TestMemoryChurnEvaluation(t *testing.T) {
 		runtime.ReadMemStats(&ms)
 		rss := currentProcessRSSBytes()
 
-		t.Logf("round=%d beforeTotal=%.1fMiB(inactive=%.1fMiB diff=%.1fMiB img=%.1fMiB) afterTotal=%.1fMiB(inactive=%.1fMiB diff=%.1fMiB img=%.1fMiB) snapPeak=%.1fMiB reopen=%s liveHeap=%.1fMiB rss=%.1fMiB",
+		t.Logf("round=%d beforeTotal=%.1fMiB(inactive=%.1fMiB diff=%.1fMiB img=%.1fMiB) afterTotal=%.1fMiB(inactive=%.1fMiB diff=%.1fMiB img=%.1fMiB) liveHeap=%.1fMiB rss=%.1fMiB",
 			round,
 			float64(before.Total())/(1<<20), float64(before.InactiveRepos)/(1<<20), float64(before.DiffAndFiles)/(1<<20), float64(before.Images)/(1<<20),
 			float64(after.Total())/(1<<20), float64(after.InactiveRepos)/(1<<20), float64(after.DiffAndFiles)/(1<<20), float64(after.Images)/(1<<20),
-			float64(after.SnapshotPeak)/(1<<20),
-			reopenDur,
 			float64(ms.HeapAlloc)/(1<<20),
 			float64(rss)/(1<<20),
 		)

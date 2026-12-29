@@ -31,23 +31,28 @@ type savedProvenance struct {
 	Attribution  string `json:"Attribution,omitempty"`
 }
 type savedSession struct {
-	Preferences       *appPreferences            `json:"preferences,omitempty"`
-	RepoAutoFetch     map[string]string          `json:"repo_auto_fetch,omitempty"`
-	RepoColors        map[string]string          `json:"repo_colors,omitempty"`
-	RepoGroupByColor  bool                       `json:"repo_group_by_color,omitempty"`
-	CommitColumns     map[string]bool            `json:"commit_columns,omitempty"`
-	RepoCommitColumns map[string]map[string]bool `json:"repo_commit_columns,omitempty"`
-	ThemeMode         string                     `json:"theme_mode,omitempty"`
-	RingSkipNotice    bool                       `json:"ring_skip_notice,omitempty"`
-	RecentProvenance  []savedProvenance          `json:"recent_provenance,omitempty"`
-	Repos             []savedRepo
-	RecoveredDrafts   []savedRepo `json:"recovered_drafts,omitempty"`
-	Active            string
-	RepoOrder         []string `json:"repo_order,omitempty"`
-	Found             []string `json:"found,omitempty"`
-	FoundFrom         string   `json:"found_from,omitempty"`
-	BoardSort         string   `json:"board_sort,omitempty"`
-	BoardDrawerWidth  float32  `json:"board_drawer_width,omitempty"`
+	Preferences         *appPreferences            `json:"preferences,omitempty"`
+	RepoAutoFetch       map[string]string          `json:"repo_auto_fetch,omitempty"`
+	RepoColors          map[string]string          `json:"repo_colors,omitempty"`
+	RepoGroupByColor    bool                       `json:"repo_group_by_color,omitempty"`
+	CommitColumns       map[string]bool            `json:"commit_columns,omitempty"`
+	RepoCommitColumns   map[string]map[string]bool `json:"repo_commit_columns,omitempty"`
+	ThemeMode           string                     `json:"theme_mode,omitempty"`
+	LightTheme          string                     `json:"light_theme,omitempty"`
+	DarkTheme           string                     `json:"dark_theme,omitempty"`
+	RingSkipNotice      bool                       `json:"ring_skip_notice,omitempty"`
+	RecentProvenance    []savedProvenance          `json:"recent_provenance,omitempty"`
+	Repos               []savedRepo
+	RecoveredDrafts     []savedRepo `json:"recovered_drafts,omitempty"`
+	Active              string
+	RepoOrder           []string `json:"repo_order,omitempty"`
+	Found               []string `json:"found,omitempty"`
+	FoundFrom           string   `json:"found_from,omitempty"`
+	BoardSort           string   `json:"board_sort,omitempty"`
+	BoardDrawerWidth    float32  `json:"board_drawer_width,omitempty"`
+	SidebarWidth        float32  `json:"sidebar_width,omitempty"`
+	InspectorWidth      float32  `json:"inspector_width,omitempty"`
+	ReviewFilePaneWidth float32  `json:"review_file_pane_width,omitempty"`
 }
 
 // restoredRepoUsable decides whether a saved repository stays in the session.
@@ -198,21 +203,26 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	found, foundFrom := a.sessionFound()
 	snapshotPreferences := prefs
 	s := savedSession{
-		Preferences:       &snapshotPreferences,
-		RepoAutoFetch:     a.repoAutoFetch,
-		RepoColors:        a.repoColors,
-		RepoGroupByColor:  a.repoGroupByColor,
-		CommitColumns:     a.commitColVisibility,
-		RepoCommitColumns: a.repoCommitColVisibility,
-		ThemeMode:         a.themeMode,
-		RingSkipNotice:    a.ringSkipNotice,
-		Repos:             make([]savedRepo, 0, len(a.tabs)),
-		RecoveredDrafts:   slices.Clone(a.recoveredDrafts),
-		RepoOrder:         a.repoOrder,
-		Found:             found,
-		FoundFrom:         foundFrom,
-		BoardSort:         string(a.board.sortMode),
-		BoardDrawerWidth:  a.board.drawerWidth,
+		Preferences:         &snapshotPreferences,
+		RepoAutoFetch:       a.repoAutoFetch,
+		RepoColors:          a.repoColors,
+		RepoGroupByColor:    a.repoGroupByColor,
+		CommitColumns:       a.commitColVisibility,
+		RepoCommitColumns:   a.repoCommitColVisibility,
+		ThemeMode:           a.themeMode,
+		LightTheme:          a.lightTheme,
+		DarkTheme:           a.darkTheme,
+		RingSkipNotice:      a.ringSkipNotice,
+		Repos:               make([]savedRepo, 0, len(a.tabs)),
+		RecoveredDrafts:     slices.Clone(a.recoveredDrafts),
+		RepoOrder:           a.repoOrder,
+		Found:               found,
+		FoundFrom:           foundFrom,
+		BoardSort:           string(a.board.sortMode),
+		BoardDrawerWidth:    a.board.drawerWidth,
+		SidebarWidth:        a.repoSplit,
+		InspectorWidth:      a.inspectorWidth,
+		ReviewFilePaneWidth: a.reviewFilePaneWidth,
 	}
 	for _, p := range a.recentProvenance {
 		s.RecentProvenance = append(s.RecentProvenance, savedProvenance{Agent: p.Agent, Model: p.Model})
@@ -266,9 +276,15 @@ func (a *app) sessionStateChanged(prefs appPreferences) bool {
 	last := a.lastSession
 	found, foundFrom := a.sessionFound()
 	if last == nil || last.Preferences == nil || *last.Preferences != prefs ||
-		last.ThemeMode != a.themeMode || last.Active != a.sessionActive() ||
+		last.ThemeMode != a.themeMode ||
+		last.LightTheme != a.lightTheme ||
+		last.DarkTheme != a.darkTheme ||
+		last.Active != a.sessionActive() ||
 		last.RingSkipNotice != a.ringSkipNotice || last.BoardSort != string(a.board.sortMode) ||
 		last.BoardDrawerWidth != a.board.drawerWidth ||
+		last.SidebarWidth != a.repoSplit ||
+		last.InspectorWidth != a.inspectorWidth ||
+		last.ReviewFilePaneWidth != a.reviewFilePaneWidth ||
 		last.FoundFrom != foundFrom || !slices.Equal(last.Found, found) ||
 		!slices.Equal(last.RepoOrder, a.repoOrder) ||
 		!maps.Equal(last.RepoAutoFetch, a.repoAutoFetch) || !maps.Equal(last.RepoColors, a.repoColors) ||
@@ -378,6 +394,15 @@ func (a *app) applySharedSessionState(s savedSession) {
 	}
 	if a.board.drawerWidth == 0 && s.BoardDrawerWidth > 0 {
 		a.setBoardDrawerWidth(s.BoardDrawerWidth)
+	}
+	if a.repoSplit <= 0 && s.SidebarWidth > 0 {
+		a.repoSplit = s.SidebarWidth
+	}
+	if a.inspectorWidth <= 0 && s.InspectorWidth > 0 {
+		a.inspectorWidth = s.InspectorWidth
+	}
+	if a.reviewFilePaneWidth <= 0 && s.ReviewFilePaneWidth > 0 {
+		a.reviewFilePaneWidth = max(reviewMinFilePaneW, min(s.ReviewFilePaneWidth, reviewMaxFilePaneW))
 	}
 }
 

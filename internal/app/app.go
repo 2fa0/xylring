@@ -53,95 +53,111 @@ type app struct {
 	recentProvenance []provenance
 	ringSkipNotice   bool
 
-	settings        settingsState
-	restoreDisabled bool
-	autoFetch       string
-	gitExecutable   string
-	gitPathDraft    string
-	externalEditor  string
-	editorPathDraft string
-	git             gitState
-	gitCheckGen     uint64
-	repoAutoFetch   map[string]string
-	themeMode       string
-	language        string
-	uiFont          string
-	monoFont        string
-	win             *mygo.Window
-	menu            *mygo.Menu
-	dispatch        func(func())
+	settings         settingsState
+	restoreDisabled  bool
+	autoFetch        string
+	gitExecutable    string
+	gitPathDraft     string
+	externalEditor   string
+	editorPathDraft  string
+	editorProbe      editorProbeState
+	externalTerminal string
+	terminalProbe    editorProbeState
+	cliAgent         string
+	cliAgentDraft    string
+	cliAgentProbe    editorProbeState
+	git              gitState
+	gitCheckGen      uint64
+	repoAutoFetch    map[string]string
+	themeMode        string
+	lightTheme       string
+	darkTheme        string
+	language         string
+	uiFont           string
+	monoFont         string
+	win              *mygo.Window
+	menu             *mygo.Menu
+	dispatch         func(func())
 
-	tabs               []*repoTab
-	active             int
-	nextID             int
-	recent             []string
-	recentSearch       string
-	recentFilter       *ui.Signal[string]
-	recentVersion      *ui.Signal[uint64]
-	recentSearchInput  ui.Element
-	persist            bool
-	picking            bool
-	banner             string
-	bannerPath         string
-	bannerCallID       uint64
-	cmdPaletteState    *commandPaletteState
-	quickOpenState     *quickOpenState
-	reflogState        *reflogState
-	reviewInboxState   *reviewInboxState
-	wtOverviewState    *worktreeOverviewState
-	squashState        *squashState
-	repoSearchState    *repoSearchState
-	conflictResState   *conflictResolveState
-	pendingToast       string
-	recoveredDrafts    []savedRepo
-	draftRecoveryIndex int
-	found              []string
-	foundFrom          string
-	foundGen           int
-	nestedScanGen      map[string]int
-	nextNestedScan     int
-	closed             bool
-	watchCancel        context.CancelFunc
-	scanCancel         context.CancelFunc
-	scanPath           string
-	scanCache          map[string]scannedDir
-	recentWrites       chan []string
-	recentDone         chan struct{}
-	repoListState      sidebarListState
-	repoSel            int
-	repoOrder          []string
-	repoColors         map[string]string
-	repoColorFilter    string
-	repoGroupByColor   bool
-	repoSplit          float32
-	sidebarHidden      bool
-	lastWinWidth       float32
-	showHome           bool
-	windowPage         *ui.Signal[windowPage]
-	viewContext        *ui.Context
+	tabs                []*repoTab
+	active              int
+	nextID              int
+	recent              []string
+	recentSearch        string
+	recentFilter        *ui.Signal[string]
+	recentVersion       *ui.Signal[uint64]
+	recentSearchInput   ui.Element
+	persist             bool
+	picking             bool
+	banner              string
+	bannerPath          string
+	bannerCallID        uint64
+	cmdPaletteState     *commandPaletteState
+	quickOpenState      *quickOpenState
+	reflogState         *reflogState
+	reviewInboxState    *reviewInboxState
+	wtOverviewState     *worktreeOverviewState
+	squashState         *squashState
+	repoSearchState     *repoSearchState
+	pendingToast        string
+	recoveredDrafts     []savedRepo
+	draftRecoveryIndex  int
+	found               []string
+	foundFrom           string
+	foundGen            int
+	nestedScanGen       map[string]int
+	nextNestedScan      int
+	closed              bool
+	watchCancel         context.CancelFunc
+	scanCancel          context.CancelFunc
+	scanPath            string
+	scanCache           map[string]scannedDir
+	recentWrites        chan []string
+	recentDone          chan struct{}
+	repoListState       sidebarListState
+	repoSel             int
+	repoOrder           []string
+	repoColors          map[string]string
+	repoColorFilter     string
+	repoGroupByColor    bool
+	repoSplit           float32
+	inspectorWidth      float32
+	reviewFilePaneWidth float32
+	sidebarHidden       bool
+	lastWinWidth        float32
+	showHome            bool
+	windowPage          *ui.Signal[windowPage]
+	viewContext         *ui.Context
 	// enterStack、enterSeen 让进入动画只在东西真的新出现时播一次：数据变化会重做
 	// 整块视图，不带这层判断就会每次都淡一遍（internal/app/enter.go）。
 	enterStack []enterFrame
 	enterSeen  map[string]map[string]bool
 	// lastGraphTabID / lastGraphWasDiff / exitingDiffTabID 识别从 Diff 退回浏览态
 	// 的那一帧，让右侧浮动文件面板原地静止，避免与左侧图谱动画叠加抖动。
-	lastGraphTabID   int
-	lastGraphWasDiff bool
-	exitingDiffTabID int
-	settingsNavFocus bool
-	windowDialogs    *ui.Signal[windowDialogs]
-	windowDrawer     *ui.Signal[windowDrawer]
-	workspaceView    *ui.Signal[workspaceView]
-	repoOrderRev     *ui.Signal[uint64]
-	repoColorsRev    *ui.Signal[uint64]
-	repoSummaryRev   *ui.Signal[uint64]
-	syncContext      *ui.Context
-	syncCancel       func()
-	rev              *ui.Signal[uint64]
-	summaryMu        sync.Mutex
-	repoSummaries    map[string]repoSummary
-	summaryRunning   map[string]bool
-	summaryCancel    context.CancelFunc
+	lastGraphTabID          int
+	lastGraphWasDiff        bool
+	exitingDiffTabID        int
+	settingsNavFocus        bool
+	windowDialogs           *ui.Signal[windowDialogs]
+	windowDrawer            *ui.Signal[windowDrawer]
+	workspaceView           *ui.Signal[workspaceView]
+	repoOrderRev            *ui.Signal[uint64]
+	repoColorsRev           *ui.Signal[uint64]
+	repoSummaryRev          *ui.Signal[uint64]
+	syncContext             *ui.Context
+	syncCancel              func()
+	rev                     *ui.Signal[uint64]
+	reviewFetchFn           func(ctx context.Context, repoPath string, target reviewFileTarget, key reviewCacheKey, ignoreWS bool, diffLayout int) *reviewCacheEntry
+	reviewAfterFn           func(d time.Duration, fn func()) (stop func())
+	reviewBuildCounters     *reviewBuildMetrics
+	reviewPrefetchDisabled  bool
+	chromeHostsReviewTopBar bool
+	stageQueues             map[string]*worktreeStageQueue
+	stageExecFn             func(ctx context.Context, repoPath string, kind stageOpKind, paths []string) error
+	summaryMu               sync.Mutex
+	repoSummaries           map[string]repoSummary
+	summaryRunning          map[string]bool
+	summaryCancel           context.CancelFunc
 
 	showCompare             bool
 	compareModalOpen        *ui.Signal[bool]
@@ -158,6 +174,8 @@ type app struct {
 	repoCommitColVisibility map[string]map[string]bool
 	diffIgnoreWhitespace    bool
 	diffWrap                bool
+	diffConnectors          bool
+	imageBackdrop           *ui.Signal[int]
 
 	showWrite bool
 	write     commitWrite
@@ -166,48 +184,50 @@ type app struct {
 	fetch        fetchDialog
 	folderImport folderImportDialog
 
-	sessionLoaded       bool
-	sessionReady        bool
-	sessionRecoveryName string
-	sessionLoadKind     sessionLoadKind
-	sessionLoadErr      error
-	closing             atomic.Bool
-	sessionDone         chan struct{}
-	sessionWrites       chan savedSession
-	restoreCancel       context.CancelFunc
-	restoreDone         chan struct{}
-	lastSession         *savedSession
-	sessionDirty        bool
-	sessionResults      chan error
-	preservedRepos      []savedRepo
-	preservedActive     string
-	preservedFound      []string
-	preservedFoundFrom  string
-	showOperation       bool
-	op                  repoOperation
-	opCancel            context.CancelFunc
-	showDiscard         bool
-	showCheckoutGuard   bool
-	checkoutGuard       checkoutGuardDialog
-	undo                undoToastState
-	discardMu           sync.Mutex
-	discard             discardDialog
-	showWorktreeRemove  bool
-	wtRemove            worktreeDialog
-	wtProbing           map[string]bool
-	wtProbedAt          map[string]time.Time
-	showPush            bool
-	push                pushDialog
-	annual              annualView
-	showBoard           bool
-	board               boardState
-	quitGuard           closeGuardState
+	sessionLoaded          bool
+	sessionReady           bool
+	sessionRecoveryName    string
+	sessionLoadKind        sessionLoadKind
+	sessionLoadErr         error
+	closing                atomic.Bool
+	sessionDone            chan struct{}
+	sessionWrites          chan savedSession
+	restoreCancel          context.CancelFunc
+	restoreDone            chan struct{}
+	lastSession            *savedSession
+	sessionDirty           bool
+	sessionResults         chan error
+	preservedRepos         []savedRepo
+	preservedActive        string
+	preservedFound         []string
+	preservedFoundFrom     string
+	showOperation          bool
+	op                     repoOperation
+	opCancel               context.CancelFunc
+	showDiscard            bool
+	showCheckoutGuard      bool
+	checkoutGuard          checkoutGuardDialog
+	undo                   undoToastState
+	discardMu              sync.Mutex
+	discard                discardDialog
+	showWorktreeRemove     bool
+	wtRemove               worktreeDialog
+	wtProbing              map[string]bool
+	wtProbedAt             map[string]time.Time
+	showPush               bool
+	push                   pushDialog
+	annual                 annualView
+	showBoard              bool
+	board                  boardState
+	quitGuard              closeGuardState
 	docker                 dockerDialogState
 	dockerWrites           dockerWriteState
 	writes                 map[int]string // 正在跑的 Git 写操作，见 startGitWrite
 	writeSeq               int
 	closeTabKeyRepeat      bool
 	blockCloseRepoOnRepeat bool
+	stageKeyRepeat         bool
+	windowCloseRequested   int
 }
 
 type discardDialog struct {
@@ -260,12 +280,25 @@ func (a *app) setThemeMode(mode string) {
 	a.updateWindowPage()
 }
 
+func (a *app) setLightTheme(id string) {
+	a.lightTheme = normalizeLightThemeID(id)
+	a.applyViewTheme()
+	a.updateWindowPage()
+}
+
+func (a *app) setDarkTheme(id string) {
+	a.darkTheme = normalizeDarkThemeID(id)
+	a.applyViewTheme()
+	a.updateWindowPage()
+}
+
 func (a *app) applyViewTheme() {
 	c := a.viewContext
 	if c == nil {
 		return
 	}
-	light, dark := ui.LightTheme(), ui.DarkTheme()
+	light := applyThemePalette(ui.LightTheme(), lightThemePalette(a.lightTheme))
+	dark := applyThemePalette(ui.DarkTheme(), darkThemePalette(a.darkTheme))
 	light.Scrollbar = s.RGBA(15, 23, 42, 0.14)
 	light.ScrollbarStyle = ui.ScrollbarStyle{
 		TrackWidth: 10,
@@ -301,6 +334,8 @@ func newApp() *app {
 	mode := normalizeThemeMode(session.ThemeMode)
 	a := &app{
 		themeMode:           mode,
+		lightTheme:          normalizeLightThemeID(session.LightTheme),
+		darkTheme:           normalizeDarkThemeID(session.DarkTheme),
 		recent:              loadRecent(),
 		persist:             true,
 		refsInline:          true,
@@ -318,11 +353,14 @@ func newApp() *app {
 		a.refsInline = !p.RefsSeparate
 		a.diffIgnoreWhitespace = p.IgnoreWhitespace
 		a.diffWrap = p.Wrap
+		a.diffConnectors = p.Connectors
 		if validAutoFetch(p.AutoFetch) {
 			a.autoFetch = p.AutoFetch
 		}
 		a.gitExecutable = strings.TrimSpace(p.GitExecutable)
 		a.externalEditor = strings.TrimSpace(p.ExternalEditor)
+		a.externalTerminal = strings.TrimSpace(p.ExternalTerminal)
+		a.cliAgent = strings.TrimSpace(p.CLIAgent)
 		a.uiFont = normalizeFontName(p.UIFont)
 		a.monoFont = normalizeFontName(p.MonoFont)
 		if a.fileView != 1 {
@@ -335,6 +373,15 @@ func newApp() *app {
 	a.repoAutoFetch = session.RepoAutoFetch
 	a.repoColors = session.RepoColors
 	a.repoGroupByColor = session.RepoGroupByColor
+	if session.SidebarWidth > 0 {
+		a.repoSplit = session.SidebarWidth
+	}
+	if session.InspectorWidth > 0 {
+		a.inspectorWidth = session.InspectorWidth
+	}
+	if session.ReviewFilePaneWidth > 0 {
+		a.reviewFilePaneWidth = max(reviewMinFilePaneW, min(session.ReviewFilePaneWidth, reviewMaxFilePaneW))
+	}
 	a.commitColVisibility = sanitizeCommitColumnVisibility(session.CommitColumns)
 	a.repoCommitColVisibility = sanitizeRepoCommitColumnVisibility(session.RepoCommitColumns)
 	a.gitExecutable = setGitExecutablePath(a.gitExecutable)
@@ -385,6 +432,7 @@ func (a *app) view() {
 		a.lastWinWidth = width
 	})
 	a.viewContext = c
+	a.chromeHostsReviewTopBar = true
 	a.applyViewTheme()
 	a.syncMonoFont()
 	defer a.queueSession()
@@ -398,7 +446,7 @@ func (a *app) view() {
 	}
 	t := c.Theme()
 	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
-	a.observeModelChanges(root, a.handleRightInspectorDoubleClick, a.observeKeyRepeat)
+	a.observeModelChanges(root, a.observeKeyRepeat)
 	fileDragOver := ui.NewSignal(false)
 	dataDragOver := ui.NewSignal(false)
 	openDroppedFiles := func(files []string) {
@@ -436,6 +484,7 @@ func (a *app) view() {
 				annual: a.annual.screen.Get(),
 				size:   c.Size().Get(), bar: c.TitleBar().Get(),
 				dark:    c.Theme().Dark,
+				themeID: paletteForTheme(c.Theme()).id,
 				colors:  a.repoColorsRevision(),
 				summary: a.repoSummaryRevision(),
 			}
@@ -478,10 +527,15 @@ func (a *app) view() {
 				_ = a.workspaceView.Get()
 				return !a.repoSidebarVisible(0, p.tab)
 			}
-			// TODO(mygo 1.0): ui.Split takes a signal in 1.0, not a pointer: keep a.repoSplit in a *ui.Signal and pass it
-			ui.Split(draftSignal(&a.repoSplit), func() {
+			repoSplitSig := draftSignal(&a.repoSplit)
+			ui.Watch(repoSplitSig.Get, func(value, previous float32) {
+				if value != previous && value > 0 {
+					a.queueSession()
+				}
+			})
+			ui.Split(repoSplitSig, func() {
 				a.repoList()
-			}, right).Collapsed(sidebarCollapsed).Key("app-repo-split").Style(s.Grow(1), s.MinHeight(0))
+			}, right).Reset(defaultSidebarWidth).Collapsed(sidebarCollapsed).Key("app-repo-split").Style(s.Grow(1), s.MinHeight(0))
 		})
 
 		ui.Show(func() bool { return fileDragOver.Get() || dataDragOver.Get() }, func() {
@@ -512,7 +566,6 @@ func (a *app) view() {
 	a.worktreeOverviewModal()
 	a.squashModal()
 	a.repoSearchModal()
-	a.conflictResolveModal()
 	a.mountDialogs()
 	a.undoToastOverlay()
 }
@@ -528,6 +581,7 @@ type windowPage struct {
 type pageKey struct {
 	page    windowPage
 	dark    bool
+	themeID string
 	view    workspaceView
 	found   int
 	recent  string
@@ -540,22 +594,26 @@ type pageKey struct {
 // Switching between graph, board, annual, and code-reading views keeps the split
 // and workspace mounted while collapsing/expanding the sidebar in place.
 type shellKey struct {
-	home bool
-	dark bool
+	home    bool
+	dark    bool
+	themeID string
 }
 
 func (a *app) currentShellKey() shellKey {
 	p := a.windowPage.Get()
 	home := p.home && !p.board && !p.annual
+	th := a.viewContext.Theme()
 	return shellKey{
-		home: home,
-		dark: a.viewContext.Theme().Dark,
+		home:    home,
+		dark:    th.Dark,
+		themeID: paletteForTheme(th).id,
 	}
 }
 
 func (a *app) currentPageKey() pageKey {
 	// 侧栏和提交列表在构建时派生局部主题，外观变化时需要重新取色。
-	k := pageKey{page: a.windowPage.Get(), dark: a.viewContext.Theme().Dark}
+	th := a.viewContext.Theme()
+	k := pageKey{page: a.windowPage.Get(), dark: th.Dark, themeID: paletteForTheme(th).id}
 	if k.page.home {
 		// 主页仍是在构建时读普通字段的：最近仓库、后台摘要和 Git 检测的结果变了就要重做。
 		k.view = a.workspaceView.Get()
@@ -583,6 +641,7 @@ type windowFrame struct {
 	size    ui.Size
 	bar     ui.TitleBar
 	dark    bool
+	themeID string
 	colors  uint64
 	summary uint64
 }
@@ -706,49 +765,12 @@ func (a *app) updateWindowPage() {
 		a.windowPage.Set(a.currentWindowPage())
 		a.windowDrawer.Set(a.currentWindowDrawer())
 		a.workspaceView.Set(a.workspaceSnapshot())
+		a.syncReviewSignals(a.activeTab())
 		a.windowDialogs.Set(a.dialogsSnapshot())
 		a.syncMenu()
 		if a.pendingToast != "" && a.viewContext != nil {
 			a.viewContext.Toast(trMessage(a.pendingToast))
 			a.pendingToast = ""
-		}
-	}
-}
-
-func (a *app) handleRightInspectorDoubleClick(ev ui.InputEvent) {
-	tab := a.activeTab()
-	if tab == nil {
-		return
-	}
-	if tab.contentTab != 0 || !a.hasInspectDiff(tab) {
-		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
-			tab.rightInspectorClickFile = ""
-		}
-		return
-	}
-	if tab.rightInspectorClickFile == "" {
-		return
-	}
-	switch ev.Kind {
-	case ui.InputKeyDown:
-		tab.rightInspectorClickFile = ""
-	case ui.InputPointerDown:
-		if ev.Button != 0 || ev.Mods != 0 || ev.Clicks != 2 {
-			tab.rightInspectorClickFile = ""
-			return
-		}
-		r := tab.rightInspectorClickRect
-		if ev.X < r.X || ev.X > r.X+r.W || ev.Y < r.Y || ev.Y > r.Y+r.H {
-			tab.rightInspectorClickFile = ""
-			return
-		}
-		key := tab.rightInspectorClickFile
-		tab.rightInspectorClickFile = ""
-		for i, f := range tab.compareFiles {
-			if f.rowKey() == key {
-				a.openFileTabAt(tab, i)
-				return
-			}
 		}
 	}
 }
@@ -764,10 +786,18 @@ func (a *app) observeKeyRepeat(ev ui.InputEvent) {
 		} else if !ev.Repeat {
 			a.closeTabKeyRepeat = false
 		}
+		if ev.Key == ui.KeyS && ev.Mods == 0 {
+			a.stageKeyRepeat = ev.Repeat
+		} else if !ev.Repeat {
+			a.stageKeyRepeat = false
+		}
 	case ui.InputKeyUp:
 		if ev.Key == ui.KeyW || ev.Mods&commandModifier() == 0 {
 			a.closeTabKeyRepeat = false
 			a.blockCloseRepoOnRepeat = false
+		}
+		if ev.Key == ui.KeyS {
+			a.stageKeyRepeat = false
 		}
 	}
 }
@@ -805,22 +835,10 @@ func (a *app) hasBlockingModalOpen() bool {
 	if a.repoSearchState != nil && a.repoSearchState.open.Peek() {
 		return true
 	}
-	if a.conflictResState != nil && a.conflictResState.open.Peek() {
-		return true
-	}
 	if gitLogView != nil && gitLogView.open.Peek() {
 		return true
 	}
 	return false
-}
-
-func (a *app) handleCloseTabShortcut() {
-	if a.hasBlockingModalOpen() {
-		return
-	}
-	if !a.showBoard && !a.annual.open && !a.isHomeScreen() && a.activeTab() != nil {
-		a.closeCurrentTab()
-	}
 }
 
 func (a *app) handleRefreshShortcut() {
@@ -853,7 +871,7 @@ func (a *app) handleShortcuts() {
 				a.toggleSidebar()
 			}
 		})
-		ui.Shortcut(command, ui.KeyW, a.handleCloseTabShortcut)
+		ui.Shortcut(command, ui.KeyW, func() { a.handleReviewCloseWindowShortcut() })
 		ui.Shortcut(command, ui.KeyR, a.handleRefreshShortcut)
 		ui.Shortcut(command, ui.KeyEnter, a.handleCommitShortcut)
 		ui.Shortcut(command, ui.KeyD, func() {
@@ -877,14 +895,90 @@ func (a *app) handleShortcuts() {
 		})
 	}
 	ui.Shortcut(command, ui.KeyF, func() { a.handleFindShortcut(ui.KeyF) })
+	ui.Shortcut(command, ui.KeyS, func() {
+		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() && a.isReviewMode(tab) {
+			if cs := a.activeConflictSession(tab); cs != nil {
+				a.saveConflictSession(tab, cs, false)
+			}
+		}
+	})
+	ui.Shortcut(command, ui.KeyBracketLeft, func() {
+		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+			a.reviewGoBack(tab)
+		}
+	})
+	ui.Shortcut(command, ui.KeyBracketRight, func() {
+		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+			a.reviewGoForward(tab)
+		}
+	})
+	ui.Shortcut(ui.Ctrl, ui.KeyTab, func() {
+		if tab := a.shortcutRepo(); tab != nil && !a.hasBlockingModalOpen() {
+			a.reviewSwapRecentFile(tab)
+		}
+	})
+	reviewSingleKeyTab := func() *repoTab {
+		tab := a.shortcutRepo()
+		if tab == nil || a.hasBlockingModalOpen() || c.FocusTakesText() || !a.isReviewMode(tab) {
+			return nil
+		}
+		return tab
+	}
+	for key, view := range map[ui.Key]reviewViewKind{ui.Key0: reviewViewConflict, ui.Key1: reviewViewDiff, ui.Key2: reviewViewSource, ui.Key3: reviewViewBlame} {
+		k, v := key, view
+		ui.Shortcut(0, k, func() {
+			if tab := reviewSingleKeyTab(); tab != nil {
+				a.reviewSetView(tab, v)
+			}
+		})
+	}
+	for key, step := range map[ui.Key]int{ui.KeyN: 1, ui.KeyP: -1} {
+		k, st := key, step
+		ui.Shortcut(0, k, func() {
+			if tab := reviewSingleKeyTab(); tab != nil {
+				if cs := a.activeConflictSession(tab); cs != nil {
+					cs.stepBlock(st)
+				}
+			}
+		})
+	}
+	ui.Shortcut(0, ui.KeyH, func() {
+		if tab := reviewSingleKeyTab(); tab != nil {
+			a.reviewToggleHistoryPane(tab)
+		}
+	})
+	ui.Shortcut(0, ui.KeyV, func() {
+		if tab := reviewSingleKeyTab(); tab != nil {
+			a.reviewMarkViewedAndNextUnread(tab)
+		}
+	})
+	ui.Shortcut(0, ui.KeyS, func() {
+		if tab := reviewSingleKeyTab(); tab != nil {
+			a.reviewToggleStageCurrentFile(tab)
+		}
+	})
+	for key, step := range map[ui.Key]int{ui.KeyJ: 1, ui.KeyK: -1} {
+		k, st := key, step
+		ui.Shortcut(0, k, func() {
+			if tab := reviewSingleKeyTab(); tab != nil {
+				a.handleReviewJK(tab, st)
+			}
+		})
+	}
 	for key, step := range map[ui.Key]int{ui.KeyBracketLeft: -1, ui.KeyBracketRight: 1} {
-		ui.Shortcut(0, key, func() {
+		k, st := key, step
+		ui.Shortcut(0, k, func() {
 			tab := a.shortcutRepo()
-			if tab == nil || tab.contentTab != 0 || a.hasBlockingModalOpen() ||
-				a.annual.open || c.FocusTakesText() || !a.hasInspectDiff(tab) {
+			if tab == nil || a.hasBlockingModalOpen() || a.annual.open || c.FocusTakesText() {
 				return
 			}
-			a.stepInspectFile(tab, step)
+			if a.isReviewMode(tab) {
+				a.stepReviewFile(tab, st)
+				return
+			}
+			if a.hasInspectDiff(tab) {
+				a.stepInspectFile(tab, st)
+			}
 		})
 	}
 	ui.Shortcut(0, ui.KeyEscape, a.handleEscapeShortcut)
@@ -938,8 +1032,8 @@ func (a *app) handleFindShortcut(key ui.Key) {
 		return
 	}
 	if key == ui.KeyF {
-		if tab.contentTab > 0 && tab.contentTab <= len(tab.fileTabs) {
-			a.openFileTabFind(tab.fileTabs[tab.contentTab-1])
+		if a.isReviewMode(tab) {
+			a.handleReviewFind(tab)
 			return
 		}
 		if tab.sourceMode {
@@ -950,8 +1044,6 @@ func (a *app) handleFindShortcut(key ui.Key) {
 			a.openDiffFind(tab)
 			return
 		}
-	} else if tab.contentTab > 0 {
-		a.returnToPrimaryContent(tab)
 	}
 	if a.hasInspectDiff(tab) {
 		a.exitInspectDiff(tab)
@@ -1012,14 +1104,8 @@ func (a *app) handleEscapeShortcut() {
 	if tab == nil || tab.unavailable {
 		return
 	}
-	if tab.contentTab > 0 {
-		if idx := tab.contentTab - 1; idx >= 0 && idx < len(tab.fileTabs) {
-			ft := tab.fileTabs[idx]
-			if a.closeFileTabFind(ft) {
-				return
-			}
-		}
-		a.returnToPrimaryContent(tab)
+	if a.isReviewMode(tab) {
+		a.handleReviewEscape(tab)
 		return
 	}
 	if tab.sourceMode {
@@ -1115,7 +1201,7 @@ func (a *app) chromeMetrics() (h, padL, padR float32, empty, sidebarOpen bool, r
 }
 
 func (a *app) unifiedTopToolbar(tab *repoTab) bool {
-	if tab == nil || tab.unavailable || tab.contentTab != 0 || tab.sourceMode || tab.query.filePath != "" {
+	if tab == nil || tab.unavailable || tab.sourceMode || tab.query.filePath != "" || a.isReviewMode(tab) {
 		return false
 	}
 	_, _, _, empty, _, _, rightW := a.chromeMetrics()
@@ -1142,7 +1228,7 @@ func (a *app) chromeBranchButton(tab *repoTab, sidebarOpen, unified bool) {
 		tip += "\n" + branchText
 	}
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-	btn := ui.ButtonBase().Key("topbar-branch").Style(s.Height(28), s.Padding(0, 10), s.Gap(5), s.Radius(14), s.Align(s.Center), s.Cursor(s.CursorPointer), s.MinWidth(0), s.Shrink(1)).Tooltip(tip).Label(label).Style(colorMotion())
+	btn := ui.ButtonBase().Key("topbar-branch").Style(s.Height(28), s.Padding(0, 10), s.Gap(5), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.MinWidth(0), s.Shrink(1)).Tooltip(tip).Label(label).Style(colorMotion())
 	if unified {
 		// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
 		btn.Style(s.MaxWidth(210))
@@ -1348,6 +1434,10 @@ func (a *app) chrome() {
 		if tab == nil {
 			return
 		}
+		if a.isReviewMode(tab) {
+			a.reviewChromeToolbar(tab, padR, rightPadL, rightW, sidebarOpen)
+			return
+		}
 		// TODO(mygo 1.0): .Padding(padR) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, padR, 0, rightPadL), s.Gap(6), s.Align(s.Center)).Children(func() {
 			a.chromeBranchButton(tab, sidebarOpen, unified)
@@ -1368,7 +1458,7 @@ func (a *app) chrome() {
 					a.openCompareModal(tab)
 				})
 			} else {
-				if tab.sourceMode && tab.contentTab == 0 {
+				if tab.sourceMode {
 					a.sourceRevSelector(tab)
 				}
 				ui.Box().Style(s.Grow(1), s.MinWidth(8))
@@ -1420,7 +1510,7 @@ func chromeSyncButton(key, name, tip string, icon *ui.SVG, count int, disabled b
 	if count > 0 && !disabled {
 		// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
 		b := ui.ButtonBase().Key(key).Label(tr(name)).Tooltip(tip).
-			Style(s.Height(26), s.Padding(0, 8), s.Gap(4), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer)).Style(colorMotion())
+			Style(s.Height(28), s.Padding(0, 8), s.Gap(4), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer)).Style(colorMotion())
 		b.Style(s.Background(s.Palette.Accent.Alpha(0.12)),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.38)),
 			s.Hover(s.Background(s.Palette.Accent.Alpha(0.18))),
@@ -1563,7 +1653,10 @@ func (a *app) inspectBottomPane(tab *repoTab) {
 		ui.Watch(left.Get, func(value, previous float32) {
 			if mainW > 0 && value != previous && value != leftW {
 				maxRight := max(float32(240), mainW-280)
-				tab.inspectSplit = max(float32(240), min(mainW-value, maxRight))
+				next := max(float32(240), min(mainW-value, maxRight))
+				tab.inspectSplit = next
+				a.inspectorWidth = next
+				a.queueSession()
 			}
 		})
 	})
@@ -1672,7 +1765,6 @@ func Run(assets Assets) {
 				tab.closed = true
 				tab.stopFSWatcher()
 				tab.cancel()
-				a.closeAllFileTabs(tab)
 			}
 		})
 	})
