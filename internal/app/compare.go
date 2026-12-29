@@ -612,13 +612,26 @@ func (a *app) startDiff(t *repoTab, from, to [20]byte, list func(context.Context
 	t.compareGen++
 	gen := t.compareGen
 	t.diffFrom, t.diffTo = from, to
-	// 已读和行级笔记只属于这一个对比：换了来源就一起清空，不写成两个 if。
+	// 已读和行级笔记按来源隔离：切走时保存当前来源已读，返回原来源时恢复。
 	if reviewCtx := diffReviewContext(t, from, to); reviewCtx != t.reviewCtx {
+		if t.reviewCtx != "" && len(t.reviewed) > 0 {
+			if t.reviewedByCtx == nil {
+				t.reviewedByCtx = map[string]map[string]fileReview{}
+			}
+			t.reviewedByCtx[t.reviewCtx] = t.reviewed
+		}
 		t.reviewCtx = reviewCtx
-		t.reviewed = nil
+		if saved, ok := t.reviewedByCtx[reviewCtx]; ok && len(saved) > 0 {
+			t.reviewed = saved
+		} else {
+			t.reviewed = nil
+		}
 		t.fileReviewCounts = fileReviewCounts{}
 		t.diffNotes = nil
 		t.noteEdit = nil
+		if t.reviewRev != nil {
+			t.reviewRev.Set(t.reviewRev.Peek() + 1)
+		}
 	}
 	t.setCompareFiles(nil)
 	t.compareErr = ""
@@ -1925,6 +1938,9 @@ func (t *repoTab) reviewRevision() uint64 {
 
 // fileViewed 说这一行是否已标记为已读。
 func (t *repoTab) fileViewed(key string) bool { return t.reviewed[key].viewed }
+
+// fileStampKnown reports whether this row has a verified content stamp.
+func (t *repoTab) fileStampKnown(key string) bool { return t.reviewed[key].stamp != "" }
 
 // toggleFileReviewed 在已读和未读之间切换一个文件。
 func (t *repoTab) toggleFileReviewed(key string) {

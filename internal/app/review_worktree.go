@@ -1,5 +1,10 @@
 package app
 
+import (
+	"context"
+	"time"
+)
+
 // reviewWriteStamp captures the exact worktree target identity before a write starts.
 type reviewWriteStamp struct {
 	repoKey      string
@@ -46,7 +51,26 @@ func (a *app) canWriteInReview(tab *repoTab) bool {
 	if cur.target.leftPane == reviewLeftHistory || cur.target.historySnapshotKind != "" {
 		return false
 	}
+	if tab.reader.staleSelectionLocked {
+		return false
+	}
 	return true
+}
+
+func reviewWorktreeRowChanged(prev, next fileChange) bool {
+	if prev.status != next.status || prev.oldPath != next.oldPath || prev.extra != next.extra {
+		return true
+	}
+	if prev.side == sideStaged {
+		if prev.indexVersion == "" && next.indexVersion == "" {
+			return true
+		}
+		return prev.indexVersion != next.indexVersion
+	}
+	if prev.worktreeVersion == "" && next.worktreeVersion == "" && prev.indexVersion == "" && next.indexVersion == "" {
+		return true
+	}
+	return prev.worktreeVersion != next.worktreeVersion || prev.indexVersion != next.indexVersion
 }
 
 // verifyReviewWriteStamp checks that the worktree, HEAD, group, path, and file stamp
@@ -161,16 +185,40 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 	if !ok || cur.mode != workspaceModeReview || cur.source.kind != reviewSourceWorktree {
 		return
 	}
-	// Invalidate cached blobs for this worktree since disk/index changed.
-	tab.reader.ensureCache().invalidateRepo(tab.nav.repoKey)
-	tab.nav.bumpContentRev()
-	tab.nav.bumpDataRev()
 
-	// A background refresh must not dismiss a snapshot when the worktree becomes clean.
+	prevByKey := make(map[string]fileChange, len(prevFiles))
+	for _, f := range prevFiles {
+		prevByKey[f.rowKey()] = f
+	}
+	nextByKey := make(map[string]fileChange, len(nextFiles))
+	for _, f := range nextFiles {
+		nextByKey[f.rowKey()] = f
+	}
+	changedKeys := make(map[string]bool)
+	for k, prev := range prevByKey {
+		if next, exists := nextByKey[k]; !exists || reviewWorktreeRowChanged(prev, next) {
+			changedKeys[k] = true
+		}
+	}
+	for k := range nextByKey {
+		if _, exists := prevByKey[k]; !exists {
+			changedKeys[k] = true
+		}
+	}
+
+	// Evict only changed live worktree entries; keep immutable commit snapshots intact.
+	if len(changedKeys) > 0 {
+		tab.reader.ensureCache().invalidateLiveEntries(tab.nav.repoKey, changedKeys)
+	}
+
+	// A background refresh must not dismiss or reload a fixed snapshot / dual compare.
 	if cur.target.compareActive || cur.target.historySnapshotKind != "" {
 		return
 	}
 	if len(nextFiles) == 0 {
+		tab.reader.staleSelectionLocked = false
+		tab.reader.ensureCache().invalidateLiveEntries(tab.nav.repoKey, nil)
+		tab.nav.bumpDataRev()
 		a.exitReviewMode(tab)
 		return
 	}
@@ -178,10 +226,33 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 	prevKey := cur.target.fileIdentityKey()
 	nextIdx := selectNextReviewWorktreeFile(prevFiles, nextFiles, prevKey)
 	if nextIdx < 0 || nextIdx >= len(nextFiles) {
+		tab.reader.staleSelectionLocked = false
 		a.exitReviewMode(tab)
 		return
 	}
 	chosen := nextFiles[nextIdx]
+
+	// Active file A still present and provably unchanged (only B changed): keep A's editor & focus untouched.
+	if chosen.rowKey() == prevKey && !changedKeys[prevKey] {
+		tab.fileSel = nextIdx
+		if tab.fileList.selected != nil && tab.fileList.selected.Peek() != prevKey {
+			tab.fileList.selected.Set(prevKey)
+		}
+		return
+	}
+
+	tab.nav.bumpDataRev()
+
+	// Active file A changed while user holds an active text selection: hold read-only stale view with banner.
+	if chosen.rowKey() == prevKey && tab.reader.hasActiveSelection() {
+		tab.fileSel = nextIdx
+		tab.reader.staleSelectionLocked = true
+		a.updateWindowPage()
+		return
+	}
+
+	tab.reader.staleSelectionLocked = false
+	tab.nav.bumpContentRev()
 	target := a.buildReviewTargetForChange(tab, cur.source, chosen)
 	target.leftPane = cur.target.leftPane
 	pos := a.captureReviewReadingPos(tab)
@@ -194,4 +265,87 @@ func (a *app) syncReviewWorktreeAfterRefresh(tab *repoTab, prevFiles, nextFiles 
 		tab.fileList.selected.Set(chosen.rowKey())
 	}
 	a.loadReviewTarget(tab)
+}
+
+// reverifyReviewedWorktreeChanges checks only previously-read rows whose metadata changed
+// on a worktree refresh. Unchanged rows and unread rows are skipped; mtime-only changes
+// preserve read state because the real content stamp still matches.
+func (a *app) reverifyReviewedWorktreeChanges(tab *repoTab, prevRaw, nextRaw []fileChange) {
+	if tab == nil || tab.reviewCtx != "worktree" || len(tab.reviewed) == 0 {
+		return
+	}
+	prevRows := expandWorktreeRows(prevRaw)
+	nextRows := expandWorktreeRows(nextRaw)
+	prevByKey := make(map[string]fileChange, len(prevRows))
+	for _, r := range prevRows {
+		prevByKey[r.rowKey()] = r
+	}
+	nextByKey := make(map[string]fileChange, len(nextRows))
+	for _, r := range nextRows {
+		nextByKey[r.rowKey()] = r
+	}
+
+	// Rows that disappeared from the worktree are no longer viewed.
+	for k := range prevByKey {
+		if _, exists := nextByKey[k]; !exists && tab.fileViewed(k) {
+			tab.toggleFileReviewed(k)
+		}
+	}
+
+	// Only re-verify rows that are currently marked viewed AND whose version/status changed.
+	var candidates []fileChange
+	for _, nextRow := range nextRows {
+		k := nextRow.rowKey()
+		if !tab.fileViewed(k) {
+			continue
+		}
+		if prevRow, existed := prevByKey[k]; !existed || reviewWorktreeRowChanged(prevRow, nextRow) {
+			candidates = append(candidates, nextRow)
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+
+	tab.reviewStampCheckGen++
+	checkGen := tab.reviewStampCheckGen
+	gen := tab.generation
+	repoPath := tab.path
+	head := tab.head
+	headHex := ""
+	if head != zeroHash {
+		headHex = hashHex(head)
+	}
+
+	type stampResult struct {
+		key   string
+		stamp string
+		err   error
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		results := make([]stampResult, 0, len(candidates))
+		for _, fc := range candidates {
+			src, err := readFileDiffSource(ctx, repoPath, headHex, "", fc, true)
+			st := ""
+			if err == nil {
+				st = fileContentStamp(src)
+			}
+			results = append(results, stampResult{key: fc.rowKey(), stamp: st, err: err})
+		}
+		a.post(func() {
+			if tab.closed || tab.generation != gen || tab.reviewStampCheckGen != checkGen || tab.reviewCtx != "worktree" || tab.head != head {
+				return
+			}
+			for _, res := range results {
+				if res.err == nil && res.stamp != "" {
+					tab.applyFileStamp(res.key, res.stamp)
+				} else if tab.fileViewed(res.key) {
+					tab.toggleFileReviewed(res.key)
+				}
+			}
+			a.updateWindowPage()
+		})
+	}()
 }

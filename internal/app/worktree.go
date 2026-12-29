@@ -123,26 +123,11 @@ func (a *app) applyWorktree(t *repoTab, files []fileChange) {
 	same := slices.Equal(t.worktreeFiles, files)
 	t.worktreeCount = count
 	t.publishCommitRows()
-	if !same && t.reviewCtx == "worktree" && len(t.reviewed) != 0 {
-		// Both sides depend on the index, including diffs not currently open.
-		versions := make(map[string]string, len(files))
-		for _, f := range files {
-			versions[f.path] = f.indexVersion
-		}
-		for _, old := range t.worktreeFiles {
-			if v, ok := versions[old.path]; ok && v == old.indexVersion {
-				continue
-			}
-			for _, side := range []fileSide{sideStaged, sideUnstaged} {
-				old.side = side
-				if key := old.rowKey(); t.fileViewed(key) {
-					t.toggleFileReviewed(key)
-				}
-			}
-		}
-	}
 	prevWorktree := t.worktreeFiles
 	t.worktreeFiles = files
+	if !same && t.reviewCtx == "worktree" && len(t.reviewed) != 0 {
+		a.reverifyReviewedWorktreeChanges(t, prevWorktree, files)
+	}
 	if !same {
 		a.onSourceWorktreeChanged(t, prevWorktree, files)
 	}

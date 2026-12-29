@@ -511,18 +511,19 @@ type reviewHistoryViewState struct {
 }
 
 type reviewReaderViewState struct {
-	targetKey    string
-	view         reviewViewKind
-	loading      bool
-	showLoading  bool
-	contentVer   uint64
-	note         string
-	errText      string
-	imageMode    int
-	imageActual  bool
-	diffLayout   int
-	diffWrap     bool
-	diffIgnoreWS bool
+	targetKey            string
+	view                 reviewViewKind
+	loading              bool
+	showLoading          bool
+	staleSelectionLocked bool
+	contentVer           uint64
+	note                 string
+	errText              string
+	imageMode            int
+	imageActual          bool
+	diffLayout           int
+	diffWrap             bool
+	diffIgnoreWS         bool
 }
 
 type reviewDrawerViewState struct {
@@ -609,18 +610,19 @@ func (a *app) reviewReaderSnapshot(tab *repoTab) reviewReaderViewState {
 	}
 	layout := a.reviewLayoutFor(0, tab)
 	return reviewReaderViewState{
-		targetKey:    tab.reader.targetKey,
-		view:         tab.reader.view,
-		loading:      tab.reader.loading,
-		showLoading:  tab.reader.showLoading,
-		contentVer:   tab.reader.contentVer,
-		note:         tab.reader.note,
-		errText:      tab.reader.errText,
-		imageMode:    tab.reader.imageMode,
-		imageActual:  tab.reader.imageActual,
-		diffLayout:   layout.effectiveDiffLayout,
-		diffWrap:     a.diffWrap,
-		diffIgnoreWS: a.diffIgnoreWhitespace,
+		targetKey:            tab.reader.targetKey,
+		view:                 tab.reader.view,
+		loading:              tab.reader.loading,
+		showLoading:          tab.reader.showLoading,
+		staleSelectionLocked: tab.reader.staleSelectionLocked,
+		contentVer:           tab.reader.contentVer,
+		note:                 tab.reader.note,
+		errText:              tab.reader.errText,
+		imageMode:            tab.reader.imageMode,
+		imageActual:          tab.reader.imageActual,
+		diffLayout:           layout.effectiveDiffLayout,
+		diffWrap:             a.diffWrap,
+		diffIgnoreWS:         a.diffIgnoreWhitespace,
 	}
 }
 

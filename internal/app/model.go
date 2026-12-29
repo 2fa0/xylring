@@ -242,8 +242,10 @@ type repoTab struct {
 	fileTreeCount        int
 	fileTreeData         fileTree
 	fileSplit            float32
-	reviewed             map[string]fileReview // 文件路径 -> 审阅状态，生命周期是 reviewCtx。
-	reviewCtx            string                // "worktree" 或 "from:to"，换对比时已读和笔记一起清空。
+	reviewed             map[string]fileReview            // 文件路径 -> 审阅状态，生命周期是 reviewCtx。
+	reviewedByCtx        map[string]map[string]fileReview // 按来源隔离的会话内已读记录，切回原来源时恢复。
+	reviewCtx            string                           // "worktree" 或 "from:to"，换对比时已读和笔记一起切换。
+	reviewStampCheckGen  uint64
 	diffNotes            []diffNote
 	noteEdit             *diffNote // 正在写的笔记，Text 是草稿；nil 表示输入条没开。
 	diffSource           *fileDiffSource

@@ -292,6 +292,10 @@ func (a *app) checkActiveRepo() {
 				a.applyWorktree(t, dirty)
 				changed = true
 			}
+			// Events arriving while a refresh was in flight trigger one final coalesced re-check.
+			if t.fsWatchDirty || t.fsWatchGitMeta {
+				a.checkActiveRepo()
+			}
 		})
 	}()
 }
@@ -329,6 +333,9 @@ func (a *app) onMain(fn func()) {
 func (a *app) resetRepoHistory(t *repoTab) {
 	t.stopFSWatcher()
 	t.fsWatchDisabled, t.fsWatchDirty, t.fsWatchGitMeta = false, false, false
+	t.reviewed = nil
+	t.reviewedByCtx = nil
+	t.reviewStampCheckGen++
 	t.evictHistory()
 	t.history.cancelLoad()
 	t.history = reviewHistoryState{gen: t.history.gen + 1}

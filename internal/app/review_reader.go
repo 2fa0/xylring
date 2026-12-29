@@ -32,6 +32,8 @@ type reviewCacheKey struct {
 
 type reviewCacheEntry struct {
 	key         reviewCacheKey
+	fileKey     string
+	stamp       string
 	oldData     []byte
 	newData     []byte
 	sourceData  []byte
@@ -121,26 +123,73 @@ func (c *reviewContentCache) invalidateRepo(repoKey string) {
 	c.totalBytes = total
 }
 
+// invalidateLiveEntries evicts live worktree/index entries for repoKey (preserving immutable commit snapshots).
+// When fileKeys is non-nil, only entries matching those file identity keys are evicted.
+func (c *reviewContentCache) invalidateLiveEntries(repoKey string, fileKeys map[string]bool) {
+	if c == nil {
+		return
+	}
+	kept := c.entries[:0]
+	var total int64
+	for _, e := range c.entries {
+		if e.key.repoKey == repoKey && e.key.contentGen != 0 {
+			if fileKeys == nil || fileKeys[e.fileKey] {
+				continue
+			}
+		}
+		kept = append(kept, e)
+		total += e.sizeBytes
+	}
+	c.entries = kept
+	c.totalBytes = total
+}
+
 type reviewReaderState struct {
-	loading      bool
-	showLoading  bool
-	loadingStop  func()
-	loadCancel   context.CancelFunc
-	targetKey   string
-	view        reviewViewKind
-	diff        *editor.DiffState
-	simpleDiff  *simpleDiff
-	imageDiff   *imageDiff
-	sourceState editor.State
-	singleImage *imageInfo
-	blame       *blameTabState
-	note        string
-	errText     string
-	contentVer  uint64
-	cache       *reviewContentCache
-	lastLine    int
-	imageMode   int
-	imageActual bool
+	loading              bool
+	showLoading          bool
+	loadingStop          func()
+	loadCancel           context.CancelFunc
+	targetKey            string
+	view                 reviewViewKind
+	diff                 *editor.DiffState
+	simpleDiff           *simpleDiff
+	imageDiff            *imageDiff
+	sourceState          editor.State
+	singleImage          *imageInfo
+	blame                *blameTabState
+	note                 string
+	errText              string
+	contentVer           uint64
+	cache                *reviewContentCache
+	lastLine             int
+	imageMode            int
+	imageActual          bool
+	staleSelectionLocked bool
+}
+
+func (r *reviewReaderState) hasActiveSelection() bool {
+	if r == nil {
+		return false
+	}
+	if r.diff != nil {
+		if _, ok := r.diff.SelectedLines(); ok || r.diff.DraggingLines() {
+			return true
+		}
+	}
+	if r.simpleDiff != nil {
+		if sel := r.simpleDiff.old.Selection(); sel.Head != sel.Anchor {
+			return true
+		}
+		if sel := r.simpleDiff.new.Selection(); sel.Head != sel.Anchor {
+			return true
+		}
+	}
+	if r.sourceState.Buffer != nil {
+		if sel := r.sourceState.Selection(); sel.Head != sel.Anchor {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *reviewReaderState) ensureCache() *reviewContentCache {
@@ -324,7 +373,7 @@ func reviewCacheContentGen(tab *repoTab, target reviewFileTarget) uint64 {
 	if tab == nil || !reviewTargetUsesLiveData(target) {
 		return 0
 	}
-	return tab.nav.dataRev
+	return tab.nav.dataRev + 1
 }
 
 func (a *app) reviewCacheKeyFor(tab *repoTab, target reviewFileTarget, ignoreWS bool, diffLayout int) reviewCacheKey {
@@ -420,7 +469,7 @@ func (a *app) scheduleReviewAfter(d time.Duration, fn func()) func() {
 }
 
 func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target reviewFileTarget, key reviewCacheKey, ignoreWS bool, diffLayout int) *reviewCacheEntry {
-	entry := &reviewCacheEntry{key: key}
+	entry := &reviewCacheEntry{key: key, fileKey: target.fileIdentityKey()}
 	switch target.view {
 	case reviewViewDiff:
 		baseRef, headRef := resolveReviewDiffEndpoints(target)
@@ -442,6 +491,7 @@ func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target
 			entry.note = newNote
 			return entry
 		}
+		entry.stamp = fileContentStamp(&fileDiffSource{old: oldBytes, new: newBytes})
 		if isImageFile(target.path) || isImageFile(target.oldPath) {
 			var oldInfo, newInfo *imageInfo
 			if len(oldBytes) > 0 {
@@ -483,6 +533,7 @@ func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target
 			entry.sizeBytes = int64(len(data))
 			return entry
 		}
+		entry.stamp = fileContentStamp(&fileDiffSource{new: data})
 		entry.sourceData = data
 		entry.sizeBytes = int64(len(data))
 		return entry
@@ -513,14 +564,32 @@ func (a *app) fetchReviewCacheEntry(ctx context.Context, repoPath string, target
 
 func (a *app) applyReviewCacheEntry(tab *repoTab, target reviewFileTarget, entry *reviewCacheEntry, pos reviewReadingPos, layout reviewLayoutPlan) {
 	tab.reader.clearContent()
+	tab.reader.staleSelectionLocked = false
 	tab.reader.targetKey = target.key()
 	tab.reader.view = target.view
 	tab.reader.note = entry.note
 	tab.reader.errText = entry.errText
 	tab.reader.contentVer++
+	if entry.fileKey == "" {
+		entry.fileKey = target.fileIdentityKey()
+	}
 
 	if entry.errText != "" || entry.note != "" {
 		return
+	}
+	if !target.compareActive && target.historySnapshotKind == "" {
+		stamp := entry.stamp
+		if stamp == "" {
+			switch target.view {
+			case reviewViewDiff:
+				stamp = fileContentStamp(&fileDiffSource{old: entry.oldData, new: entry.newData})
+			case reviewViewSource:
+				stamp = fileContentStamp(&fileDiffSource{new: entry.sourceData})
+			}
+		}
+		if stamp != "" {
+			tab.applyFileStamp(target.fileIdentityKey(), stamp)
+		}
 	}
 
 	switch target.view {
@@ -630,6 +699,20 @@ func (a *app) renderReviewReader(tab *repoTab, layout reviewLayoutPlan) {
 			Title: trMessage(tab.reader.note),
 		}).Style(style.Grow(1))
 		return
+	}
+
+	if tab.reader.staleSelectionLocked {
+		ui.Row().Key(fmt.Sprintf("review-stale-banner-%d", tab.id)).Style(
+			style.Width(style.Fill), style.Padding(6, 12), style.Gap(8), style.Align(style.Center), style.NoShrink(true),
+			style.Background(style.Palette.Warning.Alpha(0.14)),
+			style.BorderColor(style.Palette.Warning.Alpha(0.4)), style.BorderWidth(0, 0, 1, 0),
+		).Children(func() {
+			ui.Text(tr("文件已在外部修改，当前视图为旧版本")).Style(style.FontSize(12), style.TextColor(style.Palette.Warning), style.Grow(1))
+			ui.Button(tr("重新加载")).Key("review-stale-reload").Style(style.Padding(2, 8), style.FontSize(12)).OnClick(func() {
+				tab.reader.staleSelectionLocked = false
+				a.loadReviewTarget(tab)
+			})
+		})
 	}
 
 	switch cur.target.view {
