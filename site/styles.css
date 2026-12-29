@@ -722,9 +722,7 @@ html[data-theme="dark"] .theme-toggle .icon-moon {
 
 .hero__stage img {
   width: 100%;
-  aspect-ratio: 1520 / 860;
-  object-fit: cover;
-  object-position: top center;
+  height: auto;
 }
 
 /* Hero load entrance (runs once, <= 250ms) */
@@ -781,11 +779,18 @@ html[data-theme="dark"] .theme-toggle .icon-moon {
 .tabs {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   padding: 4px;
   border-radius: var(--r-pill);
   background: var(--p-tint-strong);
   border: 1px solid var(--p-line);
   gap: 2px;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .ground-inverse .tabs {
@@ -837,9 +842,7 @@ html[data-theme="dark"] .theme-toggle .icon-moon {
 
 .showcase-panel__img {
   width: 100%;
-  aspect-ratio: 1520 / 860;
-  object-fit: cover;
-  object-position: top center;
+  height: auto;
 }
 
 .showcase-panel[hidden] {

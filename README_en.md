@@ -4,15 +4,16 @@
 <h1 align="center">Xylring</h1>
 <h3 align="center">Lightweight Git cockpit for AI-assisted coding.</h3>
 <p align="center">
-  Track AI commit volume, model/agent provenance, cross-repo boards, and lingering worktrees—without opening a heavy IDE.
+  Inspect commit graphs, AI model/agent provenance, code reviews, cross-repo boards, and lingering worktrees—without opening a heavy IDE.
 </p>
 <p align="center">
   <a href="https://2fa0.github.io/xylring/en/">Website</a> •
-  <a href="#-why-xylring">Why Xylring</a> •
-  <a href="#-key-features">Features</a> •
-  <a href="#-installation">Installation</a> •
-  <a href="#-cli-usage">CLI Usage</a> •
-  <a href="#-roadmap">Roadmap</a> •
+  <a href="#why-xylring">Why Xylring</a> •
+  <a href="#key-features">Features</a> •
+  <a href="#screenshots">Screenshots</a> •
+  <a href="#installation">Installation</a> •
+  <a href="#cli-usage">CLI Usage</a> •
+  <a href="#roadmap">Roadmap</a> •
   <a href="./README.md">简体中文</a>
 </p>
 <p align="center">
@@ -28,7 +29,7 @@
 
 ---
 
-## 🔍 Why Xylring?
+## Why Xylring?
 
 Xylring started from a very specific workflow: building Snapover without writing a single line of code by hand.
 
@@ -45,25 +46,106 @@ So Xylring was stitched together as a lightweight, Go-native desktop companion�
 
 ---
 
-## ✨ Key Features
+## Key Features
 
-- 🗂️ **Cross-Project Board for AI Work**: Track tasks from many repositories in To do, In progress, Review, and Done columns. Drag cards between columns, set priority and due dates, link commits from several repos, and keep a timeline of notes—the same board is readable and writable from the terminal with `xylring board`.
-- 📊 **Commit Nodes Scaled by Change Volume**: The more files and lines a commit touches, the larger its node appears on the graph. One glance at the tree tells big refactors apart from small fixes.
-- 🌳 **My coding rings** shows a year of commits across open local repositories (with cross-repo annual summary). Each ring represents a month, with colors for commit origins. Select a month to explore activity, line counts, agents and models. Select a commit to jump to the graph.
-- 🤖 **Commit attribution** uses `AI-Agent`, `AI-Model` and recognized tool signatures. Commits without attribution appear as unknown.
-- 🌿 **Lingering Worktree Awareness**: Keep track of active and undeleted `git worktree`s when running parallel agent tasks, so temporary workspaces never pile up unnoticed.
-- 🧭 **Multi-Project Orientation Without an IDE**: Stay oriented across parallel repositories and branches with direct Go-native repository access and smooth custom Bezier commit graph rendering.
-- ✂️ **Timeline & Review Modes**: Timeline mode keeps focus on the commit graph and floating inspector; opening a file or pressing `⌘⇧E` / `Ctrl+Shift+E` switches to Review mode, where a single-file reader unifies Diff, Source, and line Blame with breadcrumb navigation, back/forward history (`⌘[` / `⌘]`), quick toggle (`Ctrl+Tab`), and hunk/line staging and discard. Working-tree discards are undoable, and branch switches guard uncommitted changes.
-- ⚡ **Omni-Search & CLI Helper**: Filter history by commit message, author, changed files, ref names, or commit hash (including `code:`, `author:`, and `path:` prefixes), and jump straight into any repo from the terminal with `xylring .`.
-- 🖼️ **Full-File Source View & Image Diff**: Read full-file snapshots with syntax highlighting and compare images side by side.
-- ⚖️ **Arbitrary Snapshots & Merge-Base Comparison**: Compare any two commits, branches, or tags—two-dot snapshot diffing or three-dot (`...`) fork-point diffing.
-- 🛡️ **Local Repository Workflows**: Local operations use the system Git installation. Fetch, pull, and push communicate with the configured Git remote.
-- 🐳 **Open repositories inside containers**: pick a running Linux container on this machine and enter the path inside it. History, diffs, staging and commits work as with a local repository, using the container's Git, identity and hooks.
-- 🎨 **Native Cross-Platform UI**: Runs natively on macOS and Windows with dark, light, and high-contrast themes.
+### Track AI Collaboration
+
+- **My Coding Rings**: Explore a year of commits across open local repositories (with cross-repo annual summary). Each concentric ring represents a month, colored by origin; select a month for active days, line counts, and agent/model breakdowns, or click a commit to jump back to the graph.
+- **AI Commit Attribution**: Show commit provenance from `AI-Agent`, `AI-Model`, and recognized tool signatures. Commits without attribution appear as unknown.
+- **Change-Scaled Commit Graph**: Node sizes scale with the files and lines touched, paired with smooth Bezier lanes so big refactors stand out from small fixes at a glance.
+- **Cross-Project Board**: Organize tasks from multiple repositories across To Do, In Progress, In Review, On Hold, and Done statuses with drag-and-drop, priorities, due dates, multi-repo commit links, and note timelines—synced with `xylring board` in the terminal.
+
+### Review & Navigation
+
+- **Timeline & Review Modes**: On wide windows, the right-side inspector docks beside the graph. Click a file or press `⌘⇧E` / `Ctrl+Shift+E` to enter Review Mode, where a single-file reader unifies Diff, Source, and line Blame with hunk/line staging and discard.
+- **Single-Key Review & Quick Navigation**: Navigate Review Mode with single-key shortcuts (`j`/`k`, `n`/`p`, `d`/`b`/`s`/`v`/`r`/`u`), an unread-only filter, breadcrumbs, back/forward history (`⌘[` / `⌘]`), and quick toggle (`Ctrl+Tab`).
+- **Inline Merge Conflict Resolution**: Conflicted files are pinned in a dedicated group with per-hunk and batch decisions, special conflict decision cards, and an operation progress banner.
+- **Arbitrary Diffs & Rich Previews**: Compare any two commits, branches, or tags (two-dot snapshot or three-dot `...` merge-base diff), read syntax-highlighted full files, preview Markdown, and compare images side by side.
+- **Omni-Search & Command Palette**: Jump with the command palette (`⌘K` / `Ctrl+K`), quick open (`⌘P` / `Ctrl+P` with `path:line`), repository content search (`⌘⇧F` / `Ctrl+Shift+F`), and history filter prefixes (`code:`, `author:`, `path:`).
+
+### Native, Lightweight & Safe
+
+- **Worktree Awareness & Safety Guards**: Surface active and undeleted `git worktree`s in real time. Working-tree discards are undoable, and branch switches guard uncommitted changes.
+- **Local Docker Container Repositories**: Pick a running Linux container on this machine and enter a path inside it to browse history, compare diffs, stage, and commit using the container's own Git, identity, and hooks.
+- **Native Cross-Platform & CLI Integration**: Built with Go and MyGo for macOS and Windows with dark, light, and high-contrast themes. Open any repo from the terminal with `xylring .`, and configure your preferred external terminal and CLI Agent in Settings.
+- **Local Repository Workflows**: Local operations invoke the system Git installation; fetch, pull, and push communicate with your configured Git remotes.
 
 ---
 
-## 🚀 Installation
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/screenshot_viewtree_main.png" alt="Xylring commit graph, provenance column, and docked right inspector" />
+      <br /><sub>Commit graph, dedicated provenance column, and docked inspector</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/images/screenshot_my_xylring.png" alt="Xylring My coding rings with agent and model breakdown" />
+      <br /><sub>My coding rings and agent / model breakdown</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/screenshot_diffview_diff.png" alt="Xylring Review mode side-by-side diff" />
+      <br /><sub>Review mode · Side-by-side diff</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/images/screenshot_diffview_blame.png" alt="Xylring Review mode full-file line blame" />
+      <br /><sub>Review mode · Full-file line blame</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/screenshot_task_dashboard.png" alt="Xylring cross-project task board" />
+      <br /><sub>Cross-project board (expandable On Hold and Done sections)</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/images/screenshot_sourcecode_markdown_preview.png" alt="Xylring Source view Markdown preview" />
+      <br /><sub>Source view · Markdown preview</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+  <summary>More screenshots (6)</summary>
+  <table>
+    <tr>
+      <td width="50%">
+        <img src="docs/images/screenshot_darkside.png" alt="Xylring dark mode main interface with docked inspector" />
+        <br /><sub>Dark mode · Commit graph and docked inspector</sub>
+      </td>
+      <td width="50%">
+        <img src="docs/images/screenshot_main.png" alt="Xylring main timeline view with date, author, and hash columns" />
+        <br /><sub>Main timeline view · Date, author, and hash columns</sub>
+      </td>
+    </tr>
+    <tr>
+      <td width="50%">
+        <img src="docs/images/screenshot_diffview_filehistory.png" alt="Xylring Review mode single-file history and diff" />
+        <br /><sub>Review mode · Single-file history and diff</sub>
+      </td>
+      <td width="50%">
+        <img src="docs/images/screenshot_viewtree_filehistory.png" alt="Xylring timeline single-file history list" />
+        <br /><sub>Timeline · Single-file history list</sub>
+      </td>
+    </tr>
+    <tr>
+      <td width="50%">
+        <img src="docs/images/screenshot_sourcecode.png" alt="Xylring Source view with syntax highlighting" />
+        <br /><sub>Source view · Syntax-highlighted code</sub>
+      </td>
+      <td width="50%">
+        <img src="docs/images/screenshot_sourcecode_image_preview.png" alt="Xylring Source view image preview" />
+        <br /><sub>Source view · Image preview</sub>
+      </td>
+    </tr>
+  </table>
+</details>
+
+---
+
+## Installation
 
 ### macOS
 
@@ -93,7 +175,7 @@ Download the `.exe` installer or the standalone `.zip` archive from the [latest 
 
 ### Build from Source
 
-Requirements: **Go 1.27.3+**, system **Git**, and the platform build dependencies for the MyGo 1.0 native desktop runtime.
+Requirements: **Go 1.27.3+**, system **Git**, and the platform build dependencies for the MyGo v1.0.0-beta native desktop runtime.
 
 ```sh
 # Clone the repository, then run from its root
@@ -107,7 +189,7 @@ go tool mygo build -skip-dmg -skip-notarize
 
 ---
 
-## 💻 CLI Usage
+## CLI Usage
 
 Open the current directory in Xylring, just like `code .`:
 
@@ -136,19 +218,6 @@ xylring board note <ID> "Traced it to the token refresh path"
 
 The app and the command share one `board.json`. After upgrading the app, upgrade the `xylring` command on the same machine: an older command rewrites that file whole and drops fields it does not know, such as the pinned state. When both versions are in use, check the board again from the new command before relying on it.
 
----
-
-## 🐳 Container repositories (first version)
-
-"Open Container Repository…" on the home screen (or File → Open Container Repository…) lists running Linux containers from the local Docker daemon and asks for a path inside the container, such as `/workspace/api`. Working and mount directories are suggested automatically, with Git repository detection. The repository may live on the container filesystem or a mounted volume; the host does not need to read that directory.
-
-After a rebuild, offline tabs can switch to a running container with the same name on the same connection once the original repository path is verified, keeping the commit draft. Unconfirmed writes require recovery first; drafts in an already open replacement tab are never overwritten.
-
-- **Available**: history, search and filters, file history, commit details, any two-version comparison, text/image preview, stage/unstage one or all files, discard file changes, switch existing branches, regular commits, and entering a container terminal. Ring status is read from existing stamps and hooks; hooks already inside the container run normally.
-- **Not available yet**: branch create/delete, tags, amend, reset/stash/merge/rebase/cherry-pick, fetch/pull/push, opening files in an external editor, board associations, opening from the CLI, editing container Git configuration, writing hooks or stamps, linked worktrees / bare repos / submodules as standalone repositories, remote Docker and Windows containers.
-- Only the local Docker daemon (Unix socket) is supported; macOS is the first verified platform. Container names are display-only; identities always use the full container ID.
-- Container file reads require `sh`, `env`, `stat`, `head`, `base64`, `tr`, `readlink`, and `/proc` file descriptors. Missing tools are never installed automatically.
-
 ### Install CLI Helper in PATH
 
 - **From the GUI menu**: `File` → `Install 'xylring' Command Line Tool in PATH...`
@@ -159,20 +228,35 @@ After a rebuild, offline tabs can switch to a running container with the same na
 
 ---
 
-## 🗺️ Roadmap
+## Container repositories (first version)
+
+"Open Container Repository…" on the home screen (or File → Open Container Repository…) lists running Linux containers from the local Docker daemon and asks for a path inside the container, such as `/workspace/api`. Working and mount directories are suggested automatically, with Git repository detection. The repository may live on the container filesystem or a mounted volume; the host does not need to read that directory.
+
+After a rebuild, offline tabs can switch to a running container with the same name on the same connection once the original repository path is verified, keeping the commit draft. Unconfirmed writes require recovery first; drafts in an already open replacement tab are never overwritten.
+
+- **Available**: history, search and filters, file history, commit details, any two-version comparison, text/image preview, stage/unstage one or all files, discard file changes, switch existing branches, regular commits, and entering a container terminal. Ring status is read from existing stamps and hooks; hooks already inside the container run normally.
+- **Not available yet**: branch create/delete, tags, amend, reset/stash/merge/rebase/cherry-pick, fetch/pull/push, opening files in an external editor, board associations, opening from the CLI, editing container Git configuration, writing hooks or stamps, linked worktrees / bare repos / submodules as standalone repositories, remote Docker and Windows containers.
+- Only the local Docker daemon (Unix socket) is supported; macOS is the first verified platform. Container names are display-only; identities always use the full container ID.
+- Container file reads require `sh`, `env`, `stat`, `head`, `base64`, `tr`, `readlink`, and `/proc` file descriptors. Missing tools are never installed automatically.
+
+---
+
+## Roadmap
 
 - [x] High-performance commit graph with cubic Bezier lanes
 - [x] Commit node sizing by change volume & inline AI provenance display
 - [x] Omni-search across messages, authors, files, refs, and SHAs
 - [x] Hunk-level stage/unstage, whole-file discard, hunk discard, and line-level stage/unstage (review dialog)
 - [x] Dual-point and triple-point (`...`) commit comparisons
-- [x] Syntax-highlighted full-file viewer and image diffing
+- [x] Single-key review shortcuts (`j`/`k`, `n`/`p`, `d`/`b`/`s`/`v`/`r`/`u`), unread-only filter, external terminal & CLI Agent settings
+- [x] Syntax-highlighted full-file viewer, Markdown preview, and image diffing
 - [x] CLI `xylring .` terminal integration & macOS/Windows support
+- [x] Cross-project board synced with `xylring board`
 - [x] Local Docker container repositories (browse, stage, commit)
 - [x] Command palette (`⌘K` / `Ctrl+K`), quick file open (`⌘P` / `Ctrl+P` with `path:line`), repository content search (`⌘⇧F` / `Ctrl+Shift+F`), and shortcut cheatsheet
 - [x] Read-only Reflog browsing with recovery branch creation, Review Mode (unified Diff / Source / Blame single-file reader, `⌘[`/`⌘]` navigation history, `Ctrl+Tab` quick toggle, repository tree `⌘⇧E` / `Ctrl+Shift+E`)
 - [x] Review inbox, worktree overview (overlapping file detection & offline isolation), inline merge conflict resolution in Review Mode (block-by-block/batch actions, special conflict decision cards, and operation progress banner), and commit squash with backup refs
-- [x] Undoable discards, branch-switch guard, cross-repo annual report, and floating details pane
+- [x] Undoable discards, branch-switch guard, cross-repo annual report, and docked/floating right inspector
 - [ ] Interactive Rebase UI (Reorder, Drop)
 - [ ] Linux desktop support (X11 / Wayland)
 - [ ] Custom themes (Solarized, Nord, Catppuccin)
@@ -180,7 +264,7 @@ After a rebuild, offline tabs can switch to a running container with the same na
 
 ---
 
-## 🔒 Privacy and local data
+## Privacy and local data
 
 Xylring stores diagnostic logs under `~/Library/Application Support/Xylring/logs/`
 on macOS and `%AppData%\Xylring\logs\` on Windows. The normal log
@@ -198,14 +282,14 @@ logs and session files before sharing them.
 
 ---
 
-## 🛡️ Reporting security vulnerabilities
+## Reporting security vulnerabilities
 
 Please report potential vulnerabilities privately, following the
 [security policy](SECURITY.md), rather than opening a public issue.
 
 ---
 
-## 🤝 Feedback
+## Feedback
 
 Bugs, feature ideas and pull requests are welcome in the
 [issue tracker](https://github.com/2fa0/xylring/issues). See
@@ -213,7 +297,7 @@ Bugs, feature ideas and pull requests are welcome in the
 
 ---
 
-## 🙏 Thanks
+## Thanks
 
 Xylring's interface is built with [MyGo](https://github.com/egoist/mygo), a
 native Go desktop UI toolkit that keeps the app small and fast without shipping
@@ -222,7 +306,7 @@ contributor—the commit graph, diff viewer, and menus all sit on top of it.
 
 ---
 
-## 📄 License
+## License
 
 Xylring is released under the [Apache License 2.0](LICENSE).
 

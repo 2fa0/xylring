@@ -110,7 +110,7 @@
         </div>
 
         <div class="hero__stage">
-          <img src="./assets/graph-zh.jpg" data-light-src="./assets/graph-zh.jpg" data-dark-src="./assets/graph-dark.jpg" alt="Xylring 最新主分支桌面界面：贝塞尔提交图谱、独立年轮来源列与右侧检视栏（示例仓库 orbit）" width="1520" height="860" fetchpriority="high" />
+          <img src="./assets/graph-zh.jpg" data-light-src="./assets/graph-zh.jpg" data-dark-src="./assets/graph-dark.jpg" alt="Xylring v0.13.1 主界面：贝塞尔提交图谱、独立「年轮」列与右侧停靠检视栏" width="1600" height="1006" fetchpriority="high" />
         </div>
       </div>
     </section>
@@ -125,45 +125,55 @@
           </div>
           <div class="tabs" role="tablist" aria-label="界面视图切换" data-tabs>
             <button class="tab" type="button" role="tab" id="tab-diff" aria-controls="panel-diff" aria-selected="true">Diff 审阅</button>
-            <button class="tab" type="button" role="tab" id="tab-ring" aria-controls="panel-ring" aria-selected="false" tabindex="-1">我的编程年轮</button>
+            <button class="tab" type="button" role="tab" id="tab-blame" aria-controls="panel-blame" aria-selected="false" tabindex="-1">行追溯</button>
+            <button class="tab" type="button" role="tab" id="tab-markdown" aria-controls="panel-markdown" aria-selected="false" tabindex="-1">Markdown 预览</button>
+            <button class="tab" type="button" role="tab" id="tab-ring" aria-controls="panel-ring" aria-selected="false" tabindex="-1">编程年轮</button>
             <button class="tab" type="button" role="tab" id="tab-board" aria-controls="panel-board" aria-selected="false" tabindex="-1">跨项目看板</button>
             <button class="tab" type="button" role="tab" id="tab-dark" aria-controls="panel-dark" aria-selected="false" tabindex="-1">深色模式</button>
           </div>
         </div>
 
         <div class="showcase-panel" role="tabpanel" id="panel-diff" aria-labelledby="tab-diff">
-          <img class="showcase-panel__img" src="./assets/diff-zh.jpg" alt="Xylring 并排 Diff 审阅视图（示例文件 src/theme.ts）与右侧文件检视栏" width="1520" height="860" loading="lazy" />
+          <img class="showcase-panel__img" src="./assets/diff-zh.jpg" alt="Xylring 审查模式并排 Diff 视图，含未读筛选与单文件阅读器" width="1600" height="1004" loading="lazy" />
+        </div>
+
+        <div class="showcase-panel" role="tabpanel" id="panel-blame" aria-labelledby="tab-blame" hidden>
+          <img class="showcase-panel__img" src="./assets/blame-zh.jpg" alt="Xylring 审查模式整文件行追溯（Blame）视图，支持追溯上一版与跳转提交" width="1600" height="1003" loading="lazy" />
+        </div>
+
+        <div class="showcase-panel" role="tabpanel" id="panel-markdown" aria-labelledby="tab-markdown" hidden>
+          <img class="showcase-panel__img" src="./assets/markdown-zh.jpg" alt="Xylring 源码视图 Markdown 渲染预览与文件树导航" width="1600" height="1004" loading="lazy" />
         </div>
 
         <div class="showcase-panel" role="tabpanel" id="panel-ring" aria-labelledby="tab-ring" hidden>
-          <img class="showcase-panel__img" src="./assets/rings-zh.jpg" alt="Xylring 我的编程年轮弹窗：1 至 12 月同心圆年轮、月度柱图、Agent 与模型分布（示例数据）" width="1520" height="860" loading="lazy" />
+          <img class="showcase-panel__img" src="./assets/rings-zh.jpg" alt="Xylring 我的编程年轮页面：1 至 12 月同心圆年轮、月度柱图、Agent 与模型分布" width="1600" height="1005" loading="lazy" />
         </div>
 
         <div class="showcase-panel" role="tabpanel" id="panel-board" aria-labelledby="tab-board" hidden>
-          <img class="showcase-panel__img" src="./assets/board-zh.jpg" alt="Xylring 跨项目看板：待办、进行中、待审阅、挂起与已完成状态（示例项目 orbit、service-api、web-app）" width="1520" height="860" loading="lazy" />
+          <img class="showcase-panel__img" src="./assets/board-zh.jpg" alt="Xylring 跨项目任务看板：待办、进行中、待审阅列与可展开的挂起、已完成区" width="1600" height="1005" loading="lazy" />
         </div>
 
         <div class="showcase-panel" role="tabpanel" id="panel-dark" aria-labelledby="tab-dark" hidden>
-          <img class="showcase-panel__img" src="./assets/graph-dark.jpg" alt="Xylring 深色主题提交图谱与右侧检视栏（示例仓库 orbit）" width="1520" height="860" loading="lazy" />
+          <img class="showcase-panel__img" src="./assets/graph-dark.jpg" alt="Xylring v0.13.1 深色主题主界面：贝塞尔提交图谱、独立「年轮」列与右侧停靠检视栏" width="1600" height="1003" loading="lazy" />
         </div>
 
         <div class="grid grid--stretch">
           <div class="span-4">
             <article class="card">
-              <h3 class="card__title">节点大小映射改动量</h3>
-              <p class="card__body">单次提交改动的文件和代码越多，贝塞尔提交树上的圆点就越大。扫一眼就能分清大重构与小修补。</p>
+              <h3 class="card__title">时间线 + 审查模式</h3>
+              <p class="card__body">宽屏下右侧检视栏停靠显示；单击文件进入独立审查模式，统一承载 Diff、源码与行追溯，支持 <code>j</code>/<code>k</code>、<code>n</code>/<code>p</code> 等单键快捷键与仅看未读筛选。</p>
             </article>
           </div>
           <div class="span-4">
             <article class="card">
-              <h3 class="card__title">精确 Diff 与图片对比</h3>
-              <p class="card__body">按改动块与选中行暂存、取消暂存或丢弃（支持撤销），内置源码视图、整文件行追溯标签页、两点/三点比较及图片并排对比。</p>
+              <h3 class="card__title">精确 Diff 与多格式预览</h3>
+              <p class="card__body">按块与选中行暂存、取消暂存或丢弃（支持撤销），内置语法高亮全文件源码、Markdown 预览、两点/三点比较及图片并排对比。</p>
             </article>
           </div>
           <div class="span-4">
             <article class="card">
               <h3 class="card__title">Worktree 残留提醒</h3>
-              <p class="card__body">多 Agent 并行时最容易遗忘临时工作区。Xylring 在界面直显未清理的 <code>git worktree</code> 数量与重叠修改。</p>
+              <p class="card__body">多 Agent 并行时最容易遗忘临时工作区。Xylring 在界面直显未清理的 <code>git worktree</code> 数量与重叠修改，并提供内联合并冲突解决。</p>
             </article>
           </div>
         </div>
@@ -175,7 +185,7 @@
       <div class="wrap">
         <div class="section__head">
           <div class="section__head-left">
-            <h2 class="h2">跨项目看板、容器与终端联动</h2>
+            <h2 class="h2">跨项目看板、容器与终端集成</h2>
             <p class="lead">图形界面与命令行共享同一份本地数据，方便你自己看进度，也方便 Agent 直接登记任务和提交。</p>
           </div>
         </div>
@@ -192,8 +202,8 @@
                 <p>选择运行中的 Linux 容器并填写容器内路径（如 <code>/workspace/api</code>），即可查看历史、对比差异、暂存与提交。Git、身份与 Hook 均使用容器内环境。</p>
               </div>
               <div class="feature-item">
-                <h3 class="h3">终端直达与全局快搜</h3>
-                <p>通过 <code>xylring .</code> 秒开当前仓库，配合 <code>⌘K</code> 命令面板、<code>⌘P</code> 文件直达，以及支持 <code>code:</code>、<code>author:</code>、<code>path:</code>、<code>agent:</code>、<code>model:</code> 前缀的检索。</p>
+                <h3 class="h3">终端直达、外部 Agent 与全局快搜</h3>
+                <p>通过 <code>xylring .</code> 秒开当前仓库，并在设置中选择外部终端与 CLI Agent 路径；配合 <code>⌘K</code> 命令面板、<code>⌘P</code> 文件直达、<code>⌘⇧F</code> 内容搜索，以及支持 <code>code:</code>、<code>author:</code>、<code>path:</code>、<code>agent:</code>、<code>model:</code> 前缀的检索。</p>
               </div>
             </div>
           </div>
@@ -368,7 +378,7 @@
           <div class="install-note">
             <div class="install-note__title">macOS 首次打开提示</div>
             <div class="install-note__body">
-              <span>若未公证构建提示“无法验证开发者”，请在访达中按住 Control 点按打开，或执行：</span>
+              <span>若未公证构建提示「无法验证开发者」，请在访达中按住 Control 点按打开，或执行：</span>
               <span class="inline-cmd">
                 <code>xattr -cr /Applications/Xylring.app</code>
                 <button type="button" data-copy-text="xattr -cr /Applications/Xylring.app">复制</button>
@@ -424,6 +434,10 @@
               <li class="roadmap-item is-done">
                 <span class="roadmap-check" aria-hidden="true">✓</span>
                 <span>本机 Docker 容器仓库（历史、对比、暂存与提交）</span>
+              </li>
+              <li class="roadmap-item is-done">
+                <span class="roadmap-check" aria-hidden="true">✓</span>
+                <span>审查模式、单键快捷键、Markdown 预览与外部终端/Agent 配置</span>
               </li>
               <li class="roadmap-item is-done">
                 <span class="roadmap-check" aria-hidden="true">✓</span>

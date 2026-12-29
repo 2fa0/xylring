@@ -240,9 +240,9 @@ func (f *delayedReviewFetcher) CallCount() int {
 	return len(f.calls)
 }
 
-// buildReviewBenchmarkRepo creates a temporary Git repository matching the
-// evaluation fixture in docs/审查体验优化优先级.md:
-// 20 modified text files, 1 PNG image, 1 deleted file, 1 large file, and 1 dual-group file.
+// buildReviewBenchmarkRepo creates a temporary Git repository for review
+// evaluation: 20 modified text files, 1 PNG image, 1 deleted file, 1 large
+// file, and 1 dual-group file.
 func buildReviewBenchmarkRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

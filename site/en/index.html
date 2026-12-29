@@ -9,11 +9,11 @@
   <meta property="og:title" content="Xylring — Lightweight native Git cockpit for AI-assisted coding" />
   <meta property="og:description" content="See commit volume, AI agent/model attribution, cross-repo boards, and lingering worktrees without opening a heavy IDE." />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="../assets/graph-en.jpg" />
+  <meta property="og:image" content="../assets/graph-zh.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Xylring" />
   <meta name="twitter:description" content="Lightweight native Git cockpit for AI-assisted coding (macOS &amp; Windows, Apache 2.0)." />
-  <meta name="twitter:image" content="../assets/graph-en.jpg" />
+  <meta name="twitter:image" content="../assets/graph-zh.jpg" />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="apple-touch-icon" href="../assets/logo.png" />
   <link rel="stylesheet" href="../styles.css" />
@@ -109,7 +109,7 @@
         </div>
 
         <div class="hero__stage">
-          <img src="../assets/graph-en.jpg" data-light-src="../assets/graph-en.jpg" data-dark-src="../assets/graph-dark.jpg" alt="Xylring latest desktop interface showing Bezier commit graph, provenance column, and right-side inspector on the example orbit repository" width="1520" height="860" fetchpriority="high" />
+          <img src="../assets/graph-zh.jpg" data-light-src="../assets/graph-zh.jpg" data-dark-src="../assets/graph-dark.jpg" alt="Xylring v0.13.1 main interface showing Bezier commit graph, provenance column, and docked right inspector" width="1600" height="1006" fetchpriority="high" />
         </div>
       </div>
     </section>
@@ -124,45 +124,55 @@
           </div>
           <div class="tabs" role="tablist" aria-label="Interface views" data-tabs>
             <button class="tab" type="button" role="tab" id="tab-diff" aria-controls="panel-diff" aria-selected="true">Diff review</button>
-            <button class="tab" type="button" role="tab" id="tab-ring" aria-controls="panel-ring" aria-selected="false" tabindex="-1">My coding rings</button>
-            <button class="tab" type="button" role="tab" id="tab-board" aria-controls="panel-board" aria-selected="false" tabindex="-1">Cross-repo board</button>
+            <button class="tab" type="button" role="tab" id="tab-blame" aria-controls="panel-blame" aria-selected="false" tabindex="-1">Line blame</button>
+            <button class="tab" type="button" role="tab" id="tab-markdown" aria-controls="panel-markdown" aria-selected="false" tabindex="-1">Markdown</button>
+            <button class="tab" type="button" role="tab" id="tab-ring" aria-controls="panel-ring" aria-selected="false" tabindex="-1">Coding rings</button>
+            <button class="tab" type="button" role="tab" id="tab-board" aria-controls="panel-board" aria-selected="false" tabindex="-1">Board</button>
             <button class="tab" type="button" role="tab" id="tab-dark" aria-controls="panel-dark" aria-selected="false" tabindex="-1">Dark mode</button>
           </div>
         </div>
 
         <div class="showcase-panel" role="tabpanel" id="panel-diff" aria-labelledby="tab-diff">
-          <img class="showcase-panel__img" src="../assets/diff-en.jpg" alt="Xylring side-by-side diff review on example file src/theme.ts with right-side inspector" width="1520" height="860" loading="lazy" />
+          <img class="showcase-panel__img" src="../assets/diff-zh.jpg" alt="Xylring Review Mode side-by-side diff with unread filter and unified single-file reader" width="1600" height="1004" loading="lazy" />
+        </div>
+
+        <div class="showcase-panel" role="tabpanel" id="panel-blame" aria-labelledby="tab-blame" hidden>
+          <img class="showcase-panel__img" src="../assets/blame-zh.jpg" alt="Xylring Review Mode full-file line blame view with trace previous and jump to commit controls" width="1600" height="1003" loading="lazy" />
+        </div>
+
+        <div class="showcase-panel" role="tabpanel" id="panel-markdown" aria-labelledby="tab-markdown" hidden>
+          <img class="showcase-panel__img" src="../assets/markdown-zh.jpg" alt="Xylring Source view Markdown preview with repository file tree" width="1600" height="1004" loading="lazy" />
         </div>
 
         <div class="showcase-panel" role="tabpanel" id="panel-ring" aria-labelledby="tab-ring" hidden>
-          <img class="showcase-panel__img" src="../assets/rings-en.jpg" alt="Xylring My coding rings dialog showing 12 monthly rings, bar chart, and agent/model breakdown on example data" width="1520" height="860" loading="lazy" />
+          <img class="showcase-panel__img" src="../assets/rings-zh.jpg" alt="Xylring My coding rings view showing 12 monthly rings, bar chart, and agent/model breakdown" width="1600" height="1005" loading="lazy" />
         </div>
 
         <div class="showcase-panel" role="tabpanel" id="panel-board" aria-labelledby="tab-board" hidden>
-          <img class="showcase-panel__img" src="../assets/board-en.jpg" alt="Xylring cross-project board showing To Do, In Progress, In Review, On Hold, and Done columns on example repos" width="1520" height="860" loading="lazy" />
+          <img class="showcase-panel__img" src="../assets/board-zh.jpg" alt="Xylring cross-project task board with To Do, In Progress, In Review columns and expandable On Hold and Done sections" width="1600" height="1005" loading="lazy" />
         </div>
 
         <div class="showcase-panel" role="tabpanel" id="panel-dark" aria-labelledby="tab-dark" hidden>
-          <img class="showcase-panel__img" src="../assets/graph-dark.jpg" alt="Xylring dark mode commit graph and right-side inspector on the example orbit repository" width="1520" height="860" loading="lazy" />
+          <img class="showcase-panel__img" src="../assets/graph-dark.jpg" alt="Xylring v0.13.1 dark mode interface showing Bezier commit graph, provenance column, and docked right inspector" width="1600" height="1003" loading="lazy" />
         </div>
 
         <div class="grid grid--stretch">
           <div class="span-4">
             <article class="card">
-              <h3 class="card__title">Nodes scaled by change volume</h3>
-              <p class="card__body">The more files and lines a commit touches, the larger its dot on the Bezier graph—making big refactors easy to tell apart from quick fixes.</p>
+              <h3 class="card__title">Timeline &amp; Review Mode</h3>
+              <p class="card__body">The inspector docks beside the graph on wide screens. Click a file to enter Review Mode—unifying Diff, Source, and Blame with single-key shortcuts (<code>j</code>/<code>k</code>, <code>n</code>/<code>p</code>) and an unread-only filter.</p>
             </article>
           </div>
           <div class="span-4">
             <article class="card">
-              <h3 class="card__title">Precise diff &amp; image review</h3>
-              <p class="card__body">Stage, unstage, or discard by hunk and selected line with undo support. Includes Source view, full-file line blame tabs, two/three-dot comparisons, and side-by-side image diffs.</p>
+              <h3 class="card__title">Precise diff &amp; rich previews</h3>
+              <p class="card__body">Stage, unstage, or discard by hunk and selected line with undo support. Includes syntax-highlighted Source view, Markdown preview, two/three-dot comparisons, and side-by-side image diffs.</p>
             </article>
           </div>
           <div class="span-4">
             <article class="card">
-              <h3 class="card__title">Worktree awareness</h3>
-              <p class="card__body">Running agents leave temporary worktrees behind. Xylring surfaces lingering <code>git worktree</code> counts and overlapping edits right in the workspace.</p>
+              <h3 class="card__title">Worktree &amp; conflict handling</h3>
+              <p class="card__body">Surface lingering <code>git worktree</code> counts and overlapping edits right in the workspace, and resolve merge conflicts inline block by block or in batch.</p>
             </article>
           </div>
         </div>
@@ -191,8 +201,8 @@
                 <p>Pick a running Linux container and enter the repository path inside it (such as <code>/workspace/api</code>). Browse history, diff, stage, and commit using the container's own Git, identity, and hooks.</p>
               </div>
               <div class="feature-item">
-                <h3 class="h3">Terminal launch &amp; omni-search</h3>
-                <p>Run <code>xylring .</code> to open any repository from your shell. Search history with <code>⌘K</code>, jump to files with <code>⌘P</code>, and filter using <code>code:</code>, <code>author:</code>, <code>path:</code>, <code>agent:</code>, and <code>model:</code>.</p>
+                <h3 class="h3">Terminal launch, CLI Agent &amp; omni-search</h3>
+                <p>Run <code>xylring .</code> from your shell, choose your preferred external terminal and CLI Agent in Settings, jump with <code>⌘K</code> and <code>⌘P</code>, search repo content with <code>⌘⇧F</code>, and filter using <code>code:</code>, <code>author:</code>, <code>path:</code>, <code>agent:</code>, and <code>model:</code>.</p>
               </div>
             </div>
           </div>
@@ -423,6 +433,10 @@
               <li class="roadmap-item is-done">
                 <span class="roadmap-check" aria-hidden="true">✓</span>
                 <span>Local Docker container repositories (history, diff, stage, commit)</span>
+              </li>
+              <li class="roadmap-item is-done">
+                <span class="roadmap-check" aria-hidden="true">✓</span>
+                <span>Review Mode, single-key shortcuts, Markdown preview &amp; external terminal/agent settings</span>
               </li>
               <li class="roadmap-item is-done">
                 <span class="roadmap-check" aria-hidden="true">✓</span>
