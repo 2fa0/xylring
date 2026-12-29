@@ -1,1 +1,3 @@
+* text=auto eol=lf
+cmd/xylring-main/resources/THIRD_PARTY_NOTICES.txt -text
 internal/app/ring_check.sh text eol=lf
