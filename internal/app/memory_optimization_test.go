@@ -156,8 +156,6 @@ func TestTreeRefreshPreservesCollapsedDirectories(t *testing.T) {
 	}
 }
 
-
-
 func BenchmarkCachedFileTree(b *testing.B) {
 	tab := newTab(1, "/unused")
 	for i := range 50000 {

@@ -17,7 +17,7 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const defaultVersion = "0.13.0"
+const defaultVersion = "0.13.1"
 
 func getAppVersion() string {
 	if v := mygo.App.Version(); v != "" {
