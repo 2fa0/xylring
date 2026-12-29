@@ -18,10 +18,11 @@ import (
 )
 
 const (
-	reviewCacheMaxEntries  = 24
-	reviewCacheMaxBytes    = 12 << 20
-	reviewLoadingDelay     = 120 * time.Millisecond
-	reviewPrefetchMaxBytes = 512 << 10
+	reviewCacheMaxEntries   = 24
+	reviewCacheMaxBytes     = 12 << 20
+	reviewLoadingDelay      = 120 * time.Millisecond
+	reviewHighlightDuration = 800 * time.Millisecond
+	reviewPrefetchMaxBytes  = 512 << 10
 )
 
 type reviewCacheKey struct {
@@ -217,6 +218,9 @@ type reviewReaderState struct {
 	prefetchGen          uint64
 	prefetchInFlight     *reviewPrefetchInFlight
 	lastStepDir          int
+	highlightLine        int
+	highlightSide        reviewSide
+	highlightStop        func()
 }
 
 func (r *reviewReaderState) hasActiveSelection() bool {
@@ -269,9 +273,22 @@ func (r *reviewReaderState) cancelPrefetch() {
 	}
 }
 
+func (r *reviewReaderState) cancelHighlight() {
+	if r.highlightStop != nil {
+		r.highlightStop()
+		r.highlightStop = nil
+	}
+	if r.highlightLine > 0 && r.diff != nil {
+		r.diff.SetExtraSelectedLines(nil)
+	}
+	r.highlightLine = 0
+	r.highlightSide = reviewSideAuto
+}
+
 func (r *reviewReaderState) cancelLoad() {
 	r.cancelLoadingTimer()
 	r.cancelPrefetch()
+	r.cancelHighlight()
 	if r.loadCancel != nil {
 		r.loadCancel()
 		r.loadCancel = nil
@@ -279,6 +296,7 @@ func (r *reviewReaderState) cancelLoad() {
 }
 
 func (r *reviewReaderState) clearContent() {
+	r.cancelHighlight()
 	r.lastLine = 0
 	r.diff = nil
 	r.simpleDiff = nil
@@ -333,6 +351,85 @@ func readReviewVersion(ctx context.Context, repoPath string, ref reviewVersionRe
 	}
 }
 
+// mapDiffLineAcrossHunks maps a 1-based line number between old and new sides using diff hunks.
+// It returns the mapped 1-based line (0 if destination is empty) and whether the source line
+// belonged to a pure deletion (when fromOld=true) or pure insertion (when fromOld=false).
+func mapDiffLineAcrossHunks(hunks []editor.DiffHunk, fromOld bool, line1Based int, oldCount, newCount int) (int, bool) {
+	dstCount := newCount
+	if !fromOld {
+		dstCount = oldCount
+	}
+	if dstCount <= 0 {
+		return 0, true
+	}
+	if line1Based < 1 {
+		line1Based = 1
+	}
+	idx := line1Based - 1
+	offset := 0
+	for _, h := range hunks {
+		srcStart, srcEnd := h.OldStart, h.OldEnd
+		dstStart, dstEnd := h.NewStart, h.NewEnd
+		if !fromOld {
+			srcStart, srcEnd = h.NewStart, h.NewEnd
+			dstStart, dstEnd = h.OldStart, h.OldEnd
+		}
+		if idx < srcStart {
+			mapped := idx + offset + 1
+			return max(1, min(dstCount, mapped)), false
+		}
+		if idx < srcEnd {
+			dstLen := dstEnd - dstStart
+			if dstLen <= 0 {
+				// Pure deletion (old->new) or pure insertion (new->old): nearest valid context line.
+				return max(1, min(dstCount, dstStart+1)), true
+			}
+			rel := idx - srcStart
+			if rel >= dstLen {
+				rel = dstLen - 1
+			}
+			return max(1, min(dstCount, dstStart+rel+1)), false
+		}
+		offset += (dstEnd - dstStart) - (srcEnd - srcStart)
+	}
+	mapped := idx + offset + 1
+	return max(1, min(dstCount, mapped)), false
+}
+
+func (a *app) startReviewLineHighlight(tab *repoTab, line int, side reviewSide) {
+	if tab == nil || line <= 0 {
+		return
+	}
+	tab.reader.cancelHighlight()
+	tab.reader.highlightLine = line
+	tab.reader.highlightSide = side
+	if d := tab.reader.diff; d != nil {
+		diffSide := editor.DiffNew
+		buf := d.New
+		if side == reviewSideOld {
+			diffSide = editor.DiffOld
+			buf = d.Old
+		}
+		if buf != nil && buf.LineCount() > 0 {
+			l0 := max(0, min(buf.LineCount()-1, line-1))
+			d.SetExtraSelectedLines([]editor.DiffLineRange{{Side: diffSide, Start: l0, End: l0}})
+		}
+	}
+	contentVer := tab.reader.contentVer
+	tab.reader.highlightStop = a.scheduleReviewAfter(reviewHighlightDuration, func() {
+		if tab.closed || tab.reader.contentVer != contentVer {
+			return
+		}
+		tab.reader.highlightStop = nil
+		if tab.reader.diff != nil {
+			tab.reader.diff.SetExtraSelectedLines(nil)
+		}
+		tab.reader.highlightLine = 0
+		tab.reader.highlightSide = reviewSideAuto
+		a.updateWindowPage()
+	})
+}
+
 func (a *app) captureReviewReadingPos(tab *repoTab) reviewReadingPos {
 	if tab == nil {
 		return reviewReadingPos{}
@@ -346,31 +443,91 @@ func (a *app) captureReviewReadingPos(tab *repoTab) reviewReadingPos {
 		return cur.pos.clone()
 	}
 	pos = cur.pos.clone()
+	pos.highlight = false
 	if tab.reader.lastLine > 0 {
 		pos.line = tab.reader.lastLine
 	}
 	switch cur.target.view {
 	case reviewViewDiff:
-		if d := tab.reader.diff; d != nil && d.ViewportHeight() > 0 {
-			side, buf := editor.DiffNew, d.New
-			if cur.target.currentSide == reviewSideOld {
-				side, buf = editor.DiffOld, d.Old
-			}
-			y := d.ScrollY()
-			line := sort.Search(buf.LineCount(), func(i int) bool { return d.LineTop(side, i+1) > y })
-			if line < buf.LineCount() {
-				pos.line = line + 1
-				pos.pixelOffset = float32(y)
+		if d := tab.reader.diff; d != nil {
+			// Priority 1: explicit line selection or visible cursor.
+			if sel, hasSel := d.SelectedLines(); hasSel {
+				pos.line = sel.Start + 1
+				if sel.Side == editor.DiffOld {
+					pos.side = reviewSideOld
+				} else {
+					pos.side = reviewSideNew
+				}
+				if d.ViewportHeight() > 0 {
+					pos.pixelOffset = float32(d.ScrollY())
+				}
+			} else {
+				activeSide := d.ActiveSide()
+				side, buf := editor.DiffNew, d.New
+				posSide := reviewSideNew
+				if cur.target.currentSide == reviewSideOld || activeSide == editor.DiffOld {
+					side, buf = editor.DiffOld, d.Old
+					posSide = reviewSideOld
+				}
+				pos.side = posSide
+				y, vh := d.ScrollY(), d.ViewportHeight()
+				picked := false
+				if buf != nil && buf.LineCount() > 0 {
+					cursorLine := d.CursorPos().Line
+					if cursorLine >= 0 && cursorLine < buf.LineCount() {
+						if vh <= 0 {
+							if cursorLine > 0 || d.Cursor() > 0 {
+								pos.line = cursorLine + 1
+								picked = true
+							}
+						} else {
+							top := d.LineTop(side, cursorLine)
+							if top >= y && top < y+vh && (cursorLine > 0 || d.Cursor() > 0) {
+								pos.line = cursorLine + 1
+								pos.pixelOffset = float32(y)
+								picked = true
+							}
+						}
+					}
+					// Priority 2: first visible hunk start line.
+					if !picked && vh > 0 {
+						for _, h := range d.Hunks() {
+							hLine := h.NewStart
+							if side == editor.DiffOld {
+								hLine = h.OldStart
+							}
+							if hLine >= 0 && hLine < buf.LineCount() {
+								top := d.LineTop(side, hLine)
+								if top >= y && top < y+vh {
+									pos.line = hLine + 1
+									pos.pixelOffset = float32(y)
+									picked = true
+									break
+								}
+							}
+						}
+					}
+					// Priority 3: first visible text line.
+					if !picked && vh > 0 {
+						line := sort.Search(buf.LineCount(), func(i int) bool { return d.LineTop(side, i+1) > y })
+						if line < buf.LineCount() {
+							pos.line = line + 1
+							pos.pixelOffset = float32(y)
+						}
+					}
+				}
 			}
 		}
 	case reviewViewSource:
 		if tab.reader.sourceState.Buffer != nil {
 			st := &tab.reader.sourceState
-			pos.line = st.Buffer.Pos(st.Cursor()).Line + 1
-			if y, h := st.ScrollY(), st.ViewportHeight(); h > 0 {
-				top := st.LineTop(pos.line - 1)
-				if top < y || top >= y+h {
-					pos.line = min(st.Buffer.LineCount(), 1+sort.Search(st.Buffer.LineCount(), func(i int) bool { return st.LineTop(i) >= y }))
+			if st.Buffer.LineCount() > 0 {
+				pos.line = st.Buffer.Pos(st.Cursor()).Line + 1
+				if y, h := st.ScrollY(), st.ViewportHeight(); h > 0 {
+					top := st.LineTop(pos.line - 1)
+					if top < y || top >= y+h {
+						pos.line = min(st.Buffer.LineCount(), 1+sort.Search(st.Buffer.LineCount(), func(i int) bool { return st.LineTop(i) >= y }))
+					}
 				}
 			}
 		}
@@ -400,19 +557,35 @@ func (a *app) applyReviewReadingPos(tab *repoTab, pos reviewReadingPos) {
 		return
 	}
 	tab.reader.lastLine = pos.line
-	if d := tab.reader.diff; d != nil && pos.pixelOffset > 0 {
-		d.SetScrollY(float64(pos.pixelOffset))
+	if d := tab.reader.diff; d != nil {
+		if pos.pixelOffset > 0 {
+			d.SetScrollY(float64(pos.pixelOffset))
+		} else if d.ViewportHeight() > 0 {
+			side, buf := editor.DiffNew, d.New
+			if pos.side == reviewSideOld {
+				side, buf = editor.DiffOld, d.Old
+			}
+			if buf != nil && buf.LineCount() > 0 {
+				l0 := max(0, min(buf.LineCount()-1, pos.line-1))
+				top := d.LineTop(side, l0)
+				d.SetScrollY(max(0, top-d.ViewportHeight()/2))
+			}
+		}
 	}
 	targetLine := pos.line - 1
-	if tab.reader.sourceState.Buffer != nil {
-		tab.reader.sourceState.GoTo(editor.Pos{Line: targetLine})
-		tab.reader.sourceState.ScrollTo(targetLine)
+	if tab.reader.sourceState.Buffer != nil && tab.reader.sourceState.Buffer.LineCount() > 0 {
+		clamped := max(0, min(tab.reader.sourceState.Buffer.LineCount()-1, targetLine))
+		tab.reader.sourceState.GoTo(editor.Pos{Line: clamped})
+		tab.reader.sourceState.ScrollTo(clamped)
 	}
 	if tab.reader.blame != nil {
 		if tab.reader.blame.focusLine != nil {
 			tab.reader.blame.focusLine.Set(pos.line)
 		}
 		tab.reader.blame.scrollToLine(pos.line)
+	}
+	if pos.highlight {
+		a.startReviewLineHighlight(tab, pos.line, pos.side)
 	}
 }
 

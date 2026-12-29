@@ -239,3 +239,75 @@ func TestReviewNavigationCtrlTabRecentSwapAndWorktreeIsolation(t *testing.T) {
 		t.Fatalf("expected restored line 90 on b.go, got %+v", cur)
 	}
 }
+
+func TestReviewDualModeReturnEndToEndWithEscLayersAndFilterPreserved(t *testing.T) {
+	hashA := testHashByte(0xa1)
+	hashB := testHashByte(0xb2)
+
+	loop := newTestMainLoop()
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewPrefetchDisabled = true
+	a.lastWinWidth = 800 // narrow so file drawer overlay is active for Esc layer test
+
+	tab := newTab(1, "/tmp/demo-app")
+	defer tab.cancel()
+	tab.loaded = true
+	tab.commits = []commit{
+		{hash: hashB, subject: "feat: B"},
+		{hash: hashA, subject: "feat: A"},
+	}
+	tab.query = historyQuery{term: "feat"}
+	tab.inspecting = hashA
+	tab.compareFiles = []fileChange{
+		{path: "one.go", status: "M"},
+		{path: "two.go", status: "M"},
+		{path: "three.go", status: "M"},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+
+	// Timeline selects A -> enter Review -> switch 3 files (must NOT add 3 history entries).
+	a.openReviewFromInspectFile(tab, 0)
+	a.openReviewFromInspectFile(tab, 1)
+	a.openReviewFromInspectFile(tab, 2)
+	if len(tab.nav.entries) != 2 {
+		t.Fatalf("switching 3 files in same commit must keep 2 nav entries (timeline + review), got %d", len(tab.nav.entries))
+	}
+
+	// Drill from Blame into commit B.
+	a.openReviewBlame(tab, hashHex(hashB), "deep.go", 42)
+	if len(tab.nav.entries) != 3 {
+		t.Fatalf("drilling into B should push 3rd entry, got %d", len(tab.nav.entries))
+	}
+
+	// Back -> returns to A's 3rd file (three.go).
+	if !a.reviewGoBack(tab) {
+		t.Fatalf("expected Back to succeed")
+	}
+	cur, _ := tab.nav.currentEntry()
+	if cur.target.path != "three.go" || cur.source.to != hashA {
+		t.Fatalf("expected Back to A's three.go, got %+v", cur)
+	}
+
+	// Forward -> returns to B's deep.go.
+	if !a.reviewGoForward(tab) {
+		t.Fatalf("expected Forward to succeed")
+	}
+	cur, _ = tab.nav.currentEntry()
+	if cur.target.path != "deep.go" || cur.source.to != hashB {
+		t.Fatalf("expected Forward to B's deep.go, got %+v", cur)
+	}
+
+	// Open narrow file drawer overlay -> first Esc closes drawer only, second Esc exits to original Timeline A.
+	tab.nav.fileDrawerOpen = true
+	if !a.handleReviewEscape(tab) || tab.nav.fileDrawerOpen || !a.isReviewMode(tab) {
+		t.Fatalf("first Esc must close file drawer without exiting review")
+	}
+	if !a.handleReviewEscape(tab) || a.isReviewMode(tab) {
+		t.Fatalf("second Esc must exit review to timeline")
+	}
+	if tab.inspecting != hashA || tab.query.term != "feat" {
+		t.Fatalf("Esc must restore original timeline commit A and filter, got hash=%x query=%+v", tab.inspecting[:2], tab.query)
+	}
+}

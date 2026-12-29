@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func TestReviewDefaultViewRulesAndDeletedOldSide(t *testing.T) {
@@ -534,4 +536,91 @@ func TestReviewPrefetchToggleMetricsComparison(t *testing.T) {
 	}
 	t.Logf("E1 prefetch comparison: seq waits off=%d on=%d (hits=%d peak=%dB) | random evictedUnused=%dB peak=%dB",
 		offWaits, onWaits, onSeqMetrics.hits, onSeqMetrics.peakBytes, randMetrics.evictedUnusedBytes, randMetrics.peakBytes)
+}
+
+func TestReviewCrossViewLineMappingAndHighlightFadeOut(t *testing.T) {
+	// 1) Pure hunk mapping across insertions, deletions, replacements, and empty files.
+	hunks := []editor.DiffHunk{
+		{OldStart: 2, OldEnd: 2, NewStart: 2, NewEnd: 5},   // 3 lines inserted at line 3
+		{OldStart: 6, OldEnd: 9, NewStart: 9, NewEnd: 9},   // 3 lines deleted at old lines 7..9
+		{OldStart: 12, OldEnd: 14, NewStart: 12, NewEnd: 15}, // 2->3 replacement
+	}
+	// Context before insertion stays identical.
+	if got, del := mapDiffLineAcrossHunks(hunks, true, 2, 20, 21); got != 2 || del {
+		t.Fatalf("context before hunk: got (%d,%v), want (2,false)", got, del)
+	}
+	// Context after 3-line insertion shifts +3.
+	if got, del := mapDiffLineAcrossHunks(hunks, true, 5, 20, 21); got != 8 || del {
+		t.Fatalf("context after +3 insertion: got (%d,%v), want (8,false)", got, del)
+	}
+	// Pure deleted line (old line 8, 0-based 7) maps to nearest context on new side and flags deleted=true.
+	if got, del := mapDiffLineAcrossHunks(hunks, true, 8, 20, 21); got != 10 || !del {
+		t.Fatalf("pure deleted line: got (%d,%v), want (10,true)", got, del)
+	}
+	// Context after insertion (+3) and deletion (-3) cancels out (offset=0).
+	if got, del := mapDiffLineAcrossHunks(hunks, true, 11, 20, 21); got != 11 || del {
+		t.Fatalf("context after +3/-3: got (%d,%v), want (11,false)", got, del)
+	}
+	// Empty destination returns 0 cleanly without panic.
+	if got, del := mapDiffLineAcrossHunks(hunks, true, 3, 5, 0); got != 0 || !del {
+		t.Fatalf("empty destination: got (%d,%v), want (0,true)", got, del)
+	}
+
+	// 2) Active view switch Diff -> Source maps line, highlights for 800ms, and clears on expiry or file switch.
+	clock := newFakeReviewClock()
+	fetcher := newDelayedReviewFetcher()
+	loop := newTestMainLoop()
+
+	a := newApp()
+	a.dispatch = loop.Dispatch
+	a.reviewAfterFn = clock.After
+	a.reviewFetchFn = fetcher.Fetch
+	a.reviewPrefetchDisabled = true
+
+	tab := newTab(1, "/tmp/demo-app")
+	tab.loaded = true
+	tab.worktree = true
+	tab.compareFiles = []fileChange{
+		{path: "a.go", status: "M", side: sideUnstaged},
+		{path: "b.go", status: "M", side: sideUnstaged},
+	}
+	a.tabs = []*repoTab{tab}
+	a.active = 0
+
+	a.openReviewFromInspectFile(tab, 0)
+	reqDiff := fetcher.WaitNext(t)
+	reqDiff.Complete("l1\nl2\nl3\nl4\nl5\n", "l1\ninsA\ninsB\nl2\nl3\nl4\nl5\n")
+	loop.WaitAndDrain(t)
+
+	// Select old line 4 ("l4", 0-based 3) -> maps to new line 6 in Source.
+	tab.reader.diff.SetSelectedLines(editor.DiffLineRange{Side: editor.DiffOld, Start: 3, End: 3}, true)
+	a.reviewSetView(tab, reviewViewSource)
+	reqSrc := fetcher.WaitNext(t)
+	reqSrc.Complete("l1\nl2\nl3\nl4\nl5\n", "l1\ninsA\ninsB\nl2\nl3\nl4\nl5\n")
+	loop.WaitAndDrain(t)
+
+	if tab.reader.lastLine != 6 {
+		t.Fatalf("expected mapped line 6 in Source, got %d", tab.reader.lastLine)
+	}
+	if tab.reader.highlightLine != 6 {
+		t.Fatalf("expected 800ms highlight active on line 6, got %d", tab.reader.highlightLine)
+	}
+	clock.Advance(799 * time.Millisecond)
+	if tab.reader.highlightLine != 6 {
+		t.Fatalf("highlight should remain active at 799ms")
+	}
+	clock.Advance(2 * time.Millisecond)
+	if tab.reader.highlightLine != 0 {
+		t.Fatalf("highlight should clear after 800ms, got %d", tab.reader.highlightLine)
+	}
+
+	// Switching file before 800ms cancels highlight immediately.
+	a.reviewSetView(tab, reviewViewDiff)
+	if tab.reader.highlightLine == 0 {
+		t.Fatalf("expected highlight active after switching back to Diff (cache hit)")
+	}
+	a.openReviewFromInspectFile(tab, 1)
+	if tab.reader.highlightLine != 0 {
+		t.Fatalf("switching file must cancel active highlight immediately")
+	}
 }

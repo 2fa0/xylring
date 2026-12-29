@@ -772,9 +772,48 @@ func (a *app) reviewSetView(tab *repoTab, view reviewViewKind) {
 		return
 	}
 	a.checkpointReview(tab)
-	pos := cur.pos.clone()
+	pos := a.captureReviewReadingPos(tab)
 	next := cur.target
 	next.view = view
+
+	// Cross-view line mapping: preserve logical line on same side, map across hunks on side change.
+	if cur.target.view == reviewViewDiff && (view == reviewViewSource || view == reviewViewBlame) && tab.reader.diff != nil && pos.line > 0 {
+		d := tab.reader.diff
+		fromOld := pos.side == reviewSideOld || (pos.side == reviewSideAuto && cur.target.currentSide == reviewSideOld)
+		wantOld := next.status == "D" || next.currentSide == reviewSideOld
+		if fromOld && !wantOld {
+			mapped, pureDeleted := mapDiffLineAcrossHunks(d.Hunks(), true, pos.line, d.Old.LineCount(), d.New.LineCount())
+			if pureDeleted && next.baseRev.kind != "" && next.baseRev.kind != "empty" {
+				// Pure deleted line: open old side when possible.
+				oldTarget := next
+				oldTarget.currentSide = reviewSideOld
+				if oldTarget.allowsView(view) {
+					next.currentSide = reviewSideOld
+					pos.side = reviewSideOld
+				} else {
+					pos.line = mapped
+					pos.side = reviewSideNew
+				}
+			} else {
+				pos.line = mapped
+				pos.side = reviewSideNew
+			}
+		} else if !fromOld && wantOld {
+			mapped, _ := mapDiffLineAcrossHunks(d.Hunks(), false, pos.line, d.Old.LineCount(), d.New.LineCount())
+			pos.line = mapped
+			pos.side = reviewSideOld
+		} else if wantOld {
+			pos.side = reviewSideOld
+		} else {
+			pos.side = reviewSideNew
+		}
+		pos.pixelOffset = 0
+		pos.highlight = true
+	} else if (cur.target.view == reviewViewSource || cur.target.view == reviewViewBlame) && view == reviewViewDiff && pos.line > 0 {
+		pos.pixelOffset = 0
+		pos.highlight = true
+	}
+
 	tab.nav.updateReviewInPlace(next, pos, true)
 	a.loadReviewTarget(tab)
 }

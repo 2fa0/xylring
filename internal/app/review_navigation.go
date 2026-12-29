@@ -200,6 +200,7 @@ type reviewReadingPos struct {
 	horizScroll     float32
 	expandedRegions []string
 	focus           reviewFocusArea
+	highlight       bool
 }
 
 func (p reviewReadingPos) clone() reviewReadingPos {
