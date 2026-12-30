@@ -1,3 +1,21 @@
+## 0.13.3 - 2026-12-30
+
+### 更新内容
+
+- 年轮工具栏恢复「导出脱敏卡片」图标按钮，有统计数据的年份可以直接打开预览、复制或保存 PNG。
+- 修复年轮分享卡片的分布条：占比极小的分类不再被挤出裁剪区，各段改为按最小分段优先分配宽度。
+- 修复导出保存的收尾状态：取消保存或写入失败后重新打开预览，旧回调不会清掉新预览的状态，也不再串写错误提示。
+- 修复侧栏残留：关闭未打开的仓库或不活跃标签后，仓库列表立即刷新。
+- 打包结束时只移除本次放进 `resources/<平台>/` 的 Mermaid 渲染器并还原原有同名文件，不再整目录删除。
+
+### Changes
+
+- Restore the "Export redacted card" icon button in the annual toolbar; a year with data opens the preview, copy, and save PNG directly.
+- Fix the share card distribution bar so tiny categories are no longer pushed out of the clipped area; widths are allocated from the smallest segment first.
+- Fix the save teardown: cancelling the save dialog or a failed write no longer clears the state of a preview opened afterwards, and no longer writes its error into the new preview.
+- Fix stale sidebar entries: closing an unopened repository or an inactive tab refreshes the repository list immediately.
+- The build script removes only the Mermaid renderer it staged under `resources/<platform>/` and restores the previous file, instead of deleting the whole directory.
+
 ## 0.13.2 - 2026-12-29
 
 ### 更新内容

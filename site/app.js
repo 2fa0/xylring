@@ -1,6 +1,6 @@
 (() => {
   const isEn = document.documentElement.lang.startsWith("en");
-  const FALLBACK_VERSION = "0.13.2";
+  const FALLBACK_VERSION = "0.13.3";
   const REPO = "2fa0/xylring";
   const THEME_KEY = "xylring-theme";
 
