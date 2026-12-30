@@ -28,13 +28,15 @@ func FocusRingAttr() style.Attr {
 
 // StyleActionIcon keeps MyGo's button semantics and shares the app's visual treatment.
 func StyleActionIcon(b ui.Element, icon *ui.SVG, box, glyph float32, foreground style.Color, active bool) ui.Element {
+	hovered := ui.NewSignal(false)
+	b.OnHover(hovered.Set)
 	if active {
 		b.Style(style.Background(style.Palette.Accent.Alpha(0.12)))
 		foreground = style.Palette.Accent
 	}
 	styleIconButton(b, box)
 	return b.Children(func() {
-		ui.Icon(icon).Style(style.Width(glyph), style.Height(glyph), style.TextColor(foreground))
+		RenderActionIcon(icon, glyph, foreground, hovered.Peek)
 	})
 }
 
@@ -205,7 +207,7 @@ func EmptyHint(key string, p EmptyHintProps) ui.Element {
 	col := ui.Column().Key(key).Style(style.Align(style.Center), style.Justify(style.Center), style.Padding(16), style.Gap(2))
 	col.Children(func() {
 		if p.Icon != nil {
-			ui.Icon(p.Icon).Style(style.Width(28), style.Height(28), style.TextColor(style.Palette.TextMuted.Alpha(0.5)))
+			RenderEmptyIcon(p.Icon, 34)
 		}
 		if p.Title != "" {
 			ui.Text(i18n.TrMessage(p.Title)).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.Text), style.TextAlign(style.Center), style.Margin(6, 0, 0, 0))

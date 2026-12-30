@@ -52,8 +52,9 @@ func (a *app) emptyState() {
 					ui.Text("Xylring").Style(style.FontSize(26), style.FontWeight(600), style.LetterSpacing(-0.5))
 				})
 				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-					ui.PrimaryButton("").Key("import-empty").Label(tr("导入仓库")).Children(func() {
-						ui.Icon(iconFolderPlus).Style(style.Width(16), style.Height(16))
+					importHovered := ui.NewSignal(false)
+					ui.PrimaryButton("").Key("import-empty").Label(tr("导入仓库")).OnHover(importHovered.Set).Children(func() {
+						renderActionIcon(iconFolderPlus, 16, style.Palette.AccentText, importHovered.Peek)
 						ui.Text(tr("导入仓库"))
 					}).OnClick(func() {
 						a.pickRepo()

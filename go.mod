@@ -19,7 +19,10 @@ require (
 require (
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v1.0.0-beta.17
+	github.com/kubai087/kubai-icons/packages/mygo v0.39.1
 	github.com/lobehub/lobe-mygo v0.0.0-20261116124832-d88b4ad7f238
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.50.0
 )
+
+replace github.com/kubai087/kubai-icons/packages/mygo => ./third_party/kubai-icons

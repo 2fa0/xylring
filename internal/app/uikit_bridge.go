@@ -43,6 +43,7 @@ var (
 	chromeIconButton = uikit.ChromeIconButton
 	paneIconButton   = uikit.PaneIconButton
 	closeIconButton  = uikit.CloseIconButton
+	renderActionIcon = uikit.RenderActionIcon
 )
 
 type (

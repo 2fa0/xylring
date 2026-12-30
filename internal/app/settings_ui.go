@@ -183,9 +183,11 @@ func (a *app) settingsNavButton(items []settingsNavItem, idx int, page *int, ful
 		fg = s.Palette.Text
 		iconFg = s.Palette.Accent
 	}
+	navHovered := ui.NewSignal(false)
+	btn.OnHover(navHovered.Set)
 	btn.Children(func() {
 		if fullWidth {
-			ui.Icon(item.icon).Style(s.Width(15), s.Height(15), s.TextColor(iconFg), s.NoShrink(true))
+			renderActionIcon(item.icon, 16, iconFg, navHovered.Peek)
 		}
 		txt := ui.Text(tr(item.label)).Style(s.FontSize(13), s.TextColor(fg), s.SingleLine(true))
 		if active {
