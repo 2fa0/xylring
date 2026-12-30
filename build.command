@@ -98,7 +98,13 @@ echo
 cd "$APP_DIR" || fail "无法进入 cmd/xylring-main/。"
 
 started=$(date +%s)
+# 只在正式打包时关闭 MyGo 界面子包和平台适配层的内联。
+# Go 按最后一个匹配规则生效，保留 ui 主包的内联以减少每帧分配。
+build_flags="$(go env GOFLAGS)" || fail "无法读取 Go 构建参数。"
+build_flags+=" -gcflags=github.com/egoist/mygo/ui/...=-l -gcflags=github.com/egoist/mygo/ui=-l=0"
+build_flags+=" -gcflags=github.com/egoist/mygo/internal/darwin=-l -gcflags=github.com/egoist/mygo/internal/windows=-l"
 # makensis 在 LANG 为空或 C 时写安装包会崩溃（NSIS bug 1165）。
+GOFLAGS="$build_flags" \
 LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 go tool mygo build -platform darwin/arm64,darwin/amd64,windows/amd64 -sign "$sign_identity" -skip-notarize
 build_status=$?
 echo
@@ -178,7 +184,7 @@ for entry in "$win_dir"/*; do
 done
 shopt -u nullglob
 zip_name="xylring-${version}-windows-x64.zip"
-if ! ditto -c -k --norsrc "$inner" "$staging/$zip_name"; then
+if ! ditto -c -k --norsrc --zlibCompressionLevel 9 "$inner" "$staging/$zip_name"; then
   rm -rf "$payload"
   fail "无法压缩 Windows 文件。"
 fi
