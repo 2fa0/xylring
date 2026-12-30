@@ -203,6 +203,26 @@ func TestAnnualUI(t *testing.T) {
 	if a.annual.month != 0 {
 		t.Fatal("reset month")
 	}
+	if err := tt.Click("导出脱敏卡片"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	p := a.ensureAnnualShare()
+	if !p.open.Peek() || !tt.HasText("保存 PNG…") {
+		t.Fatal("export did not open the share preview")
+	}
+	for deadline := time.Now().Add(8 * time.Second); p.busy.Peek() && time.Now().Before(deadline); {
+		drainUpdates(updates)
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if p.preview.Peek() == nil || len(p.pngBytes) == 0 {
+		t.Fatalf("missing share preview: %s", p.errText.Peek())
+	}
+	if err := tt.Click("关闭对话框"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	// Switching to board leaves annual page (mutually exclusive) without clearing cached data.
 	if err := tt.Click("看板"); err != nil {
 		t.Fatal(err)

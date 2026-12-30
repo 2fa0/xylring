@@ -526,6 +526,9 @@ func (a *app) annualChromeToolbar(padR, rightPadL, rightW float32) {
 				a.updateWindowPage()
 			})
 		}
+		canExport := !v.busy && slices.Max(v.stats.months[:]) > 0
+		chromeIconButton("annual-export-card", "导出脱敏卡片", iconDownload).
+			Disabled(!canExport).Style(s.NoShrink(true)).OnClick(a.exportAnnualCard)
 		chromeIconButton("annual-refresh", "刷新", iconRotateCcw).
 			Disabled(v.busy || len(v.paths) == 0).
 			Style(s.NoShrink(true)).OnClick(func() { a.loadAnnual(v.year) })
