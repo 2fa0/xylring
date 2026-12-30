@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	prov "github.com/2fa0/xylring/internal/provenance"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -104,19 +105,146 @@ func (a *app) graphMain(includeBottom bool) {
 	}
 	a.historyToolbar(tab)
 	a.commitPane(tab, includeBottom)
+	a.historyStatusBar(tab)
+}
+
+func historyProvenanceStats(tab *repoTab) (ai, human, unknown int) {
+	if tab == nil {
+		return 0, 0, 0
+	}
+	for _, cm := range tab.commits {
+		switch tab.provenance.Get(cm.prov).Source() {
+		case prov.Recorded, prov.Detected:
+			ai++
+		case prov.Human:
+			human++
+		default:
+			unknown++
+		}
+	}
+	return ai, human, unknown
+}
+
+type historyStatusKey struct {
+	loaded, loading, hasMore, unavailable bool
+	fetching, manualFetchBusy             bool
+	commits, ai, human, unknown           int
+	err, notice, fetchLabel, fetchTip     string
+}
+
+func (a *app) historyStatusBar(tab *repoTab) {
+	statusKey := func() historyStatusKey {
+		a.live()
+		k := historyStatusKey{
+			loaded:          tab.loaded,
+			loading:         tab.loading,
+			hasMore:         tab.hasMore,
+			unavailable:     tab.unavailable,
+			fetching:        tab.fetching,
+			manualFetchBusy: tab.manualFetchBusy,
+			commits:         len(tab.commits),
+			err:             tab.err,
+			notice:          tab.notice,
+		}
+		if k.loaded && !k.loading && k.commits > 0 {
+			k.ai, k.human, k.unknown = historyProvenanceStats(tab)
+		}
+		if !k.unavailable {
+			if k.fetching || k.manualFetchBusy {
+				k.fetchLabel = tr("正在获取…")
+				k.fetchTip = tr("获取远程更新")
+			} else if !tab.lastFetch.IsZero() {
+				k.fetchLabel = fmt.Sprintf(tr("%s获取"), formatBoardRelativeTime(tab.lastFetch))
+				k.fetchTip = tab.lastFetch.Local().Format("2006-01-02 15:04:05")
+			} else {
+				k.fetchLabel = tr("获取远程")
+				k.fetchTip = tr("获取远程更新")
+			}
+		}
+		return k
+	}
 	ui.Row().Key("history-status-bar").Style(
-		s.Width(s.Fill), s.Height(24), s.Padding(0, 12), s.Gap(12), s.Align(s.Center), s.NoShrink(true),
+		s.Width(s.Fill), s.Height(26), s.Padding(0, 10), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
 		s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border.Alpha(0.55)),
 		s.Background(s.Palette.Surface.Alpha(0.35)),
 	).Children(func() {
-		if tab.loaded && !tab.loading {
-			ui.Textf(tr("%d 条提交"), len(tab.commits)).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-		}
-		if tab.err != "" {
-			ui.Text(trMessage(tab.err)).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-		} else if tab.notice != "" {
-			ui.Text(trMessage(tab.notice)).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-		}
+		ui.DynamicOn(statusKey, func(k historyStatusKey) {
+			if k.loaded && !k.loading {
+				ui.Row().Key("history-status-left").Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Textf(tr("%d 条提交"), k.commits).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+					ui.Text("·").Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted.Alpha(0.55)), s.NoShrink(true))
+					if k.hasMore {
+						ui.Row().Key("history-status-load-more").Style(
+							s.Height(20), s.Padding(0, 6), s.Radius(4), s.Align(s.Center), s.NoShrink(true),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(s.Palette.SurfaceHover)),
+						).Tooltip(tr("加载更多历史提交")).OnClick(func() {
+							if !tab.canLoadHistory() {
+								tab.historyBudget += historyMemoryStep
+								tab.notice = ""
+							}
+							a.loadMore(tab)
+						}).Children(func() {
+							ui.Text(tr("加载更多")).Style(s.FontSize(11.5), s.TextColor(s.Palette.Accent), s.SingleLine(true), s.NoShrink(true))
+						})
+					} else {
+						ui.Text(tr("已加载全部")).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted.Alpha(0.75)), s.SingleLine(true), s.NoShrink(true))
+					}
+				})
+			}
+			if k.err != "" {
+				ui.Text(trMessage(k.err)).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			} else if k.notice != "" {
+				ui.Text(trMessage(k.notice)).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			} else {
+				ui.Box().Style(s.Grow(1), s.MinWidth(0))
+			}
+			ui.Row().Key("history-status-right").Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				if k.loaded && !k.loading && k.commits > 0 && k.ai > 0 {
+					pct := (k.ai*100 + k.commits/2) / k.commits
+					ui.Row().Key("history-status-ai").Style(
+						s.Height(20), s.Padding(0, 7), s.Radius(4), s.Align(s.Center), s.NoShrink(true),
+						s.Cursor(s.CursorPointer),
+						s.Background(s.Palette.Accent.Alpha(0.10)),
+						s.Hover(s.Background(s.Palette.Accent.Alpha(0.18))),
+					).Tooltip(fmt.Sprintf(tr("AI %d · 人工 %d · 未标记 %d"), k.ai, k.human, k.unknown)).OnClick(func() {
+						a.openAnnual()
+					}).Children(func() {
+						ui.Textf("AI %d%%", pct).Style(s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(s.Palette.Accent), s.SingleLine(true), s.NoShrink(true))
+					})
+				}
+				if !k.unavailable {
+					busy := k.fetching || k.manualFetchBusy
+					fetchBtn := ui.Row().Key("history-status-fetch").Style(
+						s.Height(20), s.Padding(0, 7), s.Radius(4), s.Align(s.Center), s.NoShrink(true),
+						s.Hover(s.Background(s.Palette.SurfaceHover)),
+					).Tooltip(k.fetchTip)
+					if !busy {
+						fetchBtn.Style(s.Cursor(s.CursorPointer)).OnClick(func() {
+							a.quickFetch(tab)
+						})
+					}
+					fetchBtn.Children(func() {
+						color := s.Palette.TextMuted
+						if busy {
+							color = s.Palette.TextMuted.Alpha(0.75)
+						}
+						ui.Text(k.fetchLabel).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(color), s.SingleLine(true), s.NoShrink(true))
+					})
+				}
+				ui.Row().Key("history-status-palette").Style(
+					s.Height(20), s.Padding(0, 6), s.Radius(4), s.Align(s.Center), s.NoShrink(true),
+					s.Cursor(s.CursorPointer),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.6)),
+					s.Background(s.Palette.Surface.Alpha(0.55)),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+				).Tooltip(tr("命令面板")).OnClick(func() {
+					a.runCommandByID("command-palette")
+				}).Children(func() {
+					ui.Text(formatShortcutDisplay("CmdOrCtrl+K")).Style(s.FontSize(10.5), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
+				})
+			})
+		})
 	})
 }
 
