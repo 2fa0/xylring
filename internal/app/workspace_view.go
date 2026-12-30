@@ -18,6 +18,7 @@ type workspaceView struct {
 	historyReady      bool
 	historyLoading    bool
 	historyPaging     bool
+	historyPaused     bool
 	historyErr        string
 	repoUnavailable   bool
 	inspecting        [20]byte
@@ -81,6 +82,7 @@ func (a *app) workspaceSnapshot() workspaceView {
 	state.historyReady, state.historyLoading = tab.loaded, tab.loading && len(tab.commits) == 0
 	state.historyPaging = tab.loading && len(tab.commits) > 0
 	state.historyErr = tab.err
+	state.historyPaused = tab.historyBudgetPaused()
 	state.repoUnavailable, state.err, state.notice = tab.unavailable, tab.err, tab.notice
 	state.inspecting, state.worktree = tab.inspecting, tab.worktree
 	state.diffOpen, state.diffMaximized, state.diffSidebarPinned, state.diffLoading = tab.diffOpen, tab.diffMaximized, tab.diffSidebarPinned, tab.diffLoading

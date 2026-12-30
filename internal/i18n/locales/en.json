@@ -26,6 +26,7 @@
   "+ 项目": "+ Project",
   "1 月 → 12 月": "Jan → Dec",
   "1:1 尺寸": "Actual size",
+  "AI %d%%": "AI %d%%",
   "AI %d · 人工 %d · 未标记 %d": "AI %d · Human %d · Unmarked %d",
   "AI 参与": "AI-assisted",
   "AI 提交必填，人工留空": "Required for AI commits; leave blank for human commits",

@@ -126,20 +126,31 @@ func historyProvenanceStats(tab *repoTab) (ai, human, unknown int) {
 }
 
 type historyStatusKey struct {
-	loaded, loading, hasMore, unavailable bool
-	fetching, manualFetchBusy             bool
-	commits, ai, human, unknown           int
-	err, notice, fetchLabel, fetchTip     string
+	loaded, loading, hasMore, budgetPaused bool
+	fetching, manualFetchBusy              bool
+	commits, ai, human, unknown            int
+	err, notice, fetchLabel, fetchTip      string
+}
+
+func (tab *repoTab) historyBudgetPaused() bool {
+	budget := tab.historyBudget
+	if budget == 0 {
+		budget = historyMemoryStep
+	}
+	return tab.hasMore && len(tab.commits) > 0 && tab.historyBytes >= budget
 }
 
 func (a *app) historyStatusBar(tab *repoTab) {
+	// live 每 16 ms 刷新，只有提交数据变化才需要重新统计。
+	var statsRev uint64
+	var statsCount, ai, human, unknown int
 	statusKey := func() historyStatusKey {
 		a.live()
 		k := historyStatusKey{
 			loaded:          tab.loaded,
 			loading:         tab.loading,
 			hasMore:         tab.hasMore,
-			unavailable:     tab.unavailable,
+			budgetPaused:    tab.historyBudgetPaused(),
 			fetching:        tab.fetching,
 			manualFetchBusy: tab.manualFetchBusy,
 			commits:         len(tab.commits),
@@ -147,9 +158,17 @@ func (a *app) historyStatusBar(tab *repoTab) {
 			notice:          tab.notice,
 		}
 		if k.loaded && !k.loading && k.commits > 0 {
-			k.ai, k.human, k.unknown = historyProvenanceStats(tab)
+			var rev uint64
+			if tab.list.commitDataRev != nil {
+				rev = tab.list.commitDataRev.Get()
+			}
+			if statsCount != k.commits || statsRev != rev {
+				ai, human, unknown = historyProvenanceStats(tab)
+				statsCount, statsRev = k.commits, rev
+			}
+			k.ai, k.human, k.unknown = ai, human, unknown
 		}
-		if !k.unavailable {
+		if !tab.unavailable && !isDockerRepoPath(tab.path) {
 			if k.fetching || k.manualFetchBusy {
 				k.fetchLabel = tr("正在获取…")
 				k.fetchTip = tr("获取远程更新")
@@ -169,9 +188,12 @@ func (a *app) historyStatusBar(tab *repoTab) {
 		s.Background(s.Palette.Surface.Alpha(0.35)),
 	).Children(func() {
 		ui.DynamicOn(statusKey, func(k historyStatusKey) {
-			if k.loaded && !k.loading {
+			if k.loaded && !k.loading && k.err == "" {
 				ui.Row().Key("history-status-left").Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					ui.Textf(tr("%d 条提交"), k.commits).Style(s.FontSize(11.5), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+					if k.budgetPaused {
+						return
+					}
 					ui.Text("·").Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted.Alpha(0.55)), s.NoShrink(true))
 					if k.hasMore {
 						ui.Row().Key("history-status-load-more").Style(
@@ -180,7 +202,7 @@ func (a *app) historyStatusBar(tab *repoTab) {
 							s.Hover(s.Background(s.Palette.SurfaceHover)),
 						).Tooltip(tr("加载更多历史提交")).OnClick(func() {
 							if !tab.canLoadHistory() {
-								tab.historyBudget += historyMemoryStep
+								tab.historyBudget = max(tab.historyBudget, tab.historyBytes) + historyMemoryStep
 								tab.notice = ""
 							}
 							a.loadMore(tab)
@@ -192,9 +214,8 @@ func (a *app) historyStatusBar(tab *repoTab) {
 					}
 				})
 			}
-			if k.err != "" {
-				ui.Text(trMessage(k.err)).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-			} else if k.notice != "" {
+			// 读取错误已在空状态或表格页脚提供重试入口。
+			if k.err == "" && k.notice != "" {
 				ui.Text(trMessage(k.notice)).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 			} else {
 				ui.Box().Style(s.Grow(1), s.MinWidth(0))
@@ -210,10 +231,10 @@ func (a *app) historyStatusBar(tab *repoTab) {
 					).Tooltip(fmt.Sprintf(tr("AI %d · 人工 %d · 未标记 %d"), k.ai, k.human, k.unknown)).OnClick(func() {
 						a.openAnnual()
 					}).Children(func() {
-						ui.Textf("AI %d%%", pct).Style(s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(s.Palette.Accent), s.SingleLine(true), s.NoShrink(true))
+						ui.Textf(tr("AI %d%%"), pct).Style(s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(s.Palette.Accent), s.SingleLine(true), s.NoShrink(true))
 					})
 				}
-				if !k.unavailable {
+				if k.fetchLabel != "" {
 					busy := k.fetching || k.manualFetchBusy
 					fetchBtn := ui.Row().Key("history-status-fetch").Style(
 						s.Height(20), s.Padding(0, 7), s.Radius(4), s.Align(s.Center), s.NoShrink(true),
@@ -596,13 +617,13 @@ func (a *app) commitTableFooter(tab *repoTab) {
 		return
 	}
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if tab.hasMore && !tab.canLoadHistory() {
+	if tab.err == "" && tab.historyBudgetPaused() {
 		// TODO(mygo 1.0): .Background(s.Palette.Surface.Alpha(0.6)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Key("commit-footer-budget").Style(s.Width(s.Fill), s.Padding(6, 12), s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(s.Palette.Surface.Alpha(0.6))).Children(func() {
 			ui.Text(tr("还有更多历史")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			// TODO(mygo 1.0): this handler changes tab.historyBudget, tab.notice, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.Button(tr("继续加载")).Key("history-continue").Style(s.NoShrink(true)).OnClick(func() {
-				tab.historyBudget += historyMemoryStep
+				tab.historyBudget = max(tab.historyBudget, tab.historyBytes) + historyMemoryStep
 				tab.notice = ""
 				a.loadMore(tab)
 			})
@@ -616,8 +637,11 @@ func (a *app) commitTableFooter(tab *repoTab) {
 			ui.Text(trMessage(tab.err)).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 			// TODO(mygo 1.0): this handler changes tab.err, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.Button(tr("重试")).Key("history-retry").Style(s.NoShrink(true)).OnClick(func() {
-				tab.err = ""
-				a.loadMore(tab)
+				if tab.hasMore && tab.canLoadHistory() {
+					a.loadMore(tab)
+				} else {
+					a.reload(tab)
+				}
 			})
 		})
 		return

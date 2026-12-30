@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -21,12 +22,20 @@ func TestHistoryStatusBarSegmentsAndInteractions(t *testing.T) {
 	tab.lastFetch = time.Now().Add(-3 * time.Minute)
 	a := &app{tabs: []*repoTab{tab}}
 	tt := ui.NewTester(a.view, 1200, 720)
+	defer tt.Close()
 	tt.Frame()
 
 	for _, want := range []string{"3 条提交", "已加载全部", "AI 67%", "3 分钟前获取", formatShortcutDisplay("CmdOrCtrl+K")} {
 		if !tt.HasText(want) {
 			t.Fatalf("status bar missing %q; texts=%q", want, tt.Texts())
 		}
+	}
+
+	tab.commits[0].prov = humanID
+	tab.bumpCommitDataRev()
+	tt.Frame()
+	if !tt.HasText("AI 33%") {
+		t.Fatalf("stale provenance after equal-length refresh: %q", tt.Texts())
 	}
 
 	tab.hasMore = true
@@ -45,5 +54,48 @@ func TestHistoryStatusBarSegmentsAndInteractions(t *testing.T) {
 	tt.Frame()
 	if a.cmdPaletteState == nil {
 		t.Fatal("clicking command palette chip did not open command palette")
+	}
+}
+
+func TestHistoryStatusUnavailableActions(t *testing.T) {
+	a, tab := dockerTestApp(t)
+	defer tab.cancel()
+	tab.loaded = true
+	tab.err = "读取提交历史失败：demo"
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer tt.Close()
+	tt.Frame()
+	if tt.HasText("已加载全部") || slices.Contains(tt.Texts(), "获取远程") {
+		t.Fatalf("invalid actions: %q", tt.Texts())
+	}
+	n := 0
+	for _, text := range tt.Texts() {
+		if text == tab.err {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("expected one error: %q", tt.Texts())
+	}
+}
+
+func TestHistoryStatusBudgetHasSingleAction(t *testing.T) {
+	tab := newTab(1, "/home/alice/projects/demo-app")
+	defer tab.cancel()
+	tab.loaded, tab.hasMore = true, true
+	tab.commits = []commit{{hash: perfHash(1), subject: "demo"}}
+	tab.historyBytes = historyMemoryStep
+	a := &app{tabs: []*repoTab{tab}}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer tt.Close()
+	tt.Frame()
+	if !tt.HasText("继续加载") || tt.HasText("加载更多") {
+		t.Fatalf("duplicate or missing continuation: %q", tt.Texts())
+	}
+	tab.historyBudget = 2 * historyMemoryStep
+	tab.hasMore = false
+	tt.Frame()
+	if tt.HasText("继续加载") || !tt.HasText("已加载全部") {
+		t.Fatalf("stale footer: %q", tt.Texts())
 	}
 }
