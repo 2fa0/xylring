@@ -842,9 +842,14 @@ func (a *app) closeRepoTreeConfirmed(path string) {
 	for i := len(closing) - 1; i >= 0; i-- {
 		a.closeTab(closing[i])
 	}
+	prevFound := len(a.found)
 	a.found = slices.DeleteFunc(a.found, func(p string) bool {
 		return p == path || repoContains(path, p)
 	})
+	if (len(closing) > 0 || len(a.found) != prevFound) && a.repoOrderRev != nil {
+		a.repoOrderRev.Set(a.repoOrderRev.Peek() + 1)
+	}
+	a.updateWindowPage()
 }
 
 func (a *app) goHome() {

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestScansPreserveOtherImportedRepos(t *testing.T) {
@@ -97,5 +99,57 @@ func TestSessionRestoresUnopenedSidebarRepos(t *testing.T) {
 	}
 	if len(restored.tabs) != 1 || restored.activeTab().path != paths[2] {
 		t.Fatal("unopened repositories should stay unopened")
+	}
+}
+
+func TestRemoveSidebarRepoRerendersImmediately(t *testing.T) {
+	activeRepo := "/work/demo/alpha"
+	unopenedRepo := "/work/demo/beta"
+	inactiveOpenRepo := "/work/demo/gamma"
+
+	tabAlpha := newTab(1, activeRepo)
+	tabAlpha.loaded = true
+	tabGamma := newTab(2, inactiveOpenRepo)
+	tabGamma.loaded = true
+
+	a := &app{
+		tabs:     []*repoTab{tabAlpha, tabGamma},
+		active:   0,
+		found:    []string{activeRepo, unopenedRepo, inactiveOpenRepo},
+		dispatch: func(fn func()) {},
+	}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.Frame()
+
+	if !tt.HasText("alpha") || !tt.HasText("beta") || !tt.HasText("gamma") {
+		t.Fatalf("expected all sidebar repos to render, texts=%q", tt.Texts())
+	}
+
+	// Removing an unopened repo while another tab stays active must refresh immediately.
+	if err := tt.Click("关闭 beta"); err != nil {
+		t.Fatalf("Click(关闭 beta) failed: %v", err)
+	}
+	tt.Frame()
+	if slices.Contains(a.found, unopenedRepo) {
+		t.Fatalf("beta still in found: %v", a.found)
+	}
+	if tt.HasText("beta") {
+		t.Fatalf("beta still rendered after removal: %q", tt.Texts())
+	}
+
+	// Removing an inactive open tab while alpha stays active must refresh immediately too.
+	if err := tt.Click("关闭 gamma"); err != nil {
+		t.Fatalf("Click(关闭 gamma) failed: %v", err)
+	}
+	tt.Frame()
+	if slices.Contains(a.found, inactiveOpenRepo) || len(a.tabs) != 1 {
+		t.Fatalf("gamma still present: found=%v tabs=%d", a.found, len(a.tabs))
+	}
+	if tt.HasText("gamma") {
+		t.Fatalf("gamma still rendered after removal: %q", tt.Texts())
+	}
+	if !tt.HasText("alpha") {
+		t.Fatalf("alpha disappeared unexpectedly: %q", tt.Texts())
 	}
 }
