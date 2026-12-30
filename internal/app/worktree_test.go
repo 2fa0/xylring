@@ -731,3 +731,30 @@ func TestCommitRowRefsUpdateInPlace(t *testing.T) {
 		t.Fatalf("stale ref badge still present in %q", tt.Texts())
 	}
 }
+
+func TestStageNestedUntrackedWithoutCompareRows(t *testing.T) {
+	dir, _ := initTestRepo(t)
+	if err := os.Mkdir(filepath.Join(dir, "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	const name = "src/demo.go"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("package demo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tab := newTab(1, dir)
+	defer tab.cancel()
+	files, err := worktreeStatus(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab.worktreeFiles = files
+	q := &worktreeStageQueue{running: true}
+	a := &app{stageQueues: map[string]*worktreeStageQueue{canonicalWorktreeKey(dir): q}}
+	a.stageWorktreeFile(tab, name)
+	if len(q.pending) != 1 || q.pending[0].stamp.side != sideUntracked {
+		t.Fatalf("missing untracked operation: %+v", q.pending)
+	}
+	if err := q.pending[0].validateDisk(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1522,8 +1522,8 @@ func (a *app) bulkStageButton(t *repoTab, side fileSide) {
 			a.stageAllWorktree(t)
 		})
 	case sideUntracked:
-		for _, f := range t.compareFiles {
-			if f.side == sideUnstaged {
+		for _, idx := range t.filteredFileIndices() {
+			if t.compareFiles[idx].side == sideUnstaged {
 				// 已有「未暂存」分组时不再重复显示第二个「全部暂存」按钮。
 				return
 			}

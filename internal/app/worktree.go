@@ -492,32 +492,29 @@ func (a *app) enqueueWorktreeStage(t *repoTab, f fileChange, kind stageOpKind, r
 	if a.isReviewMode(t) && !a.canWriteInReview(t) {
 		return false
 	}
-	if rowKey == "" {
+	byPath := rowKey == ""
+	if byPath {
 		side := sideUnstaged
 		if kind == stageOpUnstage {
 			side = sideStaged
-		} else {
-			altKey := fileChange{path: f.path, side: sideUntracked}.rowKey()
-			if _, _, ok := t.findCompareFileByKey(fileChange{path: f.path, side: sideUnstaged}.rowKey()); !ok {
-				if _, _, ok := t.findCompareFileByKey(altKey); ok {
-					side = sideUntracked
-				}
-			}
 		}
 		rowKey = fileChange{path: f.path, side: side}.rowKey()
 	}
-	_, curRow, hasRow := t.findCompareFileByKey(rowKey)
-	base := f
+	_, base, hasRow := t.findCompareFileByKey(rowKey)
+	if !hasRow && byPath && kind == stageOpStage {
+		_, base, hasRow = t.findCompareFileByKey(fileChange{path: f.path, side: sideUntracked}.rowKey())
+		if hasRow {
+			rowKey = base.rowKey()
+		}
+	}
 	if !hasRow {
+		base = f
 		for _, row := range expandWorktreeRows(t.worktreeFiles) {
-			if row.rowKey() == rowKey {
-				base = row
+			if row.rowKey() == rowKey || (byPath && kind == stageOpStage && row.path == f.path && row.side == sideUntracked) {
+				base, rowKey = row, row.rowKey()
 				break
 			}
 		}
-	}
-	if hasRow {
-		base = curRow
 	}
 	paths := []string{base.path}
 	if kind == stageOpUnstage && base.status == "R" && base.oldPath != "" {
@@ -826,18 +823,7 @@ func (a *app) stageWorktreeFile(t *repoTab, path string) {
 	if t == nil || path == "" {
 		return
 	}
-	actedKey := fileChange{path: path, side: sideUnstaged}.rowKey()
-	f := fileChange{path: path, side: sideUnstaged}
-	if _, cur, ok := t.findCompareFileByKey(actedKey); ok {
-		f = cur
-	} else {
-		altKey := fileChange{path: path, side: sideUntracked}.rowKey()
-		if _, cur, ok := t.findCompareFileByKey(altKey); ok {
-			actedKey = altKey
-			f = cur
-		}
-	}
-	a.enqueueWorktreeStage(t, f, stageOpStage, actedKey)
+	a.enqueueWorktreeStage(t, fileChange{path: path, side: sideUnstaged}, stageOpStage, "")
 }
 
 func (a *app) unstageWorktreeFile(t *repoTab, f fileChange) {

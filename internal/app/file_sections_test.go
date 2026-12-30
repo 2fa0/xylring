@@ -737,3 +737,21 @@ func BenchmarkCachedFlatFileRowsAndReviewCount(b *testing.B) {
 		tab.reviewedCount()
 	}
 }
+
+func TestUntrackedBulkStageFollowsVisibleSections(t *testing.T) {
+	tab := newTab(1, "/home/alice/projects/demo-app")
+	defer tab.cancel()
+	tab.worktree = true
+	tab.setCompareFiles([]fileChange{{path: "edited.go", side: sideUnstaged}, {path: "new.go", side: sideUntracked}})
+	a := &app{}
+	for _, filter := range []string{"", "new.go"} {
+		tab.setFileFilter(filter)
+		tt := ui.NewTester(func() { a.fileSectionRow(tab, sideUntracked) }, 400, 80)
+		tt.Frame()
+		_, visible := tt.AccessNamed(tr("全部暂存（整个仓库）"))
+		tt.Close()
+		if visible != (filter != "") {
+			t.Fatalf("filter %q: untracked bulk stage visible=%v", filter, visible)
+		}
+	}
+}
