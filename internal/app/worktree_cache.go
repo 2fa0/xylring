@@ -39,7 +39,7 @@ func pollWorktreeStatus(ctx context.Context, dir string, previous *worktreeStatu
 	if isDockerRepoPath(dir) {
 		return dockerPollWorktreeStatus(ctx, dir, previous)
 	}
-	out, err := runGit(ctx, dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	out, err := rawWorktreeStatus(ctx, dir)
 	if err != nil {
 		return nil, previous, err
 	}

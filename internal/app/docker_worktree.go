@@ -16,7 +16,7 @@ func dockerPollWorktreeStatus(ctx context.Context, key string, previous *worktre
 	if err != nil {
 		return nil, previous, err
 	}
-	out, err := runGit(ctx, key, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	out, err := rawWorktreeStatus(ctx, key)
 	if err != nil {
 		return nil, previous, err
 	}

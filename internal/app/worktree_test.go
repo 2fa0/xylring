@@ -10,6 +10,37 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestWorktreeListsNestedUntrackedFiles(t *testing.T) {
+	dir, git := initTestRepo(t)
+	if err := os.MkdirAll(filepath.Join(dir, "demo", "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".gitignore", "*.tmp\n")
+	git("add", ".gitignore")
+	git("commit", "-m", "base")
+	write("demo/src/main.zig", "pub fn main() void {}\n")
+	write("demo/src/build.tmp", "ignored")
+	files, err := worktreeStatus(t.Context(), dir)
+	if err != nil || len(files) != 1 || files[0].path != "demo/src/main.zig" || files[0].extra != "未跟踪" || files[0].unstagedStat.added != 1 {
+		t.Fatalf("status = %+v, err = %v", files, err)
+	}
+	_, cache, err := pollWorktreeStatus(t.Context(), dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("demo/src/lib.zig", "const n = 1;\n")
+	files, _, err = pollWorktreeStatus(t.Context(), dir, cache)
+	if err != nil || len(files) != 2 || !slices.ContainsFunc(files, func(f fileChange) bool { return f.path == "demo/src/lib.zig" }) {
+		t.Fatalf("refresh = %+v, err = %v", files, err)
+	}
+}
+
 func TestUnstageRenameRestoresBothIndexPaths(t *testing.T) {
 	dir, git := initTestRepo(t)
 	git("config", "status.renames", "true")

@@ -376,9 +376,10 @@ func TestDockerWorktreeReadCoversSpecialNamesAndLimits(t *testing.T) {
 	requireDockerExec(t)
 	repo, git := initTestRepo(t)
 	git("commit", "--allow-empty", "-m", "base")
-	// 文件名里同时有空格、百分号、中文和换行；未跟踪文件放在根目录，
-	// 因为 --untracked-files=normal 会把整个未跟踪目录折叠成一行。
-	name := "中文 % name\nnewline.txt"
+	if err := os.Mkdir(filepath.Join(repo, "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "demo/中文 % name\nnewline.txt"
 	if err := os.WriteFile(filepath.Join(repo, name), []byte("hello\nworld\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

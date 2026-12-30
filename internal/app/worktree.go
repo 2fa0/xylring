@@ -629,7 +629,7 @@ func (op *worktreeStageOp) validateDisk(ctx context.Context) error {
 		}
 	} else {
 		// Preserve rename detection but fingerprint only the requested path.
-		raw, readErr := runGit(ctx, op.repoPath, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+		raw, readErr := rawWorktreeStatus(ctx, op.repoPath)
 		if readErr != nil {
 			return readErr
 		}

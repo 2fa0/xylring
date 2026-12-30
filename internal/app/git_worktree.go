@@ -14,12 +14,17 @@ import (
 	"strings"
 )
 
+// 列表、轮询和暂存校验都需要文件路径，normal 会把全新的目录折叠成一条记录。
+func rawWorktreeStatus(ctx context.Context, dir string) ([]byte, error) {
+	return runGit(ctx, dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+}
+
 func worktreeStatus(ctx context.Context, dir string) ([]fileChange, error) {
 	if isDockerRepoPath(dir) {
 		files, _, err := dockerPollWorktreeStatus(ctx, dir, nil)
 		return files, err
 	}
-	out, err := runGit(ctx, dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	out, err := rawWorktreeStatus(ctx, dir)
 	if err != nil {
 		return nil, err
 	}

@@ -83,7 +83,7 @@ func collectWorktreeOverview(ctx context.Context, paths []string) ([]worktreeOve
 			}
 			commonDir := canonicalRepoDir(resolveRepoGitPath(repoPath, strings.TrimSpace(string(commonOut))))
 
-			statusOut, err := runGit(repoCtx, repoPath, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+			statusOut, err := rawWorktreeStatus(repoCtx, repoPath)
 			if err != nil {
 				e.Unavailable = true
 				e.Err = err.Error()
