@@ -93,10 +93,23 @@ else
   cp -R "$mac_app" "$staging/Xylring.app" || fail "无法复制 macOS 应用包。"
 fi
 
+# 若本机已构建 nsh-mermaid-cli，随测试包放进 Contents/Resources/ 并遵循「先内后外」签名。
+mermaid_cli="${XYLRING_MERMAID_CLI:-$ROOT/../nsh-mermaid/target/release/nsh-mermaid-cli}"
+mermaid_bundled=0
+if [ -f "$mermaid_cli" ]; then
+  mkdir -p "$staging/Xylring.app/Contents/Resources" || fail "无法创建 Contents/Resources 目录。"
+  cp -p "$mermaid_cli" "$staging/Xylring.app/Contents/Resources/nsh-mermaid-cli" || fail "无法复制 nsh-mermaid-cli。"
+  chmod +x "$staging/Xylring.app/Contents/Resources/nsh-mermaid-cli" || fail "无法设置 nsh-mermaid-cli 执行权限。"
+  codesign --force --sign "$sign_identity" "$staging/Xylring.app/Contents/Resources/nsh-mermaid-cli" || fail "nsh-mermaid-cli 签名失败。"
+  mermaid_bundled=1
+fi
+
 # 快速测试包不生成 DMG / 更新包，直接在复制后的 .app 上做离线签名，
 # 不依赖时间戳服务器，同时让 Designated Requirement 在版本间保持稳定。
 if [ "$sign_identity" != "-" ]; then
   codesign --force --deep --sign "$sign_identity" "$staging/Xylring.app" || fail "macOS 本地证书签名失败。"
+elif [ "$mermaid_bundled" -eq 1 ]; then
+  codesign --force --sign - "$staging/Xylring.app" || fail "macOS ad-hoc 签名失败。"
 fi
 
 payload="$staging/Xylring"

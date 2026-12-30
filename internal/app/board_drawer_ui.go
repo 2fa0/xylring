@@ -833,6 +833,9 @@ func boardMarkdownOptions(onTask func(line int, checked bool)) *markdown.Options
 			},
 		},
 		OnTask: onTask,
+		Code: map[string]func(*markdown.CodeBlockView){
+			"mermaid": renderMermaidCodeBlock,
+		},
 	}
 }
 

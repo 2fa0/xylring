@@ -233,6 +233,9 @@ func sourceMarkdownOptions(docPath string, assets map[string][]byte, onLink func
 			},
 		},
 		OnLink: onLink,
+		Code: map[string]func(*markdown.CodeBlockView){
+			"mermaid": renderMermaidCodeBlock,
+		},
 	}
 	opts.EnableFrontmatter()
 
