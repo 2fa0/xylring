@@ -7,7 +7,9 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -138,9 +140,12 @@ func TestSourceMarkdownOptionsRegistersMermaid(t *testing.T) {
 }
 
 func TestMermaidWorkerEndToEnd(t *testing.T) {
-	cliPath := filepath.Clean(filepath.Join("..", "..", "..", "nsh-mermaid", "target", "release", mermaidBinaryName()))
-	if info, err := os.Stat(cliPath); err != nil || info.IsDir() {
-		t.Skipf("nsh-mermaid-cli not built at %s", cliPath)
+	cliPath := os.Getenv(mermaidEnvCLIPath)
+	if cliPath == "" {
+		cliPath = filepath.Join("..", "..", "..", "nsh-mermaid", "target", "release", mermaidBinaryName())
+		if info, err := os.Stat(cliPath); err != nil || info.IsDir() {
+			t.Skipf("nsh-mermaid-cli not built at %s", cliPath)
+		}
 	}
 
 	w := newMermaidWorker(func() (string, error) {
@@ -166,6 +171,18 @@ func TestMermaidWorkerEndToEnd(t *testing.T) {
 	bad := w.render(context.Background(), "not a valid mermaid diagram %%%", "github-light")
 	if bad.err == nil {
 		t.Fatal("expected error for invalid mermaid syntax")
+	}
+
+	// The compact build exits on panic. A failed request must not poison the cache.
+	if err := w.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	const next = "flowchart LR\n  B --> C"
+	if failed := w.render(t.Context(), next, "github-light"); failed.err == nil || w.cmd != nil {
+		t.Fatalf("expected stopped worker after process exit: %v", failed.err)
+	}
+	if retry := w.render(t.Context(), next, "github-light"); retry.err != nil || retry.svg == nil {
+		t.Fatalf("worker did not recover: %v", retry.err)
 	}
 }
 
@@ -207,6 +224,7 @@ func TestMermaidZoomRendersVisiblePixelsAbove120Percent(t *testing.T) {
 			})
 		})
 	}, 900, 600)
+	defer tt.Close()
 
 	for _, z := range []float32{1.0, 1.25, 1.5, 2.0, 3.0} {
 		zoomSig.Set(z)
@@ -227,5 +245,80 @@ func TestMermaidZoomRendersVisiblePixelsAbove120Percent(t *testing.T) {
 			t.Fatalf("zoom %.0f%% rendered NO visible diagram pixels (blank!)", z*100)
 		}
 		t.Logf("zoom %.0f%%: visible diagram pixels=%d", z*100, nonBg)
+	}
+}
+
+func TestMermaidCanceledWhileQueued(t *testing.T) {
+	w := newMermaidWorker(func() (string, error) { return "", errMermaidCLIUnavailable })
+	w.procSlot <- struct{}{}
+	defer func() { <-w.procSlot }()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan error, 1)
+	go func() { done <- w.render(ctx, "graph LR", "github-light").err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued render: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled render blocked behind another request")
+	}
+}
+
+func TestMermaidWorkerRecovery(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sh")
+	}
+	path := filepath.Join(t.TempDir(), "worker")
+	w := newMermaidWorker(func() (string, error) { return path, nil })
+	defer w.Stop()
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("exec sleep 5")
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	if res := w.render(ctx, "graph LR", "github-light"); !errors.Is(res.err, context.DeadlineExceeded) || w.cmd != nil {
+		t.Fatalf("timeout did not reset worker: %v", res.err)
+	}
+	write("read -r request\necho '{\"id\":999,\"ok\":false,\"error\":\"wrong request\"}'")
+	if res := w.render(t.Context(), "graph LR", "github-light"); res.err == nil || w.cmd != nil {
+		t.Fatalf("mismatched response did not reset worker: %v", res.err)
+	}
+	if _, ok := w.getCached("graph LR", "github-light"); ok {
+		t.Fatal("cached unrelated response")
+	}
+}
+
+func TestMermaidTransientErrorsRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sh")
+	}
+	path := filepath.Join(t.TempDir(), "worker")
+	script := `#!/bin/sh
+i=0
+for reason in render_cancelled queue_busy renderer_panic no_diagram; do
+ read -r request || exit
+ i=$((i+1))
+ printf '{"id":%d,"ok":false,"errorCode":"%s"}\n' "$i" "$reason"
+done
+`
+	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	w := newMermaidWorker(func() (string, error) { return path, nil })
+	defer w.Stop()
+	for _, reason := range []string{"render_cancelled", "queue_busy", "renderer_panic", "no_diagram", "no_diagram"} {
+		res := w.render(t.Context(), "demo", "github-light")
+		if res.err == nil || res.err.Error() != reason {
+			t.Fatalf("want %s, got %v", reason, res.err)
+		}
+	}
+	if w.nextID != 4 {
+		t.Fatalf("requests: %d", w.nextID)
 	}
 }

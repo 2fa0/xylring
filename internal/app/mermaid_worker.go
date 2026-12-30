@@ -81,11 +81,11 @@ type mermaidRenderResult struct {
 type mermaidWorker struct {
 	findCLI func() (string, error)
 
-	procMu sync.Mutex
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *bufio.Reader
-	nextID uint64
+	procSlot chan struct{}
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	stdout   *bufio.Reader
+	nextID   uint64
 
 	cacheMu    sync.Mutex
 	cache      map[mermaidCacheKey]mermaidRenderResult
@@ -94,8 +94,9 @@ type mermaidWorker struct {
 
 func newMermaidWorker(findCLI func() (string, error)) *mermaidWorker {
 	return &mermaidWorker{
-		findCLI: findCLI,
-		cache:   make(map[mermaidCacheKey]mermaidRenderResult),
+		findCLI:  findCLI,
+		procSlot: make(chan struct{}, 1),
+		cache:    make(map[mermaidCacheKey]mermaidRenderResult),
 	}
 }
 
@@ -201,8 +202,8 @@ func (w *mermaidWorker) stopLocked() {
 
 // Stop 关闭常驻 worker 子进程（用于测试清理或退出）。
 func (w *mermaidWorker) Stop() {
-	w.procMu.Lock()
-	defer w.procMu.Unlock()
+	w.procSlot <- struct{}{}
+	defer func() { <-w.procSlot }()
 	w.stopLocked()
 }
 
@@ -253,8 +254,15 @@ func (w *mermaidWorker) render(ctx context.Context, code, theme string) mermaidR
 		return cached
 	}
 
-	w.procMu.Lock()
-	defer w.procMu.Unlock()
+	select {
+	case w.procSlot <- struct{}{}:
+		defer func() { <-w.procSlot }()
+	case <-ctx.Done():
+		return mermaidRenderResult{err: ctx.Err()}
+	}
+	if err := ctx.Err(); err != nil {
+		return mermaidRenderResult{err: err}
+	}
 
 	// 加锁后再次查缓存，避免并发请求重复渲染同一图表。
 	if cached, ok := w.getCached(code, theme); ok {
@@ -284,37 +292,25 @@ func (w *mermaidWorker) render(ctx context.Context, code, theme string) mermaidR
 	timeoutCtx, cancel := context.WithTimeout(ctx, mermaidRenderTimeout)
 	defer cancel()
 
-	// 超时或取消时强行关闭本次请求绑定的 worker 进程，解除 stdin/stdout 阻塞；
-	// 预先捕获局部变量，避免与 stopLocked() 置空字段并发产生竞态或空指针。
-	stdin := w.stdin
-	cmd := w.cmd
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-timeoutCtx.Done():
-			if stdin != nil {
-				_ = stdin.Close()
-			}
-			if cmd != nil && cmd.Process != nil {
-				_ = cmd.Process.Kill()
-			}
-		case <-done:
-		}
-	}()
-
-	if _, err := w.stdin.Write(payload); err != nil {
-		close(done)
-		w.stopLocked()
-		return mermaidRenderResult{err: err}
+	// 先终止进程以解除阻塞的写入。释放进程使用权前必须保证取消回调已停止。
+	process := w.cmd.Process
+	stopped := make(chan struct{})
+	disarm := context.AfterFunc(timeoutCtx, func() {
+		_ = process.Kill()
+		close(stopped)
+	})
+	var line []byte
+	if _, err = w.stdin.Write(payload); err == nil {
+		line, err = readBoundedLine(w.stdout, maxMermaidStdoutLine)
 	}
-
-	line, err := readBoundedLine(w.stdout, maxMermaidStdoutLine)
-	close(done)
+	if !disarm() {
+		<-stopped
+	}
+	if timeoutCtx.Err() != nil {
+		err = timeoutCtx.Err()
+	}
 	if err != nil {
 		w.stopLocked()
-		if timeoutCtx.Err() != nil {
-			return mermaidRenderResult{err: timeoutCtx.Err()}
-		}
 		return mermaidRenderResult{err: err}
 	}
 
@@ -323,13 +319,22 @@ func (w *mermaidWorker) render(ctx context.Context, code, theme string) mermaidR
 		w.stopLocked()
 		return mermaidRenderResult{err: err}
 	}
+	if resp.ID != reqID {
+		w.stopLocked()
+		return mermaidRenderResult{err: fmt.Errorf("mermaid response id %d, expected %d", resp.ID, reqID)}
+	}
 	if !resp.OK {
 		msg := resp.Error
 		if msg == "" {
 			msg = resp.ErrorCode
 		}
 		res := mermaidRenderResult{err: errors.New(msg)}
-		w.putCached(code, theme, res)
+		// 临时失败允许下次预览重试。
+		switch resp.ErrorCode {
+		case "render_cancelled", "queue_busy", "renderer_panic":
+		default:
+			w.putCached(code, theme, res)
+		}
 		return res
 	}
 
@@ -457,14 +462,14 @@ func renderMermaidCodeBlock(b *markdown.CodeBlockView) {
 	ui.Show(b.Open, func() {
 		markdown.DefaultCodeBlock(b)
 	}, func() {
-		code := b.Code()
 		zoomSig := ui.NewSignal(defaultMermaidZoom)
 		panSig := ui.NewSignal(ui.Point{})
 		draggingSig := ui.NewSignal(false)
 
-		ui.DynamicOn(func() string {
-			return mermaidThemeName(ui.Current().Theme().Dark)
-		}, func(theme string) {
+		ui.DynamicOn(func() mermaidCacheKey {
+			return mermaidCacheKey{code: b.Code(), theme: mermaidThemeName(ui.Current().Theme().Dark)}
+		}, func(key mermaidCacheKey) {
+			code, theme := key.code, key.theme
 			initial := mermaidViewState{}
 			if cached, ok := defaultMermaidWorker.getCached(code, theme); ok {
 				initial = mermaidViewState{ready: true, res: cached}
@@ -472,15 +477,16 @@ func renderMermaidCodeBlock(b *markdown.CodeBlockView) {
 			stateSig := ui.NewSignal(initial)
 			if !initial.ready {
 				winCtx := ui.Current()
+				ctx, cancel := context.WithCancel(context.Background())
+				ui.OnCleanup(cancel)
 				go func() {
-					res := defaultMermaidWorker.render(context.Background(), code, theme)
-					next := mermaidViewState{ready: true, res: res}
-					if winCtx != nil {
+					res := defaultMermaidWorker.render(ctx, code, theme)
+					if ctx.Err() == nil {
 						winCtx.Post(func() {
-							stateSig.Set(next)
+							if ctx.Err() == nil {
+								stateSig.Set(mermaidViewState{ready: true, res: res})
+							}
 						})
-					} else {
-						stateSig.Set(next)
 					}
 				}()
 			}

@@ -93,8 +93,13 @@ else
   cp -R "$mac_app" "$staging/Xylring.app" || fail "无法复制 macOS 应用包。"
 fi
 
-# 若本机已构建 nsh-mermaid-cli，随测试包放进 Contents/Resources/ 并遵循「先内后外」签名。
-mermaid_cli="${XYLRING_MERMAID_CLI:-$ROOT/../nsh-mermaid/target/release/nsh-mermaid-cli}"
+# 在 nsh-mermaid 中运行 cargo build --locked --profile xylring --no-default-features --features worker,fast --bin nsh-mermaid-worker
+# 显式路径优先。未构建专用 worker 时继续使用完整 CLI。
+mermaid_target="$ROOT/../nsh-mermaid/target"
+mermaid_cli="${XYLRING_MERMAID_CLI:-$mermaid_target/xylring/nsh-mermaid-worker}"
+if [ -z "${XYLRING_MERMAID_CLI:-}" ] && [ ! -x "$mermaid_cli" ]; then
+  mermaid_cli="$mermaid_target/release/nsh-mermaid-cli"
+fi
 mermaid_bundled=0
 if [ -f "$mermaid_cli" ]; then
   mkdir -p "$staging/Xylring.app/Contents/Resources" || fail "无法创建 Contents/Resources 目录。"
