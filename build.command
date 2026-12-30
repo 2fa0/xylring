@@ -80,13 +80,26 @@ if [ -z "${XYLRING_SIGN_IDENTITY+x}" ]; then
 fi
 sign_identity="${XYLRING_SIGN_IDENTITY:--}"
 
-# 打包期间生成的目录（mermaid 渲染器的平台子目录、暂存的交付物）都在退出时清理。
+# 只清理本次放入的渲染器，并恢复平台目录中原有的同名文件。
 staging=""
 backup=""
+mermaid_backup=""
+mermaid_files=()
 mermaid_stage_dirs=()
 cleanup() {
+  local file dir saved
+  for file in ${mermaid_files[@]+"${mermaid_files[@]}"}; do
+    dir="${file%/*}"
+    saved="$mermaid_backup/${dir##*/}"
+    if [ -e "$saved" ] || [ -L "$saved" ]; then
+      mv -f "$saved" "$file" || echo "恢复渲染器失败，原文件保留在 $saved" >&2
+    else
+      rm -f "$file"
+    fi
+  done
+  [ -z "$mermaid_backup" ] || rmdir "$mermaid_backup" 2>/dev/null || true
   for dir in ${mermaid_stage_dirs[@]+"${mermaid_stage_dirs[@]}"}; do
-    [ -n "$dir" ] && [ -d "$dir" ] && rm -rf "$dir"
+    rmdir "$dir" 2>/dev/null || true
   done
   [ -n "$staging" ] && [ -d "$staging" ] && rm -rf "$staging"
   [ -n "$backup" ] && [ -d "$backup" ] && rm -rf "$backup"
@@ -140,11 +153,27 @@ stage_mermaid() {
     mermaid_missing+=("$platform")
     return 0
   fi
-  out="$APP_DIR/resources/$platform/nsh-mermaid-cli$ext"
-  mkdir -p "$APP_DIR/resources/$platform" || fail "无法创建 resources/$platform/。"
+  dir="$APP_DIR/resources/$platform"
+  out="$dir/nsh-mermaid-cli$ext"
+  if [ ! -d "$dir" ]; then
+    mkdir "$dir" || fail "无法创建 resources/$platform/。"
+    mermaid_stage_dirs+=("$dir")
+  fi
+  if [ -e "$out" ] || [ -L "$out" ]; then
+    [ ! -d "$out" ] || fail "渲染器目标是目录：$out"
+    if [ "$chosen" -ef "$out" ]; then
+      [ -x "$out" ] || fail "现有渲染器不可执行：$out"
+      mermaid_ready+=("$platform")
+      return 0
+    fi
+    if [ -z "$mermaid_backup" ]; then
+      mermaid_backup="$(mktemp -d "$ROOT/.mermaid-backup.XXXXXX")" || fail "无法创建渲染器备份目录。"
+    fi
+    mv "$out" "$mermaid_backup/$platform" || fail "无法备份渲染器：$out"
+  fi
+  mermaid_files+=("$out")
   cp -p "$chosen" "$out" || fail "无法复制 Mermaid 渲染器：$chosen"
   chmod +x "$out" || fail "无法设置 Mermaid 渲染器执行权限。"
-  mermaid_stage_dirs+=("$APP_DIR/resources/$platform")
   mermaid_ready+=("$platform")
   echo "  • $platform ← ${chosen#"$ROOT/../"}"
 }
