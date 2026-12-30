@@ -77,14 +77,25 @@ func (ic *Icon) View(o Options) ui.Element {
 	}
 	var p Player
 	variant := o.variant()
+	var cached *ui.SVG
+	var cachedPaint Paint
+	var cachedHover bool
 	return box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		now := pt.Now()
 		hovered := o.Hovered || (o.HoveredFn != nil && o.HoveredFn()) || (!o.Still && pt.Hovered())
 		p.Set(ic, variant, o.StrokeWidth, hovered, pt.ReduceMotion(), now)
-		svg, more := p.Frame(now, ic.paint(resolveOptions(o, pt.Theme())))
+		ink := ic.paint(resolveOptions(o, pt.Theme()))
+		if !p.running && cached != nil && cachedPaint == ink && cachedHover == hovered {
+			pt.Image(cached, r, ui.Contain)
+			return
+		}
+		svg, more := p.Frame(now, ink)
+		frame := ui.MustParseSVG(svg)
 		if more {
 			pt.AnimationFrame()
+		} else {
+			cached, cachedPaint, cachedHover = frame, ink, hovered
 		}
-		pt.Image(ui.MustParseSVG(svg), r, ui.Contain)
+		pt.Image(frame, r, ui.Contain)
 	})
 }
