@@ -535,23 +535,25 @@ func (a *app) fileFilterBar(t *repoTab) {
 					})
 				})
 			})
-			unreadBtn := ui.ButtonBase().Key(fmt.Sprintf("filter-unread-toggle-%d", t.id)).
-				Label(tr("仅未读")).Tooltip(tr("筛选未读文件")).
-				Style(style.Height(26), style.Padding(0, 8), style.Radius(7), style.NoShrink(true),
-					style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer),
-					style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted),
-					style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.75)),
-					style.When(unreadSig.Get,
-						style.Background(style.Palette.Accent.Alpha(0.16)),
-						style.TextColor(style.Palette.Accent),
-						style.BorderColor(style.Palette.Accent.Alpha(0.45)),
-					),
-					colorMotion(),
-				).OnClick(func() {
-				a.toggleFileUnreadFilter(t)
-			})
-			unreadBtn.Children(func() {
-				ui.Text(tr("仅未读")).Style(style.FontSize(12), style.SingleLine(true))
+			ui.Show(func() bool { return a.isReviewMode(t) || unreadSig.Get() }, func() {
+				unreadBtn := ui.ButtonBase().Key(fmt.Sprintf("filter-unread-toggle-%d", t.id)).
+					Label(tr("仅未读")).Tooltip(tr("筛选未读文件")).
+					Style(style.Height(26), style.Padding(0, 8), style.Radius(7), style.NoShrink(true),
+						style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer),
+						style.Background(style.Palette.Surface), style.TextColor(style.Palette.TextMuted),
+						style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.75)),
+						style.When(unreadSig.Get,
+							style.Background(style.Palette.Accent.Alpha(0.16)),
+							style.TextColor(style.Palette.Accent),
+							style.BorderColor(style.Palette.Accent.Alpha(0.45)),
+						),
+						colorMotion(),
+					).OnClick(func() {
+					a.toggleFileUnreadFilter(t)
+				})
+				unreadBtn.Children(func() {
+					ui.Text(tr("仅未读")).Style(style.FontSize(12), style.SingleLine(true))
+				})
 			})
 		})
 }
@@ -1028,12 +1030,14 @@ func fileIconButton(key, name string, icon *ui.SVG) ui.Element {
 	c := ui.Current()
 	theme := c.Theme()
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-	btn := ui.ButtonBase().Key(key).Label(tr(name)).Tooltip(tr(name)).Style(style.Padding(4), style.Radius(theme.Radius), style.Cursor(style.CursorPointer)).Style(colorMotion())
+	btn := ui.ButtonBase().Key(key).Label(tr(name)).Tooltip(tr(name)).
+		Style(style.Width(20), style.Height(20), style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(theme.Radius), style.Cursor(style.CursorPointer), style.NoShrink(true)).Style(colorMotion())
 	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	btn.Style(style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), style.Pressed(style.Background(style.Palette.SurfacePressed)))
 	btn.Children(func() {
-		ui.Icon(icon)
+		ui.Icon(icon).Style(style.Width(13), style.Height(13))
 	})
 	return btn
 }
@@ -1050,7 +1054,8 @@ func fileReviewButton(t *repoTab, f fileChange) {
 	}
 	// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
 	btn := ui.ButtonBase().Key("file-review-"+f.rowKey()).Label(tr(tip)).Tooltip(tr(tip)).Disabled(!reviewed && !t.fileStampKnown(f.rowKey())).
-		Style(style.Padding(4), style.Radius(theme.Radius), style.Cursor(style.CursorPointer), style.NoShrink(true)).Style(colorMotion())
+		Style(style.Width(20), style.Height(20), style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(theme.Radius), style.Cursor(style.CursorPointer), style.NoShrink(true)).Style(colorMotion())
 	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	btn.Style(style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), style.Pressed(style.Background(style.Palette.SurfacePressed)))
@@ -1059,7 +1064,7 @@ func fileReviewButton(t *repoTab, f fileChange) {
 		color = style.Palette.Accent
 	}
 	btn.Children(func() {
-		ui.Icon(iconCheck).Style(style.Width(14), style.Height(14), style.TextColor(color))
+		ui.Icon(iconCheckCircle2).Style(style.Width(13), style.Height(13), style.TextColor(color))
 	})
 	btn.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress {
