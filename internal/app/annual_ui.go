@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -509,26 +508,7 @@ func (a *app) loadAnnual(year int) {
 }
 
 func (a *app) exportAnnualCard() {
-	v := &a.annual
-	card := buildAnnualShareCard(v.data, v.path, v.all, v.year, v.month)
-	outDir := ""
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		downloads := filepath.Join(home, "Downloads")
-		if info, statErr := os.Stat(downloads); statErr == nil && info.IsDir() {
-			outDir = downloads
-		} else {
-			outDir = home
-		}
-	}
-	if outDir == "" {
-		outDir = os.TempDir()
-	}
-	outPath, err := exportAnnualSharePNG(outDir, card)
-	if err != nil {
-		a.setBanner(tr("导出年轮卡片失败: ")+err.Error(), "")
-		return
-	}
-	a.pendingToast = fmt.Sprintf(tr("已导出脱敏卡片 %s（%s）"), filepath.Base(outPath), card.scopeLabel())
+	a.openAnnualSharePreview()
 }
 
 func (a *app) annualChromeToolbar(padR, rightPadL, rightW float32) {
@@ -546,11 +526,9 @@ func (a *app) annualChromeToolbar(padR, rightPadL, rightW float32) {
 				a.updateWindowPage()
 			})
 		}
-		canExport := !v.busy && slices.Max(v.stats.months[:]) > 0
-		ui.Button(tr("导出脱敏卡片")).Key("annual-export-card").Disabled(!canExport).
-			Style(s.Height(28), s.Padding(0, 10), s.NoShrink(true)).OnClick(a.exportAnnualCard)
-		ui.Button(tr("刷新")).Key("annual-refresh").Disabled(v.busy || len(v.paths) == 0).
-			Style(s.Height(28), s.Padding(0, 10), s.NoShrink(true)).OnClick(func() { a.loadAnnual(v.year) })
+		chromeIconButton("annual-refresh", "刷新", iconRotateCcw).
+			Disabled(v.busy || len(v.paths) == 0).
+			Style(s.NoShrink(true)).OnClick(func() { a.loadAnnual(v.year) })
 	})
 }
 

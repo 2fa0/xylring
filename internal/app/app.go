@@ -97,6 +97,7 @@ type app struct {
 	reflogState         *reflogState
 	reviewInboxState    *reviewInboxState
 	wtOverviewState     *worktreeOverviewState
+	annualShareState    *annualShareState
 	squashState         *squashState
 	repoSearchState     *repoSearchState
 	pendingToast        string
@@ -601,6 +602,7 @@ func (a *app) view() {
 	a.quickOpenModal()
 	a.reviewInboxModal()
 	a.worktreeOverviewModal()
+	a.annualShareModal()
 	a.squashModal()
 	a.repoSearchModal()
 	a.mountDialogs()

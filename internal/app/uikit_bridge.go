@@ -22,6 +22,7 @@ var (
 	openEditorDialog      = uikit.OpenEditorDialog
 	openBoardDirDialog    = uikit.OpenBoardDirDialog
 	saveBoardExportDialog = uikit.SaveBoardExportDialog
+	saveAnnualShareDialog = uikit.SaveAnnualShareDialog
 	openBoardImportDialog = uikit.OpenBoardImportDialog
 
 	styleActionIcon = uikit.StyleActionIcon

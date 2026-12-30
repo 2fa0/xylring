@@ -63,6 +63,18 @@ func SaveBoardExportDialog(win *mygo.Window, defaultName string) (string, error)
 	})
 }
 
+func SaveAnnualShareDialog(win *mygo.Window, defaultName string) (string, error) {
+	return mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Parent:            win,
+		Title:             i18n.Tr("导出脱敏卡片"),
+		DefaultPath:       defaultName,
+		CreateDirectories: true,
+		Filters: []mygo.FileFilter{
+			{Name: "PNG", Extensions: []string{"png"}},
+		},
+	})
+}
+
 func OpenBoardImportDialog(win *mygo.Window) ([]string, error) {
 	return mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:          win,

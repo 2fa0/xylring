@@ -99,6 +99,22 @@ func (a *app) ensureSquash() *squashState {
 	return a.squashState
 }
 
+func (a *app) ensureAnnualShare() *annualShareState {
+	if a.annualShareState == nil {
+		a.annualShareState = &annualShareState{
+			open:    ui.NewSignal(false),
+			busy:    ui.NewSignal(false),
+			saving:  ui.NewSignal(false),
+			copying: ui.NewSignal(false),
+			errText: ui.NewSignal(""),
+			notice:  ui.NewSignal(""),
+			card:    ui.NewSignalFunc(annualShareCard{}, nil),
+			preview: ui.NewSignalFunc(ui.ImageSource(nil), nil),
+		}
+	}
+	return a.annualShareState
+}
+
 func (a *app) ensureRepoSearch() *repoSearchState {
 	if a.repoSearchState == nil {
 		a.repoSearchState = &repoSearchState{
