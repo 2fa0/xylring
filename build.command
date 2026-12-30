@@ -80,6 +80,19 @@ if [ -z "${XYLRING_SIGN_IDENTITY+x}" ]; then
 fi
 sign_identity="${XYLRING_SIGN_IDENTITY:--}"
 
+# 打包期间生成的目录（mermaid 渲染器的平台子目录、暂存的交付物）都在退出时清理。
+staging=""
+backup=""
+mermaid_stage_dirs=()
+cleanup() {
+  for dir in ${mermaid_stage_dirs[@]+"${mermaid_stage_dirs[@]}"}; do
+    [ -n "$dir" ] && [ -d "$dir" ] && rm -rf "$dir"
+  done
+  [ -n "$staging" ] && [ -d "$staging" ] && rm -rf "$staging"
+  [ -n "$backup" ] && [ -d "$backup" ] && rm -rf "$backup"
+}
+trap cleanup EXIT
+
 printf '\033]0;打包 Xylring\007'
 echo "Xylring ${version}"
 echo
@@ -96,6 +109,93 @@ fi
 echo
 
 cd "$APP_DIR" || fail "无法进入 cmd/xylring-main/。"
+
+# Mermaid 渲染器随包分发：mygo 只把与目标平台同名的 resources 子目录复制进该平台的包
+# （go tool mygo build -h），因此打包前按平台预置 resources/<平台>/nsh-mermaid-cli[.exe]。
+mermaid_root="${XYLRING_MERMAID_TARGET_DIR:-$ROOT/../nsh-mermaid/target}"
+mermaid_cache="${XYLRING_MERMAID_CACHE:-$HOME/Library/Caches/xylring/mermaid}"
+mermaid_ready=()
+mermaid_missing=()
+
+# 查找顺序：XYLRING_MERMAID_CLI_<平台> 显式指定 > 本地 cargo 构建产物 > 下载缓存。
+stage_mermaid() {
+  local platform="$1" env_name chosen="" dir candidate ext="" out
+  shift
+  case "$platform" in windows-*) ext=".exe" ;; esac
+  env_name="XYLRING_MERMAID_CLI_$(printf '%s' "$platform" | tr 'a-z-' 'A-Z_')"
+  eval "chosen=\"\${${env_name}:-}\""
+  if [ -z "$chosen" ]; then
+    for dir in "$@"; do
+      for candidate in "$dir/nsh-mermaid-worker$ext" "$dir/nsh-mermaid-cli$ext"; do
+        if [ -f "$candidate" ]; then
+          chosen="$candidate"
+          break 2
+        fi
+      done
+    done
+  elif [ ! -f "$chosen" ]; then
+    fail "${env_name} 指向的文件不存在：$chosen"
+  fi
+  if [ -z "$chosen" ]; then
+    mermaid_missing+=("$platform")
+    return 0
+  fi
+  out="$APP_DIR/resources/$platform/nsh-mermaid-cli$ext"
+  mkdir -p "$APP_DIR/resources/$platform" || fail "无法创建 resources/$platform/。"
+  cp -p "$chosen" "$out" || fail "无法复制 Mermaid 渲染器：$chosen"
+  chmod +x "$out" || fail "无法设置 Mermaid 渲染器执行权限。"
+  mermaid_stage_dirs+=("$APP_DIR/resources/$platform")
+  mermaid_ready+=("$platform")
+  echo "  • $platform ← ${chosen#"$ROOT/../"}"
+}
+
+# 主机架构对应的 target/xylring 目录只在同架构平台下兜底，
+# 避免在 Intel 机器上把 x86_64 产物当成 arm64 打进去。
+arm64_dirs=(
+  "$mermaid_root/aarch64-apple-darwin/xylring"
+  "$mermaid_root/aarch64-apple-darwin/release"
+  "$mermaid_cache/aarch64-apple-darwin"
+)
+amd64_dirs=(
+  "$mermaid_root/x86_64-apple-darwin/xylring"
+  "$mermaid_root/x86_64-apple-darwin/release"
+  "$mermaid_cache/x86_64-apple-darwin"
+)
+win_dirs=(
+  "$mermaid_root/x86_64-pc-windows-gnu/xylring"
+  "$mermaid_cache/x86_64-pc-windows-gnu"
+  "$mermaid_root/x86_64-pc-windows-msvc/xylring"
+  "$mermaid_cache/x86_64-pc-windows-msvc"
+)
+if [ "$(uname -m)" = "arm64" ]; then
+  arm64_dirs+=("$mermaid_root/xylring")
+else
+  amd64_dirs+=("$mermaid_root/xylring")
+fi
+
+echo "Mermaid 渲染器："
+stage_mermaid darwin-arm64 "${arm64_dirs[@]}"
+stage_mermaid darwin-amd64 "${amd64_dirs[@]}"
+stage_mermaid windows-amd64 "${win_dirs[@]}"
+echo
+
+if [ "${#mermaid_missing[@]}" -gt 0 ]; then
+  echo "下列平台的包将不含 Mermaid 渲染器，Markdown 里的图会显示不可用："
+  for platform in "${mermaid_missing[@]}"; do
+    echo "  • $platform"
+  done
+  cat <<'HINT'
+在 ../nsh-mermaid 里构建（--profile xylring 就是发布用的紧凑 worker）：
+  darwin-arm64:  rustup target add aarch64-apple-darwin && cargo build --locked --profile xylring --no-default-features --features worker,fast --bin nsh-mermaid-worker --target aarch64-apple-darwin
+  darwin-amd64:  rustup target add x86_64-apple-darwin && cargo build --locked --profile xylring --no-default-features --features worker,fast --bin nsh-mermaid-worker --target x86_64-apple-darwin
+  windows-amd64: brew install mingw-w64 && rustup target add x86_64-pc-windows-gnu && cargo build --locked --profile xylring --no-default-features --features worker,fast --bin nsh-mermaid-worker --target x86_64-pc-windows-gnu
+也可以用 XYLRING_MERMAID_CLI_<平台> 指向现成二进制，例如 XYLRING_MERMAID_CLI_WINDOWS_AMD64=/path/to/nsh-mermaid-cli.exe。
+HINT
+  if [ "${XYLRING_ALLOW_MISSING_MERMAID:-0}" != "1" ]; then
+    fail "缺少 Mermaid 渲染器，已停止打包。确认要打不带渲染器的包，请设 XYLRING_ALLOW_MISSING_MERMAID=1。"
+  fi
+  echo
+fi
 
 started=$(date +%s)
 # 只在正式打包时关闭 MyGo 界面子包和平台适配层的内联。
@@ -114,12 +214,6 @@ if [ "$build_status" -ne 0 ]; then
 fi
 
 staging="$(mktemp -d "${ROOT}/.release-staging.XXXXXX")"
-backup=""
-cleanup() {
-  [ -n "$staging" ] && [ -d "$staging" ] && rm -rf "$staging"
-  [ -n "$backup" ] && [ -d "$backup" ] && rm -rf "$backup"
-}
-trap cleanup EXIT
 
 note_windows_installer=0
 note_windows_zip=0

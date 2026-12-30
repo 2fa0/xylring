@@ -25,3 +25,6 @@
 /docs/独立桌面Git客户端需求文档-*.md
 /docs/代码组织.md
 /docs/lobe-mygo组件对照.md
+/cmd/xylring-main/resources/darwin-arm64/
+/cmd/xylring-main/resources/darwin-amd64/
+/cmd/xylring-main/resources/windows-amd64/
