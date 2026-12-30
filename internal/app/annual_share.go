@@ -281,6 +281,29 @@ func drawShareRings(p *ui.Painter, rect ui.Rect, card annualShareCard, colors [4
 	p.Text(capLayout, rect.X+(rect.W-capLayout.Width)/2, rect.Y+rect.H+10, muted)
 }
 
+// Allocate the smallest segments first so the minimum never clips the last category.
+func annualShareBarWidths(counts [4]int, width float32) (widths [4]float32) {
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	for total > 0 {
+		smallest := -1
+		for i, n := range counts {
+			if n > 0 && (smallest < 0 || n < counts[smallest]) {
+				smallest = i
+			}
+		}
+		n := counts[smallest]
+		w := min(width, max(float32(2), width*float32(n)/float32(total)))
+		widths[smallest] = w
+		width -= w
+		total -= n
+		counts[smallest] = 0
+	}
+	return widths
+}
+
 func renderAnnualShareScene(p *ui.Painter, r ui.Rect, card annualShareCard) {
 	th := &ui.Theme{Dark: card.Dark}
 	colors := annualPalette(th)
@@ -413,23 +436,9 @@ func renderAnnualShareScene(p *ui.Painter, r ui.Rect, card annualShareCard) {
 	if total > 0 {
 		p.Clip(barRect, 4.5, func() {
 			curX := rx
-			remaining := rw
-			lastNonZero := -1
-			for i, n := range counts {
-				if n > 0 {
-					lastNonZero = i
-				}
-			}
-			for i, n := range counts {
-				if n <= 0 {
+			for i, segW := range annualShareBarWidths(counts, rw) {
+				if segW == 0 {
 					continue
-				}
-				segW := rw * float32(n) / float32(total)
-				if i == lastNonZero {
-					segW = remaining
-				}
-				if segW < 2 {
-					segW = 2
 				}
 				col := colors[i]
 				if i == 3 {
@@ -437,7 +446,6 @@ func renderAnnualShareScene(p *ui.Painter, r ui.Rect, card annualShareCard) {
 				}
 				p.Fill(ui.Rect{X: curX, Y: barY, W: segW, H: barH}, col, 0)
 				curX += segW
-				remaining -= segW
 			}
 		})
 	}

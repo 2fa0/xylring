@@ -109,27 +109,24 @@ func (a *app) saveAnnualShareCard() {
 	win := a.win
 	go func() {
 		outPath, err := saveAnnualShareDialog(win, defaultName)
-		if err != nil || strings.TrimSpace(outPath) == "" {
-			a.post(func() {
-				a.picking = false
-				p.saving.Set(false)
-				if err != nil && p.renderGen == gen {
-					p.errText.Set(tr("导出年轮卡片失败: ") + err.Error())
-				}
-			})
-			return
+		cancelled := strings.TrimSpace(outPath) == ""
+		if err == nil && !cancelled {
+			if filepath.Ext(outPath) == "" {
+				outPath += ".png"
+			}
+			err = writeAnnualSharePNGFile(outPath, data)
 		}
-		if filepath.Ext(outPath) == "" {
-			outPath += ".png"
-		}
-		writeErr := writeAnnualSharePNGFile(outPath, data)
 		a.post(func() {
 			a.picking = false
+			if p.renderGen != gen {
+				return
+			}
 			p.saving.Set(false)
-			if writeErr != nil {
-				if p.renderGen == gen {
-					p.errText.Set(tr("导出年轮卡片失败: ") + writeErr.Error())
-				}
+			if err != nil {
+				p.errText.Set(tr("导出年轮卡片失败: ") + err.Error())
+				return
+			}
+			if cancelled {
 				return
 			}
 			a.pendingToast = fmt.Sprintf(tr("已导出脱敏卡片 %s（%s）"), filepath.Base(outPath), card.scopeLabel())

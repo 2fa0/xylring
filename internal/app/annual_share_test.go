@@ -116,13 +116,38 @@ func TestAnnualShareCardOmitsSensitiveFieldsAndKeepsUnknown(t *testing.T) {
 	if name != "xylring-annual-2026-06.png" {
 		t.Fatalf("file name = %q, want xylring-annual-2026-06.png", name)
 	}
-	data, err := renderAnnualSharePNG(card)
-	if err != nil {
-		t.Fatalf("renderAnnualSharePNG: %v", err)
+	c := &d.commits[0]
+	c.origin = provenance{Agent: sensitiveAgent, Model: sensitiveModel}
+	first := buildAnnualShareCard(d, "", false, 2026, 6)
+	c.path, c.email, c.subject = "/home/alice/projects/demo-app", "bob@example.com", "demo"
+	d.emails = map[string]bool{c.email: true}
+	c.origin = provenance{Agent: "DemoAgent", Model: "demo-model"}
+	second := buildAnnualShareCard(d, "", false, 2026, 6)
+	if first.RecordedCount != 1 || first != second || annualShareFileName(first) != name {
+		t.Fatal("sensitive fields affected share card or file name")
 	}
-	for _, needle := range []string{sensitiveRepo, "secret-internal-repo", sensitiveSummary, sensitiveAgent, sensitiveModel} {
-		if strings.Contains(name, needle) || bytes.Contains(data, []byte(needle)) {
-			t.Fatalf("sensitive string %q leaked into share output", needle)
+	render := func(card annualShareCard) []byte {
+		t.Helper()
+		data, err := renderAnnualSharePNG(card)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if !bytes.Equal(render(first), render(second)) {
+		t.Fatal("sensitive fields affected rendered PNG")
+	}
+}
+
+func TestAnnualShareBarWidths(t *testing.T) {
+	for counts, want := range map[[4]int][4]float32{
+		{}:             {},
+		{1, 1, 997, 1}: {2, 2, 438, 2},
+		{997, 1, 1, 1}: {438, 2, 2, 2},
+		{0, 1, 0, 3}:   {0, 111, 0, 333},
+	} {
+		if got := annualShareBarWidths(counts, 444); got != want {
+			t.Errorf("%v: got %v, want %v", counts, got, want)
 		}
 	}
 }
@@ -216,5 +241,16 @@ func TestAnnualShareCopyAndSaveDialogFlows(t *testing.T) {
 	}
 	if !strings.Contains(a.pendingToast, "custom-name.png") {
 		t.Fatalf("expected toast with saved filename, got %q", a.pendingToast)
+	}
+
+	// A new preview opens before the previous save callback is dispatched.
+	a.pendingToast = ""
+	p.open.Set(true)
+	a.saveAnnualShareCard()
+	p.renderGen++
+	p.saving.Set(false)
+	waitUntil(func() bool { return !a.picking })
+	if !p.open.Peek() || a.pendingToast != "" || p.errText.Peek() != "" {
+		t.Fatal("stale save affected the new preview")
 	}
 }
