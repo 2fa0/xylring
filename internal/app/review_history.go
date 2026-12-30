@@ -172,7 +172,7 @@ func (a *app) requestReviewHistory(tab *repoTab, reset, more bool) {
 				if f.path != startPath && f.oldPath != startPath {
 					continue
 				}
-				if f.side == sideUnstaged {
+				if f.side == sideUnstaged || f.side == sideUntracked {
 					hasUnstaged = true
 				} else if f.side == sideStaged {
 					hasStaged = true

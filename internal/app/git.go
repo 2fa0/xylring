@@ -1032,6 +1032,7 @@ const (
 	sideConflict
 	sideStaged
 	sideUnstaged
+	sideUntracked
 )
 
 func (s fileSide) key() string {
@@ -1042,16 +1043,18 @@ func (s fileSide) key() string {
 		return "staged"
 	case sideUnstaged:
 		return "unstaged"
+	case sideUntracked:
+		return "untracked"
 	}
 	return ""
 }
 
-// groupFileSides 说这批文件该不该按冲突 / 已暂存 / 未暂存分组：存在冲突或两侧都有改动时，
-// 分组带来明确的结构信息；全在暂存区或全在工作区时不再加多余标题。
+// groupFileSides 说这批文件该不该按冲突 / 已暂存 / 未暂存 / 未跟踪分组：存在冲突或至少有两组时，
+// 分组带来明确的结构信息；只剩一组时不再加多余标题。
 // 只看仓库状态，不看筛选后的可见行：筛选只改变列表显示哪些文件，不应该让分组标题和
 // 批量操作在筛选时跳位置。
 func groupFileSides(files []fileChange) bool {
-	var conflict, staged, unstaged bool
+	var conflict, staged, unstaged, untracked bool
 	for _, f := range files {
 		switch f.side {
 		case sideConflict:
@@ -1060,9 +1063,17 @@ func groupFileSides(files []fileChange) bool {
 			staged = true
 		case sideUnstaged:
 			unstaged = true
+		case sideUntracked:
+			untracked = true
 		}
 	}
-	return conflict || (staged && unstaged)
+	sides := 0
+	for _, has := range []bool{staged, unstaged, untracked} {
+		if has {
+			sides++
+		}
+	}
+	return conflict || sides >= 2
 }
 
 // fileSideTitle 是分组标题：布局已经说明分组，标题只说这一组是什么。
@@ -1074,6 +1085,8 @@ func fileSideTitle(s fileSide) string {
 		return tr("已暂存")
 	case sideUnstaged:
 		return tr("未暂存")
+	case sideUntracked:
+		return tr("未跟踪")
 	}
 	return ""
 }

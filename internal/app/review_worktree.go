@@ -90,7 +90,7 @@ func (a *app) verifyReviewWriteStamp(tab *repoTab, expected reviewWriteStamp) bo
 	key := fileChange{path: expected.path, side: expected.side}.rowKey()
 	_, curFile, found := tab.findCompareFileByKey(key)
 	if !found || curFile.indexVersion != expected.indexVersion || curFile.status != expected.status ||
-		(expected.side == sideUnstaged && curFile.worktreeVersion != expected.worktreeVersion) {
+		((expected.side == sideUnstaged || expected.side == sideUntracked) && curFile.worktreeVersion != expected.worktreeVersion) {
 		tab.notice = tr("文件状态已变化，已自动刷新")
 		a.pendingToast = tab.notice
 		a.refreshWorktree(tab)

@@ -209,8 +209,11 @@ func TestFileHoverShowsActionsOnThatRow(t *testing.T) {
 	if !ok {
 		t.Fatal("missing hover bar")
 	}
-	if bar.Y > r.Y+1 || bar.Y+bar.H < r.Y+r.H+12 {
-		t.Fatalf("浮动操作没有挡住目录行: file=%+v bar=%+v", r, bar)
+	if bar.Y+bar.H < r.Y || bar.Y > r.Y+r.H {
+		t.Fatalf("操作栏没有和文件行对齐: file=%+v bar=%+v", r, bar)
+	}
+	if bar.X < r.X+r.W {
+		t.Fatalf("操作栏不在文件行右侧: file=%+v bar=%+v", r, bar)
 	}
 	lic, ok := tt.Find("LICENSE")
 	if !ok {

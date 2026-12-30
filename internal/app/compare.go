@@ -1167,18 +1167,12 @@ func (t *repoTab) findCompareFileByKey(rowKey string) (int, fileChange, bool) {
 }
 
 func (a *app) fileHoverActions(t *repoTab, rowKey string, hovered bool) {
-	c := ui.Current()
 	if !hovered {
 		return
 	}
-	idx, f, ok := t.findCompareFileByKey(rowKey)
+	_, f, ok := t.findCompareFileByKey(rowKey)
 	if !ok {
 		return
-	}
-	theme := c.Theme()
-	bg := style.Palette.SurfaceHover
-	if idx == t.fileSel {
-		bg = style.Palette.Accent
 	}
 	suppress := func(btn ui.Element) ui.Element {
 		btn.OnPointer(func(ev ui.PointerEvent) {
@@ -1189,10 +1183,12 @@ func (a *app) fileHoverActions(t *repoTab, rowKey string, hovered bool) {
 		})
 		return btn
 	}
-	ui.Row().Style(style.Gap(2), style.Align(style.Center), style.Padding(2, 6), style.Background(bg), style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Radius(0, theme.Radius, theme.Radius, 0)).Label(tr("文件操作")).Children(func() {
-		ui.DynamicOn(t.reviewRev.Get, func(uint64) { fileReviewButton(t, f) })
+	ui.Row().Style(style.Gap(2), style.Align(style.Center), style.NoShrink(true)).Label(tr("文件操作")).Children(func() {
 		if t.worktree {
 			a.worktreeStageHoverButtons(t, f)
+		}
+		if !t.worktree || a.isReviewMode(t) {
+			ui.DynamicOn(t.reviewRev.Get, func(uint64) { fileReviewButton(t, f) })
 		}
 		copy := suppress(fileIconButton("copy-file-path-"+rowKey, "复制路径", iconCopy).Tooltip(copyPathTip()))
 		copy.OnClick(func() {
@@ -1248,7 +1244,7 @@ func fileStatusMark(f fileChange) {
 	c := ui.Current()
 	theme := c.Theme()
 	if f.extra == "未跟踪" {
-		ui.Text("U").Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Success), style.TextAlign(style.End), style.MinWidth(16), style.NoShrink(true)).Tooltip(tr(statusTip(f)))
+		ui.Text("U").Style(style.Font(currentMonoFont()), style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Accent), style.TextAlign(style.End), style.MinWidth(16), style.NoShrink(true)).Tooltip(tr(statusTip(f)))
 		return
 	}
 	mark := statusLetter(f.status)
@@ -1463,11 +1459,38 @@ func (t *repoTab) fileRowIndex(file int) int {
 	return t.fileRows.rowByFile[file] - 1
 }
 
+func fileSideDotColor(side fileSide) style.Color {
+	switch side {
+	case sideConflict:
+		return style.Palette.Danger
+	case sideStaged:
+		return style.Palette.Success
+	case sideUnstaged:
+		return style.Palette.Warning
+	case sideUntracked:
+		return style.Palette.Accent
+	default:
+		return style.Palette.TextMuted
+	}
+}
+
+func treeSectionForKey(key string) fileSide {
+	for _, side := range []fileSide{sideConflict, sideStaged, sideUnstaged, sideUntracked} {
+		prefix := sectionKey(side)
+		if key == prefix || key == prefix+"/" || strings.HasPrefix(key, prefix+"/") {
+			return side
+		}
+	}
+	return sideNone
+}
+
 // fileSectionRow 是分组标题：标题点名这一组是什么，右边是这一组的批量操作。
 // 计数只留在图谱里的未提交改动徽章，这里不再重复一遍。
 func (a *app) fileSectionRow(t *repoTab, side fileSide) {
-	ui.Row().Style(style.Width(style.Fill), style.MinHeight(26), style.Padding(4, 6), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Background)).Children(func() {
-		ui.Text(fileSideTitle(side)).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+	dot := fileSideDotColor(side)
+	ui.Row().Style(style.Width(style.Fill), style.MinHeight(26), style.Padding(3, 6), style.Gap(6), style.Align(style.Center), style.Radius(4), style.Background(style.Palette.Surface)).Children(func() {
+		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.NoShrink(true))
+		ui.Text(fileSideTitle(side)).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Text.Alpha(0.85)), style.SingleLine(true), style.NoShrink(true))
 		ui.Box().Style(style.Grow(1), style.MinWidth(0))
 		a.bulkStageButton(t, side)
 	})
@@ -1496,6 +1519,21 @@ func (a *app) bulkStageButton(t *repoTab, side fileSide) {
 			tip = tr("请先解决工作区冲突")
 		}
 		paneIconButton(fmt.Sprintf("unstaged-stage-all-%d", t.id), tip, iconPlus).Disabled(hasConflicts).OnClick(func() {
+			a.stageAllWorktree(t)
+		})
+	case sideUntracked:
+		for _, f := range t.compareFiles {
+			if f.side == sideUnstaged {
+				// 已有「未暂存」分组时不再重复显示第二个「全部暂存」按钮。
+				return
+			}
+		}
+		hasConflicts := t.hasWorktreeConflicts()
+		tip := tr("全部暂存（整个仓库）")
+		if hasConflicts {
+			tip = tr("请先解决工作区冲突")
+		}
+		paneIconButton(fmt.Sprintf("untracked-stage-all-%d", t.id), tip, iconPlus).Disabled(hasConflicts).OnClick(func() {
 			a.stageAllWorktree(t)
 		})
 	}
@@ -1549,7 +1587,7 @@ func (a *app) mountFileFlatList(t *repoTab) {
 		}
 		a.bindFileRow(t, item.Element(), rowKey, f.fullPath(), t.fileListScroll)
 		row.Children(func() {
-			ui.Row().Style(style.Gap(6), style.MinWidth(0), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.MinWidth(0), style.Height(20), style.Align(style.Center)).Children(func() {
 				if t.worktree {
 					a.worktreeStageCheckbox(t, f, "wt-stage-list")
 				}
@@ -1563,10 +1601,10 @@ func (a *app) mountFileFlatList(t *repoTab) {
 				ui.Text(filepath.Base(f.path)).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
 					style.When(viewed, style.TextColor(style.Palette.TextMuted)))
 				ui.Show(func() bool { return !showActions() }, func() { t.fileRowMeta(r.file, f) })
+				ui.Show(showActions, func() { a.fileHoverActions(t, rowKey, true) })
 			})
 			ui.Text(dir).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
 				style.Grow(1), style.MinWidth(0), style.When(item.Selected, style.TextColor(style.Palette.Text.Alpha(0.75))))
-			ui.Show(showActions, func() { a.fileHoverActions(t, rowKey, true) })
 		})
 	}).Header(func(r fileListRow) bool { return r.file < 0 }).
 		RowLabel(func(r fileListRow) string {
@@ -1661,87 +1699,117 @@ func (a *app) mountFileTreeList(t *repoTab) {
 	}
 	t.syncFileOutlineSelDeferred(tree, ui.Current())
 	selection := t.fileOutline.selected
-	outline := ui.Tree(tree.roots, func(key string) string { return key }, tree.children, func(key string, item ui.TreeRow) {
-		n := tree.nodes[key]
-		if n.section != sideNone {
-			a.fileSectionRow(t, n.section)
-			return
+	grouped := t.groupedFileSides()
+	activeStickySide := func() fileSide {
+		if !grouped || t.fileTreeScroll == nil || t.fileTreeScroll.Y() <= 4 || t.fileOutline.view == nil || !t.fileOutline.view.Valid() {
+			return sideNone
 		}
-		file := n.file >= 0 && n.file < len(t.compareFiles)
-		row := ui.Row().Style(style.Gap(5), style.MinWidth(0), style.Grow(1), style.MinHeight(20), style.Padding(1, 0), style.Align(style.Center))
-		hovered := ui.NewSignal(false)
-		item.Element().OnHover(hovered.Set)
-		showActions := func() bool {
-			return hovered.Get() || (item.Selected() && (item.Element().FocusWithin() || (t.fileOutline.view != nil && t.fileOutline.view.FocusWithin())))
+		first, _ := t.fileOutline.view.Visible()
+		if first < 0 {
+			return sideNone
 		}
-		var rowKey string
-		if file {
-			rowKey = t.compareFiles[n.file].rowKey()
-			a.bindFileRow(t, item.Element(), rowKey, t.compareFiles[n.file].fullPath(), t.fileTreeScroll)
-		} else {
-			row.Tooltip(key)
+		firstKey := t.fileOutline.Item(first)
+		if n, ok := tree.nodes[firstKey]; ok && n.section != sideNone {
+			return sideNone
 		}
-		row.Children(func() {
-			if t.worktree && file {
-				a.worktreeStageCheckbox(t, t.compareFiles[n.file], "wt-stage-tree")
-			}
-			name := ui.Text(n.name).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-			if file {
-				f := t.compareFiles[n.file]
-				if t.reviewRev == nil {
-					t.reviewRev = ui.NewSignal(uint64(0))
-				}
-				viewed := func() bool {
-					_ = t.reviewRev.Get()
-					return t.fileViewed(rowKey)
-				}
-				name.Style(style.When(viewed, style.TextColor(style.Palette.TextMuted)))
-				ui.Show(func() bool { return !showActions() }, func() { t.fileRowMeta(n.file, f) })
-				ui.Show(showActions, func() { a.fileHoverActions(t, rowKey, true) })
-			}
-		})
-	}).Expanded(t.fileOutline.Open).Indent(ui.Current().Theme().Space(1.5)).
-		RowLabel(func(key string) string {
-			n := tree.nodes[key]
-			if n.section != sideNone {
-				return fileSideTitle(n.section)
-			}
-			if n.dir || n.file < 0 || n.file >= len(t.compareFiles) {
-				return n.name
-			}
-			return t.compareFiles[n.file].rowLabel()
-		}).Select(selection).
-		OnActivate(func(key string) {
-			n := tree.nodes[key]
-			if !n.dir && n.file >= 0 && n.file < len(t.compareFiles) {
-				t.rightInspectorClickFile = ""
-				if curIdx, _, ok := t.findCompareFileByKey(t.compareFiles[n.file].rowKey()); ok {
-					a.openReviewFromInspectFile(t, curIdx)
-				}
-			}
-		})
-	t.fileOutline.view = outline
-	t.fileOutline.tree = tree
-	outline.Key(fmt.Sprintf("compare-tree-%d", t.id)).
-		Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 6), style.Gap(1)).
-		TrackScroll(t.fileTreeScroll).
-		OnChange(func() {
-			if t.suppressFileRowOpen {
-				t.suppressFileRowOpen = false
-				t.syncFileOutlineSel(tree)
+		return treeSectionForKey(firstKey)
+	}
+	ui.Column().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+		ui.Dynamic(func() {
+			side := activeStickySide()
+			if side == sideNone {
 				return
 			}
-			key := selection.Peek()
-			t.fileOutlineSel = tree.rowOf(key, t.fileOutline.Open)
-			n, ok := tree.nodes[key]
-			if ok && !n.dir && n.file >= 0 {
-				a.openInspectFile(t, n.file)
-			}
+			ui.Box().Key(fmt.Sprintf("tree-sticky-header-%d", t.id)).
+				Style(style.Width(style.Fill), style.Padding(2, 6), style.NoShrink(true),
+					style.Background(style.Palette.Background),
+					style.BorderColor(style.Palette.Border.Alpha(0.6)), style.BorderWidth(0, 0, 1, 0)).
+				Children(func() {
+					a.fileSectionRow(t, side)
+				})
 		})
-	if t.focusFileList && a.isReviewMode(t) {
-		t.focusFileList = false
-		outline.Focus()
-	}
+		outline := ui.Tree(tree.roots, func(key string) string { return key }, tree.children, func(key string, item ui.TreeRow) {
+			n := tree.nodes[key]
+			if n.section != sideNone {
+				a.fileSectionRow(t, n.section)
+				return
+			}
+			file := n.file >= 0 && n.file < len(t.compareFiles)
+			row := ui.Row().Style(style.Gap(5), style.MinWidth(0), style.Grow(1), style.Height(20), style.Padding(1, 0), style.Align(style.Center))
+			hovered := ui.NewSignal(false)
+			item.Element().OnHover(hovered.Set)
+			showActions := func() bool {
+				return hovered.Get() || (item.Selected() && (item.Element().FocusWithin() || (t.fileOutline.view != nil && t.fileOutline.view.FocusWithin())))
+			}
+			var rowKey string
+			if file {
+				rowKey = t.compareFiles[n.file].rowKey()
+				a.bindFileRow(t, item.Element(), rowKey, t.compareFiles[n.file].fullPath(), t.fileTreeScroll)
+			} else {
+				row.Tooltip(key)
+			}
+			row.Children(func() {
+				if t.worktree && file {
+					a.worktreeStageCheckbox(t, t.compareFiles[n.file], "wt-stage-tree")
+				}
+				name := ui.Text(n.name).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				if file {
+					f := t.compareFiles[n.file]
+					if t.reviewRev == nil {
+						t.reviewRev = ui.NewSignal(uint64(0))
+					}
+					viewed := func() bool {
+						_ = t.reviewRev.Get()
+						return t.fileViewed(rowKey)
+					}
+					name.Style(style.When(viewed, style.TextColor(style.Palette.TextMuted)))
+					ui.Show(func() bool { return !showActions() }, func() { t.fileRowMeta(n.file, f) })
+					ui.Show(showActions, func() { a.fileHoverActions(t, rowKey, true) })
+				}
+			})
+		}).Expanded(t.fileOutline.Open).Indent(ui.Current().Theme().Space(1.5)).
+			RowLabel(func(key string) string {
+				n := tree.nodes[key]
+				if n.section != sideNone {
+					return fileSideTitle(n.section)
+				}
+				if n.dir || n.file < 0 || n.file >= len(t.compareFiles) {
+					return n.name
+				}
+				return t.compareFiles[n.file].rowLabel()
+			}).Select(selection).
+			OnActivate(func(key string) {
+				n := tree.nodes[key]
+				if !n.dir && n.file >= 0 && n.file < len(t.compareFiles) {
+					t.rightInspectorClickFile = ""
+					if curIdx, _, ok := t.findCompareFileByKey(t.compareFiles[n.file].rowKey()); ok {
+						a.openReviewFromInspectFile(t, curIdx)
+					}
+				}
+			})
+		t.fileOutline.view = outline
+		t.fileOutline.tree = tree
+		outline.Key(fmt.Sprintf("compare-tree-%d", t.id)).
+			Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 6), style.Gap(1)).
+			TrackScroll(t.fileTreeScroll).
+			OnChange(func() {
+				if t.suppressFileRowOpen {
+					t.suppressFileRowOpen = false
+					t.syncFileOutlineSel(tree)
+					return
+				}
+				key := selection.Peek()
+				t.fileOutlineSel = tree.rowOf(key, t.fileOutline.Open)
+				n, ok := tree.nodes[key]
+				if ok && !n.dir && n.file >= 0 {
+					a.openInspectFile(t, n.file)
+				}
+			})
+		if t.focusFileList && a.isReviewMode(t) {
+			t.focusFileList = false
+			outline.Focus()
+		}
+	})
 }
 
 func (a *app) fileRowMenu(m *ui.Menu, t *repoTab, rowKey string) {

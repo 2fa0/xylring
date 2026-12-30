@@ -36,7 +36,7 @@ func TestExpandWorktreeRowsSplitsSides(t *testing.T) {
 		{"staged.txt", sideStaged, "M"},
 		{"both.txt", sideUnstaged, "M"},
 		{"worktree.txt", sideUnstaged, "M"},
-		{"new.txt", sideUnstaged, "A"},
+		{"new.txt", sideUntracked, "A"},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("rows=%d want=%d: %+v", len(rows), len(want), rows)
@@ -77,7 +77,8 @@ func TestFileListRowsInsertSectionHeaders(t *testing.T) {
 	want := []string{
 		"[conflict]", "conflict:conflict.txt",
 		"[staged]", "staged:both.txt", "staged:staged.txt",
-		"[unstaged]", "unstaged:both.txt", "unstaged:worktree.txt", "unstaged:new.txt",
+		"[unstaged]", "unstaged:both.txt", "unstaged:worktree.txt",
+		"[untracked]", "untracked:new.txt",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("rows=%q want=%q", got, want)
@@ -95,7 +96,7 @@ func TestFileListRowsInsertSectionHeaders(t *testing.T) {
 	}
 
 	// 仓库只有一侧时才不分组：标题只是把「只有一组」再说一遍。
-	for _, side := range []fileSide{sideStaged, sideUnstaged} {
+	for _, side := range []fileSide{sideStaged, sideUnstaged, sideUntracked} {
 		single := []fileChange{{path: "only.txt", side: side}}
 		if rows := fileListRows(single, []int{0}); len(rows) != 1 || rows[0].file != 0 {
 			t.Fatalf("%v: 只有一侧时不该有标题: %+v", side, rows)
@@ -681,8 +682,18 @@ func TestCachedFileRowsAndCountsFollowFilterAndStaging(t *testing.T) {
 	files := partialFiles()
 	tab.worktreeFiles = files
 	tab.setCompareFiles(expandWorktreeRows(files))
-	file := tab.compareFiles[len(tab.compareFiles)-1]
-	index := len(tab.compareFiles) - 1
+	// 未跟踪文件单独成组、排在最后，这里取未暂存组里的 worktree.txt 验证「暂存状态变化后审阅标记还在」。
+	index := -1
+	for i, f := range tab.compareFiles {
+		if f.side == sideUnstaged && f.path == "worktree.txt" {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		t.Fatalf("缺少未暂存的 worktree.txt 行: %+v", tab.compareFiles)
+	}
+	file := tab.compareFiles[index]
 	tab.toggleFileReviewed(file.rowKey())
 	if tab.fileRowIndex(index) <= index || tab.stagedFileCount() != 2 {
 		t.Fatal("missing initial section or staged count")

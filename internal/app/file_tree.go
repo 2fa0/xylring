@@ -164,7 +164,7 @@ func buildFilteredFileTree(files []fileChange, indices []int, nested bool) fileT
 			addFileNode(root, files, idx, nested)
 		}
 	} else {
-		for _, side := range []fileSide{sideConflict, sideStaged, sideUnstaged} {
+		for _, side := range []fileSide{sideConflict, sideStaged, sideUnstaged, sideUntracked} {
 			var section *rawFileNode
 			for _, idx := range indices {
 				if idx < 0 || idx >= len(files) || files[idx].side != side {

@@ -496,6 +496,13 @@ func (a *app) enqueueWorktreeStage(t *repoTab, f fileChange, kind stageOpKind, r
 		side := sideUnstaged
 		if kind == stageOpUnstage {
 			side = sideStaged
+		} else {
+			altKey := fileChange{path: f.path, side: sideUntracked}.rowKey()
+			if _, _, ok := t.findCompareFileByKey(fileChange{path: f.path, side: sideUnstaged}.rowKey()); !ok {
+				if _, _, ok := t.findCompareFileByKey(altKey); ok {
+					side = sideUntracked
+				}
+			}
 		}
 		rowKey = fileChange{path: f.path, side: side}.rowKey()
 	}
@@ -823,6 +830,12 @@ func (a *app) stageWorktreeFile(t *repoTab, path string) {
 	f := fileChange{path: path, side: sideUnstaged}
 	if _, cur, ok := t.findCompareFileByKey(actedKey); ok {
 		f = cur
+	} else {
+		altKey := fileChange{path: path, side: sideUntracked}.rowKey()
+		if _, cur, ok := t.findCompareFileByKey(altKey); ok {
+			actedKey = altKey
+			f = cur
+		}
 	}
 	a.enqueueWorktreeStage(t, f, stageOpStage, actedKey)
 }
@@ -1479,22 +1492,26 @@ func (a *app) worktreeStageCheckbox(t *repoTab, f fileChange, keyPrefix string) 
 			}),
 			s.Background(func() s.Color {
 				if effectiveChecked() {
-					return s.Palette.Accent.Alpha(0.18)
+					return s.Palette.Accent
 				}
 				return s.RGBA(0, 0, 0, 0)
 			}),
 			s.BorderWidth(1),
 			s.BorderColor(func() s.Color {
 				if effectiveChecked() {
+					return s.Palette.Accent
+				}
+				if f.extra == "未跟踪" {
 					return s.Palette.Accent.Alpha(0.6)
 				}
 				return s.Palette.TextMuted.Alpha(0.55)
 			}),
-			s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.TextMuted)),
+			s.When(effectiveChecked, s.Hover(s.Background(s.Palette.AccentHover), s.BorderColor(s.Palette.AccentHover))),
+			s.When(func() bool { return !effectiveChecked() }, s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.TextMuted))),
 		)
 	btn.Children(func() {
 		ui.Show(effectiveChecked, func() {
-			ui.Icon(iconCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.Accent))
+			ui.Icon(iconCheck).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.AccentText))
 		})
 	})
 	a.bindStageButtonPointer(btn, t, rowKey)

@@ -156,11 +156,11 @@ func numStatByPath(ctx context.Context, dir string, cached bool) map[string]line
 	return nil
 }
 
-// expandWorktreeRows 把工作区状态拆成文件列表的行：冲突置顶，其次已暂存，再次未暂存，
-// 两侧都有改动的文件出现两次。未跟踪归在未暂存一组。
+// expandWorktreeRows 把工作区状态拆成文件列表的行：冲突置顶，其次已暂存，再次未暂存，最后未跟踪。
+// 两侧都有改动的文件出现两次。
 func expandWorktreeRows(files []fileChange) []fileChange {
 	rows := make([]fileChange, 0, len(files)*2)
-	var conflicts, staged, unstaged []fileChange
+	var conflicts, staged, unstaged, untracked []fileChange
 	for _, f := range files {
 		switch {
 		case f.extra == "冲突":
@@ -170,17 +170,16 @@ func expandWorktreeRows(files []fileChange) []fileChange {
 			unstaged = append(unstaged, worktreeRow(f, sideUnstaged, sideStatus(f, f.workStatus), ""))
 		case f.hasStaged():
 			staged = append(staged, worktreeRow(f, sideStaged, sideStatus(f, f.indexStatus), ""))
+		case f.extra == "未跟踪":
+			untracked = append(untracked, worktreeRow(f, sideUntracked, "A", f.extra))
 		default:
-			status := sideStatus(f, f.workStatus)
-			if f.extra == "未跟踪" {
-				status = "A"
-			}
-			unstaged = append(unstaged, worktreeRow(f, sideUnstaged, status, f.extra))
+			unstaged = append(unstaged, worktreeRow(f, sideUnstaged, sideStatus(f, f.workStatus), f.extra))
 		}
 	}
 	rows = append(rows, conflicts...)
 	rows = append(rows, staged...)
-	return append(rows, unstaged...)
+	rows = append(rows, unstaged...)
+	return append(rows, untracked...)
 }
 
 // sideStatus 取一侧的状态字母。测试和旧调用点没有 porcelain 的字节时退回原来的状态。
@@ -201,11 +200,11 @@ func worktreeRow(f fileChange, side fileSide, status, extra string) fileChange {
 	// 冲突行保留双字母状态（UU/DU/UD/AU/UA/AA/DD）。
 	if side == sideStaged {
 		f.workStatus = ' '
-	} else if side == sideUnstaged {
+	} else if side == sideUnstaged || side == sideUntracked {
 		f.indexStatus = ' '
 	}
 	stat := f.stagedStat
-	if side == sideUnstaged || side == sideConflict {
+	if side == sideUnstaged || side == sideUntracked || side == sideConflict {
 		stat = f.unstagedStat
 	}
 	if stat.has {
