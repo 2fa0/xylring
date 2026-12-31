@@ -498,6 +498,74 @@ func buildRepoGroups(items []string) []repoGroup {
 	return groups
 }
 
+func immediateRepoParent(items []string, path string) string {
+	parent := ""
+	for _, other := range items {
+		if repoContains(other, path) && (parent == "" || len(other) > len(parent)) {
+			parent = other
+		}
+	}
+	return parent
+}
+
+func (a *app) repoOrderSignature() string {
+	if len(a.repoOrder) == 0 && len(a.repoChildOrder) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(strings.Join(a.repoOrder, "\x00"))
+	if len(a.repoChildOrder) > 0 {
+		parents := make([]string, 0, len(a.repoChildOrder))
+		for p := range a.repoChildOrder {
+			parents = append(parents, p)
+		}
+		sort.Strings(parents)
+		for _, p := range parents {
+			b.WriteByte(1)
+			b.WriteString(p)
+			b.WriteByte(2)
+			b.WriteString(strings.Join(a.repoChildOrder[p], "\x00"))
+		}
+	}
+	return b.String()
+}
+
+func (a *app) sortRepoSubtree(parent string, directChildren map[string][]string) []string {
+	children := directChildren[parent]
+	if len(children) == 0 {
+		return nil
+	}
+	ordered := slices.Clone(children)
+	if len(ordered) > 1 {
+		if saved := a.repoChildOrder[parent]; len(saved) > 0 {
+			orderMap := make(map[string]int, len(saved))
+			for idx, path := range saved {
+				orderMap[path] = idx
+			}
+			sort.SliceStable(ordered, func(i, j int) bool {
+				idxI, okI := orderMap[ordered[i]]
+				idxJ, okJ := orderMap[ordered[j]]
+				if okI && okJ {
+					return idxI < idxJ
+				}
+				if okI {
+					return true
+				}
+				if okJ {
+					return false
+				}
+				return i < j
+			})
+		}
+	}
+	out := make([]string, 0, len(ordered))
+	for _, child := range ordered {
+		out = append(out, child)
+		out = append(out, a.sortRepoSubtree(child, directChildren)...)
+	}
+	return out
+}
+
 func (a *app) orderRepoItems(items []string) []string {
 	if len(items) <= 1 {
 		return items
@@ -523,12 +591,90 @@ func (a *app) orderRepoItems(items []string) []string {
 			return i < j
 		})
 	}
+	directChildren := make(map[string][]string)
+	for _, p := range items {
+		if parent := immediateRepoParent(items, p); parent != "" {
+			directChildren[parent] = append(directChildren[parent], p)
+		}
+	}
 	res := make([]string, 0, len(items))
 	for _, g := range groups {
 		res = append(res, g.root)
-		res = append(res, g.children...)
+		res = append(res, a.sortRepoSubtree(g.root, directChildren)...)
 	}
 	return res
+}
+
+func (a *app) reorderChildRepo(items []string, draggedPath, parent string, to int) {
+	type siblingSpan struct {
+		path       string
+		start, end int
+	}
+	var siblings []siblingSpan
+	for i := 0; i < len(items); {
+		p := items[i]
+		if immediateRepoParent(items, p) != parent {
+			i++
+			continue
+		}
+		end := i + 1
+		for end < len(items) && repoContains(p, items[end]) {
+			end++
+		}
+		siblings = append(siblings, siblingSpan{path: p, start: i, end: end})
+		i = end
+	}
+	if len(siblings) <= 1 {
+		return
+	}
+	fromIdx := -1
+	for i, s := range siblings {
+		if s.path == draggedPath {
+			fromIdx = i
+			break
+		}
+	}
+	if fromIdx < 0 {
+		return
+	}
+	toIdx := len(siblings)
+	if to <= siblings[0].start {
+		toIdx = 0
+	} else if to < siblings[len(siblings)-1].end {
+		for i, s := range siblings {
+			if to >= s.start && to < s.end {
+				mid := s.start + (s.end-s.start)/2
+				if to <= mid {
+					toIdx = i
+				} else {
+					toIdx = i + 1
+				}
+				break
+			}
+		}
+	}
+	if toIdx == fromIdx || toIdx == fromIdx+1 {
+		return
+	}
+	moved := siblings[fromIdx]
+	siblings = slices.Delete(siblings, fromIdx, fromIdx+1)
+	if toIdx > fromIdx {
+		toIdx--
+	}
+	siblings = slices.Insert(siblings, toIdx, moved)
+
+	newOrder := make([]string, len(siblings))
+	for i, s := range siblings {
+		newOrder[i] = s.path
+	}
+	if a.repoChildOrder == nil {
+		a.repoChildOrder = make(map[string][]string)
+	}
+	a.repoChildOrder[parent] = newOrder
+	if a.repoOrderRev != nil {
+		a.repoOrderRev.Set(a.repoOrderRev.Peek() + 1)
+	}
+	a.queueSession()
 }
 
 func (a *app) reorderRepos(items []string, rows []int, to int) {
@@ -536,7 +682,8 @@ func (a *app) reorderRepos(items []string, rows []int, to int) {
 		return
 	}
 	draggedPath := items[rows[0]]
-	if repoNestLevel(items, draggedPath) > 0 {
+	if parent := immediateRepoParent(items, draggedPath); parent != "" {
+		a.reorderChildRepo(items, draggedPath, parent, to)
 		return
 	}
 	groups := buildRepoGroups(items)
@@ -595,6 +742,114 @@ func (a *app) reorderRepos(items []string, rows []int, to int) {
 		newOrder[i] = grp.root
 	}
 	a.repoOrder = newOrder
+	if a.repoOrderRev != nil {
+		a.repoOrderRev.Set(a.repoOrderRev.Peek() + 1)
+	}
+	a.queueSession()
+}
+
+// reorderGroupedRepos handles drag reordering while color grouping is active:
+// nested child repos reorder within their direct parent, and top-level repos
+// reorder only within their own color bucket (clamping cross-group drops to
+// bucket boundaries) while preserving every other color's slots in repoOrder.
+func (a *app) reorderGroupedRepos(items, visibleItems []string, rows []int, to int) {
+	if len(rows) == 0 || rows[0] < 0 || rows[0] >= len(visibleItems) {
+		return
+	}
+	draggedPath := visibleItems[rows[0]]
+	if parent := immediateRepoParent(visibleItems, draggedPath); parent != "" {
+		a.reorderChildRepo(visibleItems, draggedPath, parent, to)
+		return
+	}
+	_, ownerOf, _ := a.sidebarWorktreeOwnership(items)
+	visibleGroups := buildRepoGroups(visibleItems)
+	if len(visibleGroups) <= 1 {
+		return
+	}
+	type groupSpan struct {
+		root       string
+		color      int
+		start, end int
+	}
+	spans := make([]groupSpan, len(visibleGroups))
+	cur := 0
+	for i, g := range visibleGroups {
+		size := 1 + len(g.children)
+		spans[i] = groupSpan{
+			root:  g.root,
+			color: a.repoGroupColorKey(g.root, ownerOf),
+			start: cur,
+			end:   cur + size,
+		}
+		cur += size
+	}
+	fromIdx := -1
+	for i, sp := range spans {
+		if sp.root == draggedPath {
+			fromIdx = i
+			break
+		}
+	}
+	if fromIdx < 0 {
+		return
+	}
+	color := spans[fromIdx].color
+	var bucket []groupSpan
+	bucketFrom := -1
+	for _, sp := range spans {
+		if sp.color == color {
+			if sp.root == draggedPath {
+				bucketFrom = len(bucket)
+			}
+			bucket = append(bucket, sp)
+		}
+	}
+	if len(bucket) <= 1 {
+		return
+	}
+	toBucket := len(bucket)
+	if to <= bucket[0].start {
+		toBucket = 0
+	} else if to < bucket[len(bucket)-1].end {
+		for i, sp := range bucket {
+			if to >= sp.start && to < sp.end {
+				mid := sp.start + (sp.end-sp.start)/2
+				if to <= mid {
+					toBucket = i
+				} else {
+					toBucket = i + 1
+				}
+				break
+			}
+		}
+	}
+	if toBucket == bucketFrom || toBucket == bucketFrom+1 {
+		return
+	}
+	moved := bucket[bucketFrom]
+	bucket = slices.Delete(bucket, bucketFrom, bucketFrom+1)
+	if toBucket > bucketFrom {
+		toBucket--
+	}
+	bucket = slices.Insert(bucket, toBucket, moved)
+
+	allGroups := buildRepoGroups(items)
+	fullOrder := make([]string, len(allGroups))
+	for i, g := range allGroups {
+		fullOrder[i] = g.root
+	}
+	inBucket := make(map[string]bool, len(bucket))
+	for _, sp := range bucket {
+		inBucket[sp.root] = true
+	}
+	next := 0
+	for i, root := range fullOrder {
+		if inBucket[root] && next < len(bucket) {
+			fullOrder[i] = bucket[next].root
+			next++
+		}
+	}
+	a.repoOrder = fullOrder
 	if a.repoOrderRev != nil {
 		a.repoOrderRev.Set(a.repoOrderRev.Peek() + 1)
 	}

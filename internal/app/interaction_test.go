@@ -718,8 +718,8 @@ func TestRepoColorGroupEdgeCasesAndPersistence(t *testing.T) {
 	if !a.repoGroupByColor {
 		t.Fatal("expected repoGroupByColor=true in narrow sidebar")
 	}
-	if a.repoListState.Reorder != nil {
-		t.Fatal("expected Reorder disabled while grouped")
+	if a.repoListState.Reorder == nil {
+		t.Fatal("expected Reorder enabled within color groups while grouped")
 	}
 	if node, ok := tt.AccessByRole(ui.RoleToggleButton, "按颜色分组"); !ok || !node.Checked {
 		t.Fatalf("expected RoleToggleButton checked for 按颜色分组, ok=%v node=%+v", ok, node)

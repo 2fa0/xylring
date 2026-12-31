@@ -809,6 +809,9 @@ func (a *app) closeTab(i int) {
 	}
 	if len(a.tabs) == 0 {
 		a.setRecentFilter("")
+		if len(a.found) == 0 {
+			a.setSidebarRepoFilter("")
+		}
 	}
 	if t := a.activeTab(); !a.closed && t != nil {
 		if !t.loaded && !t.loading {
@@ -846,6 +849,9 @@ func (a *app) closeRepoTreeConfirmed(path string) {
 	a.found = slices.DeleteFunc(a.found, func(p string) bool {
 		return p == path || repoContains(path, p)
 	})
+	if len(a.tabs) == 0 && len(a.found) == 0 {
+		a.setSidebarRepoFilter("")
+	}
 	if (len(closing) > 0 || len(a.found) != prevFound) && a.repoOrderRev != nil {
 		a.repoOrderRev.Set(a.repoOrderRev.Peek() + 1)
 	}
@@ -1410,19 +1416,20 @@ func (a *app) repoColorStats(items []string, topLevel map[string]bool, groups []
 	return out, hasUntagged
 }
 
+func (a *app) repoGroupColorKey(root string, ownerOf map[string]string) int {
+	if owner := ownerOf[root]; owner != "" {
+		return repoColorIndex(a.repoColors[owner])
+	}
+	return repoColorIndex(a.repoColors[root])
+}
+
 func (a *app) groupReposByColorWith(items []string, ownerOf map[string]string, groups []repoGroup) []string {
 	if len(groups) <= 1 {
 		return items
 	}
 	ordered := slices.Clone(groups)
-	colorKey := func(root string) int {
-		if owner := ownerOf[root]; owner != "" {
-			return repoColorIndex(a.repoColors[owner])
-		}
-		return repoColorIndex(a.repoColors[root])
-	}
 	sort.SliceStable(ordered, func(i, j int) bool {
-		return colorKey(ordered[i].root) < colorKey(ordered[j].root)
+		return a.repoGroupColorKey(ordered[i].root, ownerOf) < a.repoGroupColorKey(ordered[j].root, ownerOf)
 	})
 	out := make([]string, 0, len(items))
 	for _, g := range ordered {

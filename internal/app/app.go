@@ -79,56 +79,60 @@ type app struct {
 	menu             *mygo.Menu
 	dispatch         func(func())
 
-	tabs                []*repoTab
-	active              int
-	nextID              int
-	recent              []string
-	recentSearch        string
-	recentFilter        *ui.Signal[string]
-	recentVersion       *ui.Signal[uint64]
-	recentSearchInput   ui.Element
-	persist             bool
-	picking             bool
-	banner              string
-	bannerPath          string
-	bannerCallID        uint64
-	cmdPaletteState     *commandPaletteState
-	quickOpenState      *quickOpenState
-	reflogState         *reflogState
-	reviewInboxState    *reviewInboxState
-	wtOverviewState     *worktreeOverviewState
-	annualShareState    *annualShareState
-	squashState         *squashState
-	repoSearchState     *repoSearchState
-	pendingToast        string
-	recoveredDrafts     []savedRepo
-	draftRecoveryIndex  int
-	found               []string
-	foundFrom           string
-	foundGen            int
-	nestedScanGen       map[string]int
-	nextNestedScan      int
-	closed              bool
-	watchCancel         context.CancelFunc
-	scanCancel          context.CancelFunc
-	scanPath            string
-	scanCache           map[string]scannedDir
-	recentWrites        chan []string
-	recentDone          chan struct{}
-	repoListState       sidebarListState
-	repoSel             int
-	repoOrder           []string
-	repoColors          map[string]string
-	repoColorFilter     string
-	repoGroupByColor    bool
-	repoSplit           float32
-	inspectorWidth      float32
-	reviewFilePaneWidth float32
-	sidebarHidden       bool
-	lastWinWidth        float32
-	showHome            bool
-	windowPage          *ui.Signal[windowPage]
-	viewContext         *ui.Context
+	tabs                   []*repoTab
+	active                 int
+	nextID                 int
+	recent                 []string
+	recentSearch           string
+	recentFilter           *ui.Signal[string]
+	recentVersion          *ui.Signal[uint64]
+	recentSearchInput      ui.Element
+	persist                bool
+	picking                bool
+	banner                 string
+	bannerPath             string
+	bannerCallID           uint64
+	cmdPaletteState        *commandPaletteState
+	quickOpenState         *quickOpenState
+	reflogState            *reflogState
+	reviewInboxState       *reviewInboxState
+	wtOverviewState        *worktreeOverviewState
+	annualShareState       *annualShareState
+	squashState            *squashState
+	repoSearchState        *repoSearchState
+	pendingToast           string
+	recoveredDrafts        []savedRepo
+	draftRecoveryIndex     int
+	found                  []string
+	foundFrom              string
+	foundGen               int
+	nestedScanGen          map[string]int
+	nextNestedScan         int
+	closed                 bool
+	watchCancel            context.CancelFunc
+	scanCancel             context.CancelFunc
+	scanPath               string
+	scanCache              map[string]scannedDir
+	recentWrites           chan []string
+	recentDone             chan struct{}
+	repoListState          sidebarListState
+	repoSel                int
+	repoOrder              []string
+	repoChildOrder         map[string][]string
+	repoColors             map[string]string
+	repoColorFilter        string
+	repoGroupByColor       bool
+	sidebarRepoSearch      string
+	sidebarRepoFilter      *ui.Signal[string]
+	sidebarRepoSearchInput ui.Element
+	repoSplit              float32
+	inspectorWidth         float32
+	reviewFilePaneWidth    float32
+	sidebarHidden          bool
+	lastWinWidth           float32
+	showHome               bool
+	windowPage             *ui.Signal[windowPage]
+	viewContext            *ui.Context
 	// enterStack、enterSeen 让进入动画只在东西真的新出现时播一次：数据变化会重做
 	// 整块视图，不带这层判断就会每次都淡一遍（internal/app/enter.go）。
 	enterStack []enterFrame
@@ -1083,7 +1087,7 @@ func (a *app) handleFindShortcut(key ui.Key) {
 		return
 	}
 	if a.isHomeScreen() {
-		if len(a.recent) > 8 {
+		if len(a.recent) > 8 || a.recentSearch != "" {
 			a.recentSearchInput.Focus()
 		}
 		return
@@ -1119,6 +1123,10 @@ func (a *app) handleFindShortcut(key ui.Key) {
 
 func (a *app) handleEscapeShortcut() {
 	if a.hasBlockingModalOpen() {
+		return
+	}
+	if a.sidebarRepoSearchInput.Focused() && a.sidebarRepoSearch != "" {
+		a.setSidebarRepoFilter("")
 		return
 	}
 	if a.showBoard {

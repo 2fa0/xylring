@@ -45,14 +45,15 @@ type savedSession struct {
 	Repos               []savedRepo
 	RecoveredDrafts     []savedRepo `json:"recovered_drafts,omitempty"`
 	Active              string
-	RepoOrder           []string `json:"repo_order,omitempty"`
-	Found               []string `json:"found,omitempty"`
-	FoundFrom           string   `json:"found_from,omitempty"`
-	BoardSort           string   `json:"board_sort,omitempty"`
-	BoardDrawerWidth    float32  `json:"board_drawer_width,omitempty"`
-	SidebarWidth        float32  `json:"sidebar_width,omitempty"`
-	InspectorWidth      float32  `json:"inspector_width,omitempty"`
-	ReviewFilePaneWidth float32  `json:"review_file_pane_width,omitempty"`
+	RepoOrder           []string            `json:"repo_order,omitempty"`
+	RepoChildOrder      map[string][]string `json:"repo_child_order,omitempty"`
+	Found               []string            `json:"found,omitempty"`
+	FoundFrom           string              `json:"found_from,omitempty"`
+	BoardSort           string              `json:"board_sort,omitempty"`
+	BoardDrawerWidth    float32             `json:"board_drawer_width,omitempty"`
+	SidebarWidth        float32             `json:"sidebar_width,omitempty"`
+	InspectorWidth      float32             `json:"inspector_width,omitempty"`
+	ReviewFilePaneWidth float32             `json:"review_file_pane_width,omitempty"`
 }
 
 // restoredRepoUsable decides whether a saved repository stays in the session.
@@ -216,6 +217,7 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 		Repos:               make([]savedRepo, 0, len(a.tabs)),
 		RecoveredDrafts:     slices.Clone(a.recoveredDrafts),
 		RepoOrder:           a.repoOrder,
+		RepoChildOrder:      a.repoChildOrder,
 		Found:               found,
 		FoundFrom:           foundFrom,
 		BoardSort:           string(a.board.sortMode),
@@ -260,6 +262,7 @@ func (a *app) queueSessionWithPending(allowPendingRestore bool) {
 	s.CommitColumns = maps.Clone(s.CommitColumns)
 	s.RepoCommitColumns = cloneRepoCommitColumns(s.RepoCommitColumns)
 	s.RepoOrder = slices.Clone(s.RepoOrder)
+	s.RepoChildOrder = cloneRepoChildOrder(s.RepoChildOrder)
 	s.Found = slices.Clone(s.Found)
 	a.lastSession = &s
 	a.sessionDirty = false
@@ -287,6 +290,7 @@ func (a *app) sessionStateChanged(prefs appPreferences) bool {
 		last.ReviewFilePaneWidth != a.reviewFilePaneWidth ||
 		last.FoundFrom != foundFrom || !slices.Equal(last.Found, found) ||
 		!slices.Equal(last.RepoOrder, a.repoOrder) ||
+		!repoChildOrderEqual(last.RepoChildOrder, a.repoChildOrder) ||
 		!maps.Equal(last.RepoAutoFetch, a.repoAutoFetch) || !maps.Equal(last.RepoColors, a.repoColors) ||
 		!maps.Equal(last.CommitColumns, a.commitColVisibility) ||
 		!repoCommitColumnsEqual(last.RepoCommitColumns, a.repoCommitColVisibility) ||
@@ -404,6 +408,9 @@ func (a *app) applySharedSessionState(s savedSession) {
 	if len(a.repoOrder) == 0 && len(s.RepoOrder) > 0 {
 		a.repoOrder = slices.Clone(s.RepoOrder)
 	}
+	if len(a.repoChildOrder) == 0 && len(s.RepoChildOrder) > 0 {
+		a.repoChildOrder = cloneRepoChildOrder(s.RepoChildOrder)
+	}
 	if a.board.sortMode == "" && s.BoardSort != "" {
 		a.board.sortMode = parseBoardSortMode(s.BoardSort)
 	}
@@ -504,6 +511,30 @@ func savedRepoForTab(t *repoTab) savedRepo {
 		repo.Commit = hashHex(hash)
 	}
 	return repo
+}
+
+func cloneRepoChildOrder(src map[string][]string) map[string][]string {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string][]string, len(src))
+	for k, v := range src {
+		dst[k] = slices.Clone(v)
+	}
+	return dst
+}
+
+func repoChildOrderEqual(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !slices.Equal(va, vb) {
+			return false
+		}
+	}
+	return true
 }
 
 func sameSavedRepo(t *repoTab, saved savedRepo) bool {

@@ -371,3 +371,298 @@ func TestSidebarColorFilterDoesNotPromoteNestedWorktreeOfFilteredOwner(t *testin
 		t.Fatalf("expected only repoA row after filtering out repoB, got %+v", rows)
 	}
 }
+
+func TestReorderNestedChildRepos(t *testing.T) {
+	parent := "/home/alice/projects/demo-group"
+	c1 := parent + "/service-a"
+	c2 := parent + "/service-b"
+	c3 := parent + "/service-c"
+	sub1 := c3 + "/sub-one"
+	sub2 := c3 + "/sub-two"
+	other := "/home/alice/projects/other-app"
+
+	a := newApp()
+	items := []string{parent, c1, c2, c3, sub1, sub2, other}
+
+	// 1. Reorder direct child repos upward: move service-c (with its grandchildren) before service-a.
+	a.reorderRepos(items, []int{3}, 1)
+	if len(a.repoOrder) != 0 {
+		t.Fatalf("dragging child repo must not modify top-level repoOrder: %v", a.repoOrder)
+	}
+	wantChild := []string{c3, c1, c2}
+	if !slices.Equal(a.repoChildOrder[parent], wantChild) {
+		t.Fatalf("repoChildOrder[parent]=%v, want %v", a.repoChildOrder[parent], wantChild)
+	}
+	items = a.orderRepoItems(items)
+	wantItems := []string{parent, c3, sub1, sub2, c1, c2, other}
+	if !slices.Equal(items, wantItems) {
+		t.Fatalf("orderRepoItems mismatch:\ngot:  %v\nwant: %v", items, wantItems)
+	}
+
+	// 2. Dragging a child past the next top-level repo clamps to the end of its own sibling range.
+	a.reorderRepos(items, []int{1}, len(items))
+	wantItems = []string{parent, c1, c2, c3, sub1, sub2, other}
+	items = a.orderRepoItems(items)
+	if !slices.Equal(items, wantItems) {
+		t.Fatalf("child drag past group boundary should clamp:\ngot:  %v\nwant: %v", items, wantItems)
+	}
+
+	// 3. Dragging a child above its parent (to=0) clamps to the first child position.
+	a.reorderRepos(items, []int{2}, 0)
+	items = a.orderRepoItems(items)
+	wantItems = []string{parent, c2, c1, c3, sub1, sub2, other}
+	if !slices.Equal(items, wantItems) {
+		t.Fatalf("child drag above parent should clamp:\ngot:  %v\nwant: %v", items, wantItems)
+	}
+
+	// 4. Multi-level grandchild reordering only moves within its immediate parent.
+	a.reorderRepos(items, []int{5}, 4) // sub2 above sub1
+	wantSub := []string{sub2, sub1}
+	if !slices.Equal(a.repoChildOrder[c3], wantSub) {
+		t.Fatalf("repoChildOrder[c3]=%v, want %v", a.repoChildOrder[c3], wantSub)
+	}
+	items = a.orderRepoItems(items)
+	wantItems = []string{parent, c2, c1, c3, sub2, sub1, other}
+	if !slices.Equal(items, wantItems) {
+		t.Fatalf("grandchild reorder mismatch:\ngot:  %v\nwant: %v", items, wantItems)
+	}
+
+	// 5. Reordering top-level groups keeps child & grandchild order intact.
+	a.reorderRepos(items, []int{6}, 0) // other above demo-group
+	items = a.orderRepoItems(items)
+	wantItems = []string{other, parent, c2, c1, c3, sub2, sub1}
+	if !slices.Equal(items, wantItems) {
+		t.Fatalf("top-level reorder lost nested child order:\ngot:  %v\nwant: %v", items, wantItems)
+	}
+
+	// 6. Works even when there is only one top-level parent repo.
+	single := newApp()
+	singleItems := []string{parent, c1, c2, c3}
+	single.reorderRepos(singleItems, []int{3}, 1)
+	if !slices.Equal(single.orderRepoItems(singleItems), []string{parent, c3, c1, c2}) {
+		t.Fatalf("single-parent child reorder failed: %v", single.orderRepoItems(singleItems))
+	}
+
+	// 7. Session persistence round-trip preserves RepoChildOrder.
+	configDir := t.TempDir()
+	oldConfigDir := userConfigDir
+	userConfigDir = func() (string, error) { return configDir, nil }
+	defer func() { userConfigDir = oldConfigDir }()
+	a.persist = true
+	a.sessionReady = true
+	a.sessionLoaded = true
+	a.queueSession()
+	a.flushSessionOnClose()
+	if a.sessionDone != nil {
+		<-a.sessionDone
+	}
+	loaded := loadSession()
+	if !repoChildOrderEqual(loaded.RepoChildOrder, a.repoChildOrder) {
+		t.Fatalf("saved RepoChildOrder=%v, want %v", loaded.RepoChildOrder, a.repoChildOrder)
+	}
+	restored := newApp()
+	restored.applySharedSessionState(loaded)
+	if !repoChildOrderEqual(restored.repoChildOrder, a.repoChildOrder) {
+		t.Fatalf("restored repoChildOrder=%v, want %v", restored.repoChildOrder, a.repoChildOrder)
+	}
+}
+
+func TestNestedRepoPointerDragReorderUI(t *testing.T) {
+	parent := "/home/alice/projects/demo-group"
+	c1 := parent + "/service-a"
+	c2 := parent + "/service-b"
+	c3 := parent + "/service-c"
+
+	tabParent := newTab(1, parent)
+	tabParent.loaded = true
+	tabC1 := newTab(2, c1)
+	tabC1.loaded = true
+	tabC2 := newTab(3, c2)
+	tabC2.loaded = true
+	tabC3 := newTab(4, c3)
+	tabC3.loaded = true
+	a := &app{
+		tabs:      []*repoTab{tabParent, tabC1, tabC2, tabC3},
+		active:    1, // service-a active
+		found:     []string{parent, c1, c2, c3},
+		foundFrom: "/home/alice/projects",
+		repoSplit: 260,
+		dispatch:  func(fn func()) {},
+	}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.Frame()
+
+	rowBox := func(name string) ui.Rect {
+		t.Helper()
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleListItem && node.Bounds.X < a.repoSplit {
+				if len(node.Name) >= len(name) && node.Name[:len(name)] == name {
+					return node.Bounds
+				}
+			}
+		}
+		t.Fatalf("sidebar row %q not found", name)
+		return ui.Rect{}
+	}
+
+	// Drag service-c up above service-a via real pointer drag.
+	boxA, boxC := rowBox("service-a"), rowBox("service-c")
+	tt.Drag(boxC.Center(), ui.Point{X: boxA.Center().X, Y: boxA.Y + 2})
+	tt.Frame()
+
+	want := []string{c3, c1, c2}
+	if !slices.Equal(a.repoChildOrder[parent], want) {
+		t.Fatalf("after dragging service-c up, repoChildOrder=%v, want %v", a.repoChildOrder[parent], want)
+	}
+	if len(a.repoOrder) != 0 {
+		t.Fatalf("dragging nested child mutated repoOrder: %v", a.repoOrder)
+	}
+	if a.activeTab() != tabC1 {
+		t.Fatalf("dragging inactive nested child switched active tab to %v", a.activeTab())
+	}
+	if !(rowBox("service-c").Y < rowBox("service-a").Y && rowBox("service-a").Y < rowBox("service-b").Y) {
+		t.Fatalf("UI row order mismatch: c.Y=%.1f a.Y=%.1f b.Y=%.1f",
+			rowBox("service-c").Y, rowBox("service-a").Y, rowBox("service-b").Y)
+	}
+}
+
+func TestReorderGroupedReposWithinBucketAndNestedChildren(t *testing.T) {
+	r1 := "/home/alice/projects/red-1"
+	r1c1 := r1 + "/child-a"
+	r1c2 := r1 + "/child-b"
+	b1 := "/home/alice/projects/blue-1"
+	r2 := "/home/alice/projects/red-2"
+	u1 := "/home/alice/projects/untagged-1"
+	b2 := "/home/alice/projects/blue-2"
+	r3 := "/home/alice/projects/red-3"
+
+	a := &app{
+		found:     []string{r1, r1c1, r1c2, b1, r2, u1, b2, r3},
+		foundFrom: "/home/alice/projects",
+		repoColors: map[string]string{
+			r1: "red",
+			r2: "red",
+			r3: "red",
+			b1: "blue",
+			b2: "blue",
+		},
+		repoGroupByColor: true,
+		repoSplit:        260,
+		dispatch:         func(fn func()) {},
+	}
+
+	// Grouped visible order: red(r1, child-a, child-b, r2, r3), blue(b1, b2), untagged(u1)
+	plan := a.buildSidebarRepoPlan(false)
+	wantInitialVisible := []string{r1, r1c1, r1c2, r2, r3, b1, b2, u1}
+	if !plan.grouped || !slices.Equal(plan.visibleItems, wantInitialVisible) {
+		t.Fatalf("initial grouped visibleItems=%v (grouped=%v), want %v", plan.visibleItems, plan.grouped, wantInitialVisible)
+	}
+
+	// 1. Drag r3 (idx 4) to top (to=0) reorders red slots in place without moving blue/untagged.
+	a.reorderGroupedRepos(plan.items, plan.visibleItems, []int{4}, 0)
+	wantOrder1 := []string{r3, b1, r1, u1, b2, r2}
+	if !slices.Equal(a.repoOrder, wantOrder1) {
+		t.Fatalf("repoOrder after red reorder=%v, want %v", a.repoOrder, wantOrder1)
+	}
+	plan = a.buildSidebarRepoPlan(false)
+	if !slices.Equal(plan.visibleItems, []string{r3, r1, r1c1, r1c2, r2, b1, b2, u1}) {
+		t.Fatalf("grouped visibleItems after red reorder=%v", plan.visibleItems)
+	}
+
+	// 2. Dragging a red repo (r3, idx 0) past blue/untagged clamps to end of red bucket.
+	a.reorderGroupedRepos(plan.items, plan.visibleItems, []int{0}, len(plan.visibleItems))
+	wantOrder2 := []string{r1, b1, r2, u1, b2, r3}
+	if !slices.Equal(a.repoOrder, wantOrder2) {
+		t.Fatalf("repoOrder after clamping r3 to end of red bucket=%v, want %v", a.repoOrder, wantOrder2)
+	}
+	plan = a.buildSidebarRepoPlan(false)
+
+	// 3. Dragging b2 (idx 6) above red bucket (to=0) clamps to start of blue bucket.
+	a.reorderGroupedRepos(plan.items, plan.visibleItems, []int{6}, 0)
+	wantOrder3 := []string{r1, b2, r2, u1, b1, r3}
+	if !slices.Equal(a.repoOrder, wantOrder3) {
+		t.Fatalf("repoOrder after clamping b2 to start of blue bucket=%v, want %v", a.repoOrder, wantOrder3)
+	}
+	plan = a.buildSidebarRepoPlan(false)
+
+	// 4. Dragging single untagged repo (u1, idx 7) to top is a no-op.
+	a.reorderGroupedRepos(plan.items, plan.visibleItems, []int{7}, 0)
+	if !slices.Equal(a.repoOrder, wantOrder3) {
+		t.Fatalf("dragging solo bucket repo changed repoOrder=%v, want %v", a.repoOrder, wantOrder3)
+	}
+
+	// 5. Dragging nested child-b (idx 2) above child-a (idx 1) works while grouped!
+	a.reorderGroupedRepos(plan.items, plan.visibleItems, []int{2}, 1)
+	if !slices.Equal(a.repoChildOrder[r1], []string{r1c2, r1c1}) {
+		t.Fatalf("grouped child reorder failed: repoChildOrder[r1]=%v", a.repoChildOrder[r1])
+	}
+	if !slices.Equal(a.repoOrder, wantOrder3) {
+		t.Fatalf("grouped child reorder mutated top-level repoOrder=%v, want %v", a.repoOrder, wantOrder3)
+	}
+
+	// 6. Real pointer drag through sidebar UI updates grouped order and child order.
+	tab := newTab(1, r1)
+	tab.loaded = true
+	a.tabs = []*repoTab{tab}
+	tt := ui.NewTester(a.view, 1100, 720)
+	defer retireTester(tt)
+	tt.Frame()
+
+	rowBox := func(name string) ui.Rect {
+		t.Helper()
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleListItem && node.Bounds.X < a.repoSplit {
+				if len(node.Name) >= len(name) && node.Name[:len(name)] == name {
+					return node.Bounds
+				}
+			}
+		}
+		t.Fatalf("sidebar row %q not found", name)
+		return ui.Rect{}
+	}
+
+	// Drag blue-1 up above blue-2 via real pointer drag while grouped.
+	boxB2, boxB1 := rowBox("blue-2"), rowBox("blue-1")
+	tt.Drag(boxB1.Center(), ui.Point{X: boxB2.Center().X, Y: boxB2.Y + 2})
+	tt.Frame()
+	if !(rowBox("blue-1").Y < rowBox("blue-2").Y) {
+		t.Fatalf("pointer drag within blue bucket did not reorder UI: b1.Y=%.1f b2.Y=%.1f",
+			rowBox("blue-1").Y, rowBox("blue-2").Y)
+	}
+	wantOrder4 := []string{r1, b1, r2, u1, b2, r3}
+	if !slices.Equal(a.repoOrder, wantOrder4) {
+		t.Fatalf("repoOrder after UI blue drag=%v, want %v", a.repoOrder, wantOrder4)
+	}
+
+	// 7. Single-color filter view (e.g. clicking the red color dot) also supports dragging
+	//    both top-level repos (slot-replacing only that color) and nested child repos.
+	if err := tt.Click("玫瑰粉"); err != nil {
+		t.Fatalf("Click(玫瑰粉) failed: %v", err)
+	}
+	tt.Frame()
+	if a.repoListState.Reorder == nil {
+		t.Fatal("expected Reorder enabled in single-color filter view")
+	}
+	boxC1, boxC2 := rowBox("child-a"), rowBox("child-b")
+	tt.Drag(boxC1.Center(), ui.Point{X: boxC2.Center().X, Y: boxC2.Y + 2})
+	tt.Frame()
+	if !(rowBox("child-a").Y < rowBox("child-b").Y) {
+		t.Fatalf("nested child drag inside color filter failed: child-a.Y=%.1f child-b.Y=%.1f",
+			rowBox("child-a").Y, rowBox("child-b").Y)
+	}
+	if !slices.Equal(a.repoChildOrder[r1], []string{r1c1, r1c2}) {
+		t.Fatalf("repoChildOrder[r1] after drag in color filter=%v", a.repoChildOrder[r1])
+	}
+	boxR1, boxR3 := rowBox("red-1"), rowBox("red-3")
+	tt.Drag(boxR3.Center(), ui.Point{X: boxR1.Center().X, Y: boxR1.Y + 2})
+	tt.Frame()
+	if !(rowBox("red-3").Y < rowBox("red-1").Y) {
+		t.Fatalf("top-level drag inside color filter failed: red-3.Y=%.1f red-1.Y=%.1f",
+			rowBox("red-3").Y, rowBox("red-1").Y)
+	}
+	wantOrder5 := []string{r3, b1, r1, u1, b2, r2}
+	if !slices.Equal(a.repoOrder, wantOrder5) {
+		t.Fatalf("repoOrder after drag in color filter=%v, want %v", a.repoOrder, wantOrder5)
+	}
+}

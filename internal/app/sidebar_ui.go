@@ -87,27 +87,36 @@ func (a *app) emptyState() {
 					return
 				}
 				ui.Column().Style(style.Gap(6), style.Width(style.Fill)).Children(func() {
-					ui.Text(tr("最近的仓库")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Padding(4, 2, 4, 2))
 					if a.recentFilter == nil {
 						a.recentFilter = ui.NewSignal(a.recentSearch)
 						a.recentVersion = ui.NewSignal(uint64(0))
 					}
-					ui.Show(func() bool {
-						_ = a.recentVersion.Get()
-						return len(a.recent) > 8
-					}, func() {
-						search := ui.SearchField(a.recentFilter).Placeholder(tr("查找最近仓库"))
-						search.OnChange(func() { a.recentSearch = a.recentFilter.Peek() }).
-							OnSubmit(func() {
-								for _, path := range a.recent {
-									if matchRecentRepo(path, a.recentFilter.Peek()) {
-										a.openRepo(path)
-										break
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(12), style.Padding(0, 2, 4, 2)).Children(func() {
+						ui.Text(tr("最近的仓库")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+						ui.Show(func() bool {
+							_ = a.recentVersion.Get()
+							return len(a.recent) > 8 || a.recentFilter.Get() != ""
+						}, func() {
+							softSearchBox(softSearchBoxProps{
+								key:         "search-recent",
+								clearKey:    "search-recent-clear",
+								placeholder: tr("查找最近仓库"),
+								query:       a.recentFilter,
+								inputRef:    &a.recentSearchInput,
+								height:      30,
+								radius:      9,
+								widthStyle:  style.Of(style.Width(216), style.MaxWidth(style.Percent(60)), style.MinWidth(0)),
+								onChange:    func() { a.recentSearch = a.recentFilter.Peek() },
+								onSubmit: func() {
+									for _, path := range a.recent {
+										if matchRecentRepo(path, a.recentFilter.Peek()) {
+											a.openRepo(path)
+											break
+										}
 									}
-								}
+								},
 							})
-						search.Key("search-recent").Label(tr("查找最近仓库")).Ref(&a.recentSearchInput).
-							Style(style.Width(style.Fill), style.Margin(0, 0, 4, 0))
+						})
 					})
 					type recentRow struct {
 						index int
@@ -374,7 +383,7 @@ func (a *app) currentSidebarBodyKey() sidebarBodyKey {
 		tabs:       len(a.tabs),
 		colors:     a.repoColorsRevision(),
 		orderRev:   a.repoOrderRevision(),
-		orderSig:   strings.Join(a.repoOrder, "\x00"),
+		orderSig:   a.repoOrderSignature(),
 		bannerPath: a.bannerPath,
 	}
 	k.banner = a.workspaceView.Get().banner
@@ -398,7 +407,7 @@ func (a *app) currentSidebarRepoListKey() sidebarRepoListKey {
 		colors:     a.repoColorsRevision(),
 
 		orderRev:  a.repoOrderRevision(),
-		orderSig:  strings.Join(a.repoOrder, "\x00"),
+		orderSig:  a.repoOrderSignature(),
 		filterRev: a.repoFilterRevision(),
 	}
 }
@@ -431,13 +440,135 @@ func (a *app) repoList() {
 	})
 }
 
+type softSearchBoxProps struct {
+	key         string
+	clearKey    string
+	placeholder string
+	query       *ui.Signal[string]
+	inputRef    *ui.Element
+	height      float32
+	radius      float32
+	widthStyle  style.Attr
+	onChange    func()
+	onSubmit    func()
+}
+
+func softSearchBox(p softSearchBoxProps) ui.Element {
+	pal := paletteForTheme(ui.Current().Theme())
+	focused := ui.NewSignal(false)
+	hovered := ui.NewSignal(false)
+	idleBg := style.LightDark(style.RGBA(0, 0, 0, 0.03), style.RGBA(255, 255, 255, 0.05))
+	hoverBg := style.LightDark(style.RGBA(0, 0, 0, 0.048), style.RGBA(255, 255, 255, 0.075))
+	idleBorder := style.LightDark(style.RGBA(15, 23, 42, 0.08), style.RGBA(255, 255, 255, 0.09))
+	hoverBorder := style.LightDark(style.RGBA(15, 23, 42, 0.14), style.RGBA(255, 255, 255, 0.16))
+	root := ui.Row().Key(p.key+"-box").OnHover(hovered.Set).Style(
+		p.widthStyle,
+		style.Height(p.height),
+		style.Padding(0, 6, 0, 10),
+		style.Gap(7),
+		style.Radius(p.radius),
+		style.Align(style.Center),
+		style.Cursor(style.CursorText),
+		style.Background(func() style.Color {
+			if focused.Get() {
+				return pal.cardBg
+			}
+			if hovered.Get() {
+				return hoverBg
+			}
+			return idleBg
+		}),
+		style.BorderWidth(1),
+		style.BorderColor(func() style.Color {
+			if focused.Get() {
+				return style.Palette.Accent.Alpha(0.55)
+			}
+			if hovered.Get() {
+				return hoverBorder
+			}
+			return idleBorder
+		}),
+		style.Shadow(func() style.BoxShadow {
+			if focused.Get() {
+				return style.BoxShadow{Spread: 2, Color: style.Palette.Accent.Alpha(0.14)}
+			}
+			return style.BoxShadow{}
+		}),
+		colorMotion(),
+	)
+	var input ui.Element
+	root.Children(func() {
+		ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.TextMuted.Alpha(0.85)), style.NoShrink(true))
+		control := ui.TextInputBase(p.query).Placeholder(p.placeholder)
+		if p.onChange != nil {
+			control.OnChange(p.onChange)
+		}
+		if p.onSubmit != nil {
+			control.OnSubmit(p.onSubmit)
+		}
+		input = control.Key(p.key).Label(p.placeholder).OnFocus(focused.Set).
+			Style(style.FontSize(13), style.Grow(1), style.MinWidth(0)).FocusRing(false)
+		if p.inputRef != nil {
+			input.Ref(p.inputRef)
+		}
+		ui.Show(func() bool { return p.query.Get() != "" }, func() {
+			closeIconButton(p.clearKey, tr("清空搜索输入")).OnClick(func() {
+				p.query.Set("")
+				if p.onChange != nil {
+					p.onChange()
+				}
+				input.Focus()
+			})
+		})
+	})
+	root.OnClick(func() {
+		input.Focus()
+	})
+	return root
+}
+
+const sidebarRepoSearchThreshold = 8
+
+func (a *app) setSidebarRepoFilter(filter string) {
+	a.sidebarRepoSearch = filter
+	if a.sidebarRepoFilter != nil {
+		a.sidebarRepoFilter.Set(filter)
+	}
+	a.bumpRepoFilterRev()
+}
+
 func (a *app) sidebarRepoSection() {
+	if a.sidebarRepoFilter == nil {
+		a.sidebarRepoFilter = ui.NewSignal(a.sidebarRepoSearch)
+	}
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
 		plan := ui.NewMemoFunc(func() sidebarRepoPlan {
 			_ = a.repoSummaryRevision()
 			_ = a.repoFilterRevision()
 			return a.buildSidebarRepoPlan(false)
 		}, nil)
+		// 仅在仓库数超过阈值或已有搜索词时渲染，并保持节点常驻避免输入时重建打断焦点与输入法。
+		ui.Show(func() bool {
+			return len(plan.Get().items) > sidebarRepoSearchThreshold || a.sidebarRepoFilter.Get() != ""
+		}, func() {
+			ui.Box().Style(style.Width(style.Fill), style.Padding(0, 8, 8, 8), style.NoShrink(true)).Children(func() {
+				softSearchBox(softSearchBoxProps{
+					key:         "search-sidebar-repos",
+					clearKey:    "search-sidebar-repos-clear",
+					placeholder: tr("查找仓库"),
+					query:       a.sidebarRepoFilter,
+					inputRef:    &a.sidebarRepoSearchInput,
+					height:      30,
+					radius:      8,
+					widthStyle:  style.Width(style.Fill),
+					onChange: func() {
+						a.sidebarRepoSearch = a.sidebarRepoFilter.Peek()
+						a.bumpRepoFilterRev()
+					},
+					onSubmit: a.submitSidebarRepoSearch,
+				})
+			})
+		})
 		type colorOptions struct {
 			used     string
 			untagged bool
@@ -467,12 +598,147 @@ func (a *app) sidebarRepoSection() {
 		ui.DynamicOnFunc(func() listData {
 			return listData{a.currentSidebarRepoListKey(), plan.Get()}
 		}, func(data listData) {
+			if data.plan.searchQuery != "" && len(data.plan.rows) == 0 {
+				a.repoListState.Reorder = nil
+				ui.Box().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Padding(12, 8)).Children(func() {
+					emptyHint("sidebar-repo-empty", emptyHintProps{
+						Icon:  iconSearch,
+						Title: tr("未找到匹配的仓库"),
+						Action: func() {
+							ui.Button(tr("清空搜索")).Key("sidebar-repo-clear-search").OnClick(func() {
+								a.setSidebarRepoFilter("")
+							})
+						},
+					})
+				})
+				return
+			}
 			a.sidebarRepoListBody(data.key.activePath, data.plan)
 		}, func(x, y listData) bool {
-			return x.key == y.key && x.plan.filter == y.plan.filter && x.plan.grouped == y.plan.grouped &&
+			return x.key == y.key && x.plan.filter == y.plan.filter && x.plan.searchQuery == y.plan.searchQuery && x.plan.grouped == y.plan.grouped &&
 				slices.Equal(x.plan.visibleItems, y.plan.visibleItems) && slices.EqualFunc(x.plan.rows, y.plan.rows, sameSidebarRow)
 		})
 	})
+}
+
+func (a *app) sidebarRepoSearchTarget(plan sidebarRepoPlan) (sidebarRow, int, bool) {
+	if len(plan.rows) == 0 {
+		return sidebarRow{}, -1, false
+	}
+	q := plan.searchQuery
+	if q != "" {
+		for i, row := range plan.rows {
+			if row.worktree != nil && matchSidebarWorktree(*row.worktree, q) {
+				if !matchSidebarRepo(a.foundFrom, plan.items, row.parentRepo, q) {
+					return row, i, true
+				}
+			}
+			if row.worktree == nil && matchSidebarRepo(a.foundFrom, plan.items, row.path, q) {
+				return row, i, true
+			}
+		}
+	}
+	return plan.rows[0], 0, true
+}
+
+func (a *app) submitSidebarRepoSearch() {
+	plan := a.buildSidebarRepoPlan(false)
+	target, targetIdx, ok := a.sidebarRepoSearchTarget(plan)
+	if !ok {
+		return
+	}
+	a.repoSel = targetIdx
+	if wt := target.worktree; wt != nil {
+		if wt.prunable != "" {
+			a.openWorktreeRemoveModal(target.parentRepo, *wt)
+		} else {
+			a.openWorktreeRepo(target.parentRepo, *wt)
+		}
+	} else {
+		a.openRoot(target.path)
+	}
+}
+
+func matchSidebarRepo(from string, items []string, path, query string) bool {
+	q := strings.TrimSpace(strings.ToLower(query))
+	if q == "" {
+		return true
+	}
+	words := strings.Fields(q)
+	label := strings.ToLower(repoListLabel(from, items, path))
+	title := strings.ToLower(repoTitle(path))
+	home := strings.ToLower(homePath(path))
+	full := strings.ToLower(repoLocation(path))
+	for _, word := range words {
+		if !strings.Contains(label, word) && !strings.Contains(title, word) && !strings.Contains(home, word) && !strings.Contains(full, word) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchSidebarWorktree(wt repoWorktree, query string) bool {
+	q := strings.TrimSpace(strings.ToLower(query))
+	if q == "" {
+		return true
+	}
+	words := strings.Fields(q)
+	label := strings.ToLower(worktreeRowLabel(wt))
+	branch := strings.ToLower(wt.branch)
+	home := strings.ToLower(homePath(wt.path))
+	full := strings.ToLower(repoLocation(wt.path))
+	for _, word := range words {
+		if !strings.Contains(label, word) && !strings.Contains(branch, word) && !strings.Contains(home, word) && !strings.Contains(full, word) {
+			return false
+		}
+	}
+	return true
+}
+
+func filterSidebarRowsByQuery(from string, visibleItems []string, rows []sidebarRow, query string) ([]string, []sidebarRow) {
+	if query == "" {
+		return visibleItems, rows
+	}
+	var filteredItems []string
+	var filteredRows []sidebarRow
+	prevWorktree := false
+	for i := 0; i < len(rows); {
+		parent := rows[i]
+		j := i + 1
+		for j < len(rows) && rows[j].worktree != nil {
+			j++
+		}
+		wtRows := rows[i+1 : j]
+		parentMatch := matchSidebarRepo(from, visibleItems, parent.path, query)
+		var keptWTs []sidebarRow
+		if parentMatch {
+			keptWTs = wtRows
+		} else {
+			for _, wt := range wtRows {
+				if matchSidebarWorktree(*wt.worktree, query) {
+					keptWTs = append(keptWTs, wt)
+				}
+			}
+		}
+		if parentMatch || len(keptWTs) > 0 {
+			repoIdx := len(filteredItems)
+			filteredItems = append(filteredItems, parent.path)
+			parent.repo = repoIdx
+			parent.startsColorGroup = false
+			parent.afterWorktree = prevWorktree
+			filteredRows = append(filteredRows, parent)
+			prevWorktree = false
+			for _, wt := range keptWTs {
+				wt.repo = repoIdx
+				wt.startsColorGroup = false
+				wt.afterWorktree = false
+				filteredRows = append(filteredRows, wt)
+				prevWorktree = true
+			}
+		}
+		i = j
+	}
+	return filteredItems, filteredRows
 }
 
 func sameSidebarRow(x, y sidebarRow) bool {
@@ -489,9 +755,13 @@ func (a *app) sidebarRepoListBody(active string, plan sidebarRepoPlan) {
 	rows := plan.rows
 	grouped := plan.grouped
 	reorder := func(dragged []int, to int) {
+		if grouped || plan.filter != "" {
+			a.reorderGroupedRepos(items, visibleItems, repoIndexes(rows, dragged), repoIndexAt(rows, to, len(visibleItems)))
+			return
+		}
 		a.reorderRepos(items, repoIndexes(rows, dragged), repoIndexAt(rows, to, len(items)))
 	}
-	if plan.filter != "" || grouped {
+	if plan.searchQuery != "" {
 		reorder = nil
 	}
 	a.repoListState.Reorder = reorder
@@ -525,6 +795,7 @@ func (a *app) sidebarRepoListBody(active string, plan sidebarRepoPlan) {
 			}, func(st status) {
 				rowIdx := item.Index()
 				level := repoNestLevel(visibleItems, visibleItems[record.repo])
+				isTopLevel := repoNestLevel(items, visibleItems[record.repo]) == 0
 				if record.worktree != nil {
 					level++
 				}
@@ -570,13 +841,13 @@ func (a *app) sidebarRepoListBody(active string, plan sidebarRepoPlan) {
 						a.repoContextMenu(row, repoContextMenuOptions{
 							path:       p,
 							parentRepo: p,
-							allowColor: level == 0,
+							allowColor: isTopLevel,
 							closeRepo:  requestClose,
 						})
 						row.Children(func() {
 							th := c.Theme()
 							// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-							if level == 0 {
+							if isTopLevel {
 								if tag, ok := a.repoColor(p); ok {
 									// TODO(mygo 1.0): .Background(tag.color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 									dot := ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(tag.color), style.NoShrink(true))
@@ -911,6 +1182,7 @@ func (a *app) sidebarWorktreeOwnership(items []string) (map[string]bool, map[str
 
 type sidebarRepoPlan struct {
 	filter       string
+	searchQuery  string
 	items        []string
 	visibleItems []string
 	rows         []sidebarRow
@@ -921,14 +1193,21 @@ type sidebarRepoPlan struct {
 
 func (a *app) buildSidebarRepoPlan(sanitizeFilter bool) sidebarRepoPlan {
 	items := a.repoItems()
+	searchQuery := strings.TrimSpace(a.sidebarRepoSearch)
 	if len(a.repoColors) == 0 || len(items) == 0 {
 		if sanitizeFilter {
 			a.repoColorFilter = ""
 		}
+		visibleItems := items
+		rows := a.sidebarRows(items)
+		if searchQuery != "" {
+			visibleItems, rows = filterSidebarRowsByQuery(a.foundFrom, visibleItems, rows, searchQuery)
+		}
 		return sidebarRepoPlan{
+			searchQuery:  searchQuery,
 			items:        items,
-			visibleItems: items,
-			rows:         a.sidebarRows(items),
+			visibleItems: visibleItems,
+			rows:         rows,
 		}
 	}
 	topLevel, ownerOf, worktrees := a.sidebarWorktreeOwnership(items)
@@ -947,7 +1226,7 @@ func (a *app) buildSidebarRepoPlan(sanitizeFilter bool) sidebarRepoPlan {
 	}
 	visibleItems := a.visibleRepoItemsWith(items, topLevel, ownerOf, groups, usedColors, hasUntagged, filter)
 	rows := buildSidebarRows(visibleItems, topLevel, worktrees)
-	grouped := filter == "" && a.repoGroupByColor && len(usedColors) > 0
+	grouped := filter == "" && searchQuery == "" && a.repoGroupByColor && len(usedColors) > 0
 	if grouped {
 		groupRoots := make(map[string]bool, len(groups))
 		for _, g := range groups {
@@ -955,10 +1234,14 @@ func (a *app) buildSidebarRepoPlan(sanitizeFilter bool) sidebarRepoPlan {
 		}
 		a.markColorGroupStarts(rows, groupRoots)
 	}
+	if searchQuery != "" {
+		visibleItems, rows = filterSidebarRowsByQuery(a.foundFrom, visibleItems, rows, searchQuery)
+	}
 	return sidebarRepoPlan{
 		items:        items,
 		visibleItems: visibleItems,
 		filter:       filter,
+		searchQuery:  searchQuery,
 		rows:         rows,
 		usedColors:   usedColors,
 		hasUntagged:  hasUntagged,

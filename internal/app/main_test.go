@@ -669,7 +669,7 @@ func TestRecentReposSearchFilter(t *testing.T) {
 	}
 
 	// 搜索路径关键词
-	if err := tt.Click("Clear"); err != nil {
+	if err := tt.Click("清空搜索输入"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("编解码")
@@ -681,7 +681,7 @@ func TestRecentReposSearchFilter(t *testing.T) {
 	}
 
 	// 搜索无匹配关键词
-	if err := tt.Click("Clear"); err != nil {
+	if err := tt.Click("清空搜索输入"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("nonexistent_repo")
@@ -690,7 +690,7 @@ func TestRecentReposSearchFilter(t *testing.T) {
 	}
 
 	// 清空恢复所有仓库
-	if err := tt.Click("Clear"); err != nil {
+	if err := tt.Click("清空搜索输入"); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range repos {
