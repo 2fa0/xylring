@@ -320,6 +320,84 @@ func TestBranchVisibilityControl(t *testing.T) {
 	}
 }
 
+func TestBranchFilterSearchInput(t *testing.T) {
+	dir, git := initTestRepo(t)
+	git("commit", "--allow-empty", "-m", "base")
+	git("checkout", "-b", "feature")
+	git("commit", "--allow-empty", "-m", "local feature")
+	git("checkout", "main")
+	tree := strings.TrimSpace(string(git("rev-parse", "HEAD^{tree}")))
+	remote := strings.TrimSpace(string(git("commit-tree", tree, "-m", "remote only")))
+	git("update-ref", "refs/remotes/origin/remote-only", remote)
+	tab := newTab(1, dir)
+	updates := make(chan func(), 64)
+	a := &app{tabs: []*repoTab{tab}, dispatch: func(fn func()) { updates <- fn }}
+	defer tab.cancel()
+	a.reload(tab)
+	waitUpdates(t, updates, func() bool { return !tab.loading })
+	tt := ui.NewTester(a.view, 1100, 720)
+	tt.Frame()
+	if err := tt.Click("筛选分支"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tab.selected = 0
+	if err := tt.Click("范围内全部分支"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tab.selected != 0 || tab.loading {
+		t.Fatalf("clicking already-selected branch reset state or reloaded: selected=%d loading=%v", tab.selected, tab.loading)
+	}
+	if tt.HasText("搜索分支…") {
+		t.Fatalf("expected popover closed after clicking already-selected branch")
+	}
+
+	if err := tt.Click("筛选分支"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Focus("搜索分支…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Key(0, ui.KeyM)
+	if !tt.Focused("搜索分支…") {
+		t.Fatalf("typing key stole focus from branch search input")
+	}
+	tt.Type("remote")
+	tt.Frame()
+	if !tt.HasText("远程 · origin/remote-only") {
+		t.Fatalf("expected matching remote branch after filtering, got %q", tt.Texts())
+	}
+	if tt.HasText("本地 · feature") || tt.HasText("范围内全部分支") {
+		t.Fatalf("expected non-matching branches hidden after filtering, got %q", tt.Texts())
+	}
+	if tab.branchFilter != "remote" {
+		t.Fatalf("branchFilter not synced: %q", tab.branchFilter)
+	}
+	tt.Type("zzzz")
+	tt.Frame()
+	if !tt.HasText("无匹配分支") {
+		t.Fatalf("expected empty match hint, got %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !tt.HasText("范围内全部分支") || !tt.HasText("本地 · feature") {
+		t.Fatalf("expected clearing search to restore branches, got %q", tt.Texts())
+	}
+	tt.Type("remote")
+	tt.Frame()
+	if err := tt.Click("远程 · origin/remote-only"); err != nil {
+		t.Fatal(err)
+	}
+	waitUpdates(t, updates, func() bool { return !tab.loading })
+	tt.Frame()
+	if tab.query.ref != "refs/remotes/origin/remote-only" {
+		t.Fatalf("expected remote branch filter applied, got %+v", tab.query)
+	}
+}
+
 func TestLocateRefShowsErrorNearInput(t *testing.T) {
 	dir, git := initTestRepo(t)
 	git("commit", "--allow-empty", "-m", "base")

@@ -830,8 +830,8 @@ func (a *app) scopeMenu(t *repoTab) {
 		label = strings.TrimPrefix(strings.TrimPrefix(t.query.ref, "refs/heads/"), "refs/remotes/")
 	}
 	th := c.Theme()
-	refSig := draftSignal(&t.query.ref)
-	sel := ui.SelectBase(refSig)
+	open := ui.NewSignal(false)
+	trigger := ui.ButtonBase().Role(ui.RolePopUpButton)
 	activeRef := t.query.ref != ""
 	bg := style.RGBA(15, 23, 42, 0.035)
 	if th.Dark {
@@ -849,19 +849,21 @@ func (a *app) scopeMenu(t *repoTab) {
 		chevronCol = style.Palette.Accent
 		fontWeight = 600
 	default:
-		sel.Trigger.Style(
+		trigger.Style(
 			style.Hover(style.Background(style.Palette.SurfaceHover)),
 			style.Pressed(style.Background(style.Palette.SurfacePressed)),
 		)
 	}
-	sel.Trigger.Style(
+	trigger.Style(
 		style.Height(28), style.Padding(0, 10), style.Gap(5), style.Radius(8),
 		style.Background(bg), style.BorderWidth(1), style.BorderColor(borderCol),
 		style.Justify(style.SpaceBetween), style.Align(style.Center),
 		style.MinWidth(92), style.MaxWidth(164), style.NoShrink(true),
 		colorMotion(),
-	).Label(tr("筛选分支")).Tooltip(tr("筛选分支"))
-	sel.Trigger.Children(func() {
+	).Label(tr("筛选分支")).Tooltip(tr("筛选分支")).OnClick(func() {
+		open.Set(!open.Peek())
+	})
+	trigger.Children(func() {
 		ui.Text(label).Style(style.FontSize(12), style.FontWeight(style.Weight(fontWeight)), style.TextColor(fgCol), style.SingleLine(true), style.MinWidth(0))
 		ui.Box().Style(style.Width(th.Space(2.5)), style.Height(th.Space(2.5)), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 			var path ui.Path
@@ -870,7 +872,10 @@ func (a *app) scopeMenu(t *repoTab) {
 		})
 	})
 	maxH := th.Space(70)
-	sel.Popup(func(panel ui.Element) {
+	// Use PopoverBase instead of SelectBase: SelectBase's popup attaches a
+	// type-ahead OnKey handler that swallows typing keys before TextInput/IME
+	// sees them, preventing input inside the branch search field.
+	ui.PopoverBase(trigger, open, func(panel ui.Element) {
 		panel.Style(
 			style.Margin(th.Space(1), 0, 0, 0), style.Padding(th.Space(1.5)),
 			style.Radius(th.Radius+4), style.Background(style.Palette.Background),
@@ -878,69 +883,76 @@ func (a *app) scopeMenu(t *repoTab) {
 			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -2, Color: style.RGBA(0, 0, 0, 0.22)}),
 		)
 		a.branchVisibilitySwitch(t)
-		ui.SearchField(draftSignal(&t.branchFilter)).Placeholder(tr("搜索分支…")).Key(fmt.Sprintf("branch-filter-%d", t.id)).Style(style.Margin(0, 0, th.Space(1), 0))
-		filter := strings.ToLower(strings.TrimSpace(t.branchFilter))
-		// TODO(mygo 1.0): .MaxHeight(maxH) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxHeight(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.ScrollView().Style(style.MaxHeight(maxH)).Children(func() {
-			add := func(name, ref string) {
-				// TODO(mygo 1.0): .Shrink is an attribute now: put s.Shrink(…) in the element's Style, given a signal or a function of the state
-				// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-				// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-				item := sel.Item(ref).Style(style.Padding(th.Space(1.5), th.Space(2.5))).Style(style.Radius(th.Radius)).Style(style.NoShrink(true))
-				item.Style(style.Hover(style.Background(style.Palette.Accent), style.TextColor(style.Palette.AccentText)),
-					style.Focused(style.Background(style.Palette.Accent), style.TextColor(style.Palette.AccentText)))
-				if t.query.ref == ref {
-					item.Style(style.Background(style.Palette.Surface))
+		filterSig := draftSignal(&t.branchFilter)
+		ui.SearchField(filterSig).
+			Placeholder(tr("搜索分支…")).
+			Label(tr("搜索分支…")).
+			Key(fmt.Sprintf("branch-filter-%d", t.id)).
+			Style(style.Margin(0, 0, th.Space(1), 0))
+		var branches []string
+		for _, refs := range t.refs {
+			for _, ref := range refs {
+				if ref.kind == refBranch {
+					branches = append(branches, "refs/heads/"+ref.name)
+				} else if ref.kind == refRemote && !t.query.hideRemote {
+					branches = append(branches, "refs/remotes/"+ref.name)
 				}
-				item.Children(func() { ui.Text(name).Style(style.SingleLine(true)) })
 			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if filter == "" {
-				add(tr("范围内全部分支"), "")
-				add(tr("当前分支"), "HEAD")
-				// TODO(mygo 1.0): .Margin(th.Space(1)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Height(1), style.Margin(th.Space(1), th.Space(2)), style.Background(style.Palette.Border), style.NoShrink(true))
-			}
-			var branches []string
-			for _, refs := range t.refs {
-				for _, ref := range refs {
-					if ref.kind == refBranch {
-						branches = append(branches, "refs/heads/"+ref.name)
-					} else if ref.kind == refRemote && !t.query.hideRemote {
-						branches = append(branches, "refs/remotes/"+ref.name)
+		}
+		sort.Strings(branches)
+		ui.ScrollView().Role(ui.RoleListBox).Style(style.MaxHeight(maxH)).Children(func() {
+			ui.DynamicOn(func() string {
+				return strings.ToLower(strings.TrimSpace(filterSig.Get()))
+			}, func(filter string) {
+				add := func(name, ref string) {
+					item := ui.Row().Focusable().Role(ui.RoleOption).Checked(t.query.ref == ref).
+						Style(
+							style.Padding(th.Space(1.5), th.Space(2.5)),
+							style.Radius(th.Radius),
+							style.NoShrink(true),
+							style.Hover(style.Background(style.Palette.Accent), style.TextColor(style.Palette.AccentText)),
+							style.Focused(style.Background(style.Palette.Accent), style.TextColor(style.Palette.AccentText)),
+						)
+					if t.query.ref == ref {
+						item.Style(style.Background(style.Palette.Surface))
 					}
+					item.Children(func() { ui.Text(name).Style(style.SingleLine(true)) })
+					item.OnClick(func() {
+						open.Set(false)
+						if t.query.ref == ref {
+							return
+						}
+						q := t.query
+						q.ref = ref
+						a.changeScope(t, q)
+					})
 				}
-			}
-			sort.Strings(branches)
-			matched := 0
-			for _, ref := range branches {
-				rawName := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), "refs/remotes/")
-				if filter != "" && !strings.Contains(strings.ToLower(rawName), filter) {
-					continue
+				if filter == "" {
+					add(tr("范围内全部分支"), "")
+					add(tr("当前分支"), "HEAD")
+					ui.Box().Style(style.Height(1), style.Margin(th.Space(1), th.Space(2)), style.Background(style.Palette.Border), style.NoShrink(true))
 				}
-				name := rawName
-				if strings.HasPrefix(ref, "refs/remotes/") {
-					name = tr("远程 · ") + name
-				} else {
-					name = tr("本地 · ") + name
+				matched := 0
+				for _, ref := range branches {
+					rawName := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), "refs/remotes/")
+					if filter != "" && !strings.Contains(strings.ToLower(rawName), filter) {
+						continue
+					}
+					name := rawName
+					if strings.HasPrefix(ref, "refs/remotes/") {
+						name = tr("远程 · ") + name
+					} else {
+						name = tr("本地 · ") + name
+					}
+					add(name, ref)
+					matched++
 				}
-				add(name, ref)
-				matched++
-			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if filter != "" && matched == 0 {
-				// TODO(mygo 1.0): .Padding(th.Space(1.5)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(tr("无匹配分支")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Padding(th.Space(1.5), th.Space(2.5)))
-			}
+				if filter != "" && matched == 0 {
+					ui.Text(tr("无匹配分支")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Padding(th.Space(1.5), th.Space(2.5)))
+				}
+			})
 		})
-	})
-	sel.Trigger.OnChange(func() {
-		// The signal holds the choice as the user makes it; the draft it
-		// mirrors is written back once the effects run.
-		q := t.query
-		q.ref = refSig.Peek()
-		a.changeScope(t, q)
-	})
+	}, ui.Placement{Offset: 4})
 }
 
 func (a *app) changeScope(t *repoTab, q historyQuery) {
